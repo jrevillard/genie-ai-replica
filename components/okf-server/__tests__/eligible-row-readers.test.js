@@ -55,14 +55,14 @@ const ALLOWED = new Map([
   [
     path.join('src', 'adapters', 'arangodb', 'validation-store.js'),
     'the validation store reads: the conformance-scan corpus and the citation-wiring corpus (the store owns its AQL, composed on the domain constant)'
-  ],
-  [
-    path.join('src', 'adapters', 'arangodb', 'topic-link-store.js'),
-    'the topic-link authoring read: bounded keyset pages over the eligible rows (the store owns its AQL)'
-  ],
-  [
-    path.join('src', 'adapters', 'arangodb', 'frontmatter-store.js'),
-    'the frontmatter validation body sample: bounded hash-ordered LIMIT over the eligible rows (the store owns its AQL)'  ]
+  ]
+  // W3.2 (#3288): llm-curation-store / topic-link-store / frontmatter-store
+  // left the BASE-predicate census — they now carry the STRICT variant
+  // (skipped rows excluded), pinned by the test below.
+  // The services/ legacy shims the W3.2-era census carried
+  // (concept-meta-service / validation-service / concept-dedup-service) are
+  // GONE — the hexagonal dissolution deleted them; their entries left with
+  // the files.
 ]);
 
 function harvestJsFiles(dir, acc = []) {

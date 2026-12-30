@@ -269,15 +269,3 @@ describe('extractConceptLinks (#1856) — the ONE three-source composition, shar
     expect(extractConceptLinks('plain text', {}, 'own')).toEqual([]);
   });
 });
-
-describe('W4.1 review round — the LEGACY shim surface carries the helpers too (W3 lesson)', () => {
-  // services/parser-service.js is the proxy the flat services require; its
-  // STATIC_VALUES must carry every name the composition shim carries, or the
-  // helper vanishes on that surface while this suite stays green.
-  const legacy = require('../services/parser-service');
-  test('resolvePathField + classifyPathValue + versionAllowsRootRetry + dirnamePosix on the legacy proxy', () => {
-    for (const k of ['resolvePathField', 'classifyPathValue', 'versionAllowsRootRetry', 'dirnamePosix']) {
-      expect(typeof legacy[k]).toBe('function');
-    }
-  });
-});

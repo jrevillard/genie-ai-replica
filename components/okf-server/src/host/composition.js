@@ -1868,6 +1868,9 @@ module.exports = {
   get parserService() {
     return parserService();
   },
+  get repositoryService() {
+    return repoService();
+  },
   get vllmModelCache() {
     return vllmModelCacheSvc();
   },

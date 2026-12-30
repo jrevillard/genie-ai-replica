@@ -40,9 +40,11 @@ jest.mock('../src/domain/repository/parser', () => ({
 jest.mock('../src/domain/conformance/service', () => ({
   createConformanceService: () => ({
     validateConcept: jest.fn(() => ({ issues: [], hardErrors: [], valid: true })),
-    persistConformanceIssues: jest.fn(async () => undefined)
+    persistConformanceIssues: jest.fn(async () => undefined),
+    isTypelessOnlyHardError: jest.requireActual('../src/domain/conformance/service').isTypelessOnlyHardError
   }),
-  HARD_ERROR_CODES: []}));
+  HARD_ERROR_CODES: []
+}));
 jest.mock('../src/domain/concept-meta/service', () => ({
   // Real contentHash is exported by the 2.9.2 writer; the mock is
   // body-dependent so the slug-collision tests are deterministic.
@@ -85,13 +87,15 @@ jest.mock('../src/domain/repository/service', () => ({
       version: 3,
       okf_tag: 'okf:v3',
       lifecycle_state: 'register'
-    }))
+    })),
+    ingestBundleMetadata: jest.fn(async () => ({ ok: true }))
   })
 }));
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({
     writeAudit: jest.fn().mockResolvedValue(null)
-  })}));
+  })
+}));
 // The repo-level LLM curation pass — mocked so the async-curation test can
 // gate it (the per-concept curation composes inside ingest-service itself
 // and does not touch this module). The default mirrors the real service's
@@ -118,7 +122,9 @@ const ingestService = composition.ingestService;
 const parserService = composition.parserService;
 const conformanceService = composition.conformanceService;
 const conceptMeta = composition.conceptMetaService;
-const piiService = composition.piiService;const { logger } = require('../shared-lib/logger');
+const piiService = composition.piiService;
+const repositoryService = composition.repositoryService;
+const { logger } = require('../shared-lib/logger');
 
 const { authedAxios } = composition.serviceToken;
 
@@ -204,7 +210,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
   });
 
   test('unminted repo (no version/okf_tag) → no tag in labels, bundle_version null (legacy shape)', async () => {
-    const repoService = composition.repoService;
+    const repoService = repositoryService;
     repoService.getById.mockResolvedValueOnce({
       repo_id: REPO,
       domain: 'social',
@@ -286,7 +292,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
       code: 'PARSE_ERROR',
       status: 400
     });
-    parserService.parseConcept.mockRejectedValueOnce(parseErr);
+    jest.spyOn(parserService, 'parseConcept').mockRejectedValueOnce(parseErr);
     const summary = await ingestService.ingestRepoConcepts(
       REPO,
       { concepts: [conceptInput('Broken'), conceptInput('Fine')] },
@@ -406,7 +412,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
     ]);
     const summary = await ingestService.ingestRepoConcepts(REPO, { discover: true }, ACTOR);
     expect(parserService.parseConcept).toHaveBeenCalledTimes(1);
-    const markdown = parserService.parseConcept.mock.calls[0][0];
+    const markdown = jest.spyOn(parserService, 'parseConcept').mock.calls[0][0];
     expect(markdown).toContain('# stored body');
     expect(summary.parsed).toBe(1);
     expect(summary.enqueued).toBe(1);
@@ -670,7 +676,7 @@ describe('ingestService bundle-zip intake (Story 2.9.5 contract, pulled forward)
       originalFileName: 'repo-bundle.zip'
     });
     // the parser receives the ENTRY'S OWN markdown (frontmatter intact, not re-serialized)
-    const firstMarkdown = parserService.parseConcept.mock.calls[0][0];
+    const firstMarkdown = jest.spyOn(parserService, 'parseConcept').mock.calls[0][0];
     expect(firstMarkdown).toContain('title: Government Services KB');
     expect(firstMarkdown).toContain('# Government Services KB');
     // the concept bodies + labels are persisted on the meta row (4b) for the worker
@@ -839,7 +845,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   beforeEach(() => jest.clearAllMocks());
 
   test('curation {method, resolved_by, label_source} is attached and sent to the meta upsert', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -862,7 +868,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   });
 
   test('the authorial type is REPLACED by the taxonomy verdict; authorial labels stay author-sourced (David 2026-09-08)', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -888,7 +894,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   });
 
   test('summary folds curation_counts and the audit row carries method + counts', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -913,7 +919,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   });
 
   test('no classification requested -> no curation, audit row unchanged in shape', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -945,7 +951,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     llmCuration.curateRepoConcepts.mockImplementation(() =>
       gate.then(() => ({ method: 'llm', total: 2, curated: 2, labeled: 2, described: 2, typed: 2, fallbacks: 0 }))
     );
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -1068,7 +1074,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       code: 'PARSE_ERROR',
       status: 400
     });
-    parserService.parseConcept.mockRejectedValueOnce(parseErr);
+    jest.spyOn(parserService, 'parseConcept').mockRejectedValueOnce(parseErr);
     const AdmZip = require('adm-zip');
     const zip = new AdmZip();
     zip.addFile('broken.md', Buffer.from('---\ntitle: Broken\n---\nbody'));
@@ -1286,7 +1292,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // row still parses, writes and enqueues.
     conformanceService.persistConformanceIssues.mockRejectedValueOnce(new Error('conformance store down'));
     conceptMeta.getConceptMeta.mockRejectedValueOnce(new Error('meta read down'));
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -1352,7 +1358,7 @@ describe('W5.1 bundle metadata landing (SPEC §8.1, ADR okf-046 D3, #3288)', () 
     jest.clearAllMocks(); // my own per-test reset — this describe sits OUTSIDE the file's main block
     // The file-wide parser mock hardcodes frontmatter; these tests need the
     // REAL frontmatter lifted from the fixture (the file already imports gray-matter).
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => {
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => {
       const m = matter(markdown);
       return {
         concept_id: ctx.path.replace(/.md$/, ''),
@@ -1429,7 +1435,7 @@ describe('W5.1 bundle metadata landing (SPEC §8.1, ADR okf-046 D3, #3288)', () 
   });
 
   test('a repositoryService failure stays fail-soft — the import still completes', async () => {
-    repositoryService.ingestBundleMetadata.mockRejectedValueOnce(new Error('store down'));
+    jest.spyOn(repositoryService, 'ingestBundleMetadata').mockRejectedValueOnce(new Error('store down'));
     const AdmZip = require('adm-zip');
     const zip = new AdmZip();
     zip.addFile('index.md', Buffer.from('---\nokf_version: "0.3"\ntitle: T\ntype: index\n---\n\n# T'));
@@ -1441,7 +1447,7 @@ describe('W5.1 bundle metadata landing (SPEC §8.1, ADR okf-046 D3, #3288)', () 
 describe('W5.1 index frontmatter merge (SPEC §8.1 MUST, #3288)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => {
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => {
       const m = matter(markdown);
       return {
         concept_id: ctx.path.replace(/.md$/, ''),
@@ -1522,8 +1528,9 @@ describe('W5.3 superseded_by resolution (SPEC §5.4/§6.4, ADR okf-046, #3288)',
     // REAL validator so the W5.3 warnings actually emit (the resolution
     // verdict rides the parsed doc into validateConcept). The store port is
     // a stub: validateConcept never touches it.
+    const actualConformance = jest.requireActual('../src/domain/conformance/service');
     conformanceService.validateConcept.mockImplementation(
-      require('../src/domain/conformance/service').createConformanceService({
+      actualConformance.createConformanceService({
         store: {
           repoMetrics: async () => ({}),
           debtByRepos: async () => ({})
@@ -1531,7 +1538,7 @@ describe('W5.3 superseded_by resolution (SPEC §5.4/§6.4, ADR okf-046, #3288)',
         statusValues: ['draft', 'stable', 'deprecated']
       }).validateConcept
     );
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => {
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => {
       const m = matter(markdown);
       return {
         concept_id: ctx.path.replace(/.md$/, ''),

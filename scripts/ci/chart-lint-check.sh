@@ -31,7 +31,21 @@
 
 set -u
 
-GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/chart-version-check.py"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GATE="$SCRIPT_DIR/chart-version-check.py"
+
+# The gate's pathspecs (the watched chart paths) are relative to the
+# process CWD, so the script runs from the checkout's root: run from
+# elsewhere, the pathspecs match nothing and the gate answers "no chart
+# history to compare — nothing to check" — a green verdict about a chart
+# the gate never looked at.
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$ROOT" ]; then
+  # No checkout around the CWD: fall back to the tree this script was
+  # taken from.
+  ROOT="$SCRIPT_DIR/../.."
+fi
+cd "$ROOT"
 # The ref the gate reads the release line under — the SAME name the gate
 # carries (chart-version-check.py's TARGET_LINE_REF).
 CHART_TARGET_REF="refs/remotes/target/chart-target"

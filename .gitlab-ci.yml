@@ -20,19 +20,22 @@ variables:
   PYTEST_VERSION: "9.1.1"
   FLUTTER_ARCHIVE: "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
   # --- Container build/scan/promote pipeline (see docs/adr/0001-gitlab-registry-build-scan-pipeline.md) ---
-  # Shallow clone: no CI job reads the git history (the changelog check greps
-  # CHANGELOG.md; the release job publishes through the API), and the full
-  # clone was the pipeline's heaviest step — the .git carries a 2.1 GB blob
-  # (a model directory committed by mistake, `data/models--BAAI--bge-m3`),
-  # so every job downloaded 2.1 GB before running, and the build jobs
-  # outlived their get_sources budget (constant 65 s deaths with an empty
-  # trace, measured 2026-11-17). The release process runs locally and is
-  # unaffected.
+  # Shallow clone: no CI job but chart:lint reads the git history (the
+  # changelog check greps CHANGELOG.md; the release job publishes through
+  # the API), and the full clone was the pipeline's heaviest step — the
+  # repository's .git is heavy (1.3 GB measured locally, 2026-12-30; a
+  # model directory committed by mistake, `data/models--BAAI--bge-base-en-v1.5`,
+  # sits on a non-main branch) — so every job downloaded all of it before
+  # running, and the build jobs outlived their get_sources budget (constant
+  # 65 s deaths with an empty trace, measured 2026-11-17). The release
+  # process runs locally and is unaffected.
   #
   # ONE job overrides this: chart:lint, which judges a chart change against
-  # the release line it lands on and therefore needs the line WHOLE (see the
-  # job's own variables block). It pays the 2.1 GB download the operator
-  # accepted for that judgment; every other job keeps the shallow clone.
+  # the release line it lands on and therefore needs that line WHOLE (see
+  # the job's own variables block). It pays the full-clone download for one
+  # judgment — the operator accepted that cost; MEASURED on the CPU runner
+  # 2026-12-30: 23 s of get_sources, 284 s for the whole job. Every other
+  # job keeps the shallow clone.
   GIT_DEPTH: "1"
   TRIVY_IMAGE_TAG: "aquasec/trivy:0.57.0"
   SYFT_VERSION: "v1.26.0"
@@ -5547,10 +5550,12 @@ chart:lint:
     # depth holds them forever: the job reads them all.
     #
     # This job therefore overrides the pipeline-global shallow clone
-    # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step, a
-    # 2.1 GB blob committed by mistake) and pays that download for one
-    # judgment. The cost is the operator's, accepted with this job's
-    # contract; every other job keeps the shallow clone.
+    # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step: the
+    # repository's .git is heavy, 1.3 GB measured locally) and pays that
+    # download for one judgment. The cost is the operator's, accepted with
+    # this job's contract; MEASURED on the CPU runner 2026-12-30: 23 s of
+    # get_sources, 284 s for the whole job. Every other job keeps the
+    # shallow clone.
     GIT_DEPTH: "0"
     # The branches releases are published from, besides the default
     # branch — ONE owner for the release-line list (#3183, #3191): the

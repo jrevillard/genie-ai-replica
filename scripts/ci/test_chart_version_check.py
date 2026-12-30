@@ -1431,6 +1431,8 @@ def test_the_release_line_lists_cannot_drift():
     m = re.search(r'^CHART_TARGET_REF="([^"]+)"', shell, re.MULTILINE)
     assert m, "the runner script's CHART_TARGET_REF literal is missing"
     assert gate_ref == m.group(1)
+
+
 def test_the_collision_check_diffs_one_pair_not_every_pair(tmp_path, monkeypatch):
     """#3184: the collision check compared every candidate pair with ONE
     `git diff` process each — quadratic in the version group (a carried
@@ -1801,6 +1803,9 @@ def test_the_uncarried_line_answer_names_the_cause_it_cannot_judge(tmp_path):
         "CANNOT JUDGE: the release line is not carried by this checkout"
     )
     assert "refs/remotes/target/chart-target" in output
+    # The machine-readable trailer survives on the one exit-3 answer left
+    # (#3199): it names the ref the gate resolved — none.
+    assert output.endswith("release-line: none"), output
 
 
 def test_the_cut_line_answer_fails_and_names_the_line(tmp_path):
@@ -2091,6 +2096,8 @@ def test_a_default_branch_push_batch_the_checkout_does_not_carry_fails(tmp_path)
     code, first, _ = _run_env(checkout, env)
     assert code == 1
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
 def test_a_named_tip_off_the_line_on_a_complete_checkout_judges_the_first_parent(
     tmp_path,
 ):
@@ -2236,6 +2243,8 @@ def test_the_gate_runner_fetches_the_target_branch_whole(tmp_path):
     assert not _ran_fetch(
         invocations, refspec=feature_tip
     ), "the runner fetched the commit the checkout already carries"
+
+
 def test_a_failed_target_fetch_is_named(tmp_path):
     """#3198: every fetch's outcome is recorded. A failed target fetch is
     a cause no history can mend — the line never arrives — so the script
@@ -2299,6 +2308,8 @@ def test_a_failed_target_fetch_leaves_a_verdict_the_checkout_can_make(tmp_path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "could not be fetched from origin" in proc.stderr
     assert "the chart's version moved 0.2.1 -> 0.2.2 with its content" in proc.stdout
+
+
 def _flatten_shell(value):
     """Every string inside a shell-block value (lists may nest)."""
     if isinstance(value, str):
@@ -2347,6 +2358,51 @@ def test_the_chart_lint_job_has_no_fetch_recipe_of_its_own():
     assert "refs/heads/*:refs/remotes/origin/*" not in text
 
 
+def test_the_chart_lint_job_checks_out_the_whole_history():
+    """The gate's judgment needs the release line WHOLE, and the job's
+    checkout is what carries it: the pipeline-global shallow clone would
+    graft the commit and leave the line's older states unread. The
+    job-level GIT_DEPTH is the one setting that makes the judgment
+    possible, so a test pins it — a project-level CI variable or a
+    copy-paste edit that drops it would otherwise make every pipeline
+    touching charts/** fail with "the chart history this change lives in
+    could not be read", with nothing in the suite to explain why."""
+    root = Path(__file__).resolve().parents[2]
+    ci = yaml.safe_load((root / ".gitlab-ci.yml").read_text(encoding="utf-8"))
+    variables = ci["chart:lint"]["variables"]
+    assert variables.get("GIT_DEPTH") == "0", (
+        "the chart:lint job must check out the whole history "
+        f"(GIT_DEPTH: \"0\") — got {variables.get('GIT_DEPTH')!r}"
+    )
+
+
+def test_the_runner_script_judges_the_checkout_it_runs_in(tmp_path):
+    """The gate's pathspecs are relative to the process CWD: a script run
+    from a subdirectory would match no watched path and answer "no chart
+    history to compare — nothing to check" — a green verdict about a chart
+    the gate never looked at. The script runs from the checkout's root
+    whatever the CWD it was invoked from."""
+    source = tmp_path / "cwd-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, CHART_NOBUMP, 1, 0, "the unbumped chart change")
+    checkout = tmp_path / "cwd-checkout"
+    _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
+    _git(checkout, "checkout", "-q", "feature")
+    subdirectory = checkout / "scripts" / "ci"
+    subdirectory.mkdir(parents=True, exist_ok=True)
+
+    proc = subprocess.run(
+        ["bash", str(Path(__file__).with_name("chart-lint-check.sh"))],
+        cwd=subdirectory,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_scrubbed_env({}),
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "FAIL: the chart's content changed without a version bump" in proc.stdout
 def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
     tmp_path,
 ):
@@ -2529,6 +2585,8 @@ def test_the_failure_message_names_the_remedy(tmp_path):
     assert proc.returncode == 1
     assert output.startswith("FAIL:")
     assert "the job's whole-history checkout" in output
+
+
 def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
     """The diff-base range EXCLUDES the base's ancestors. A base whose
     own ancestry is cut (a shallow root — the checkout does not carry
@@ -2579,6 +2637,8 @@ def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
     assert output.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
+
+
 def _branch_with_a_cut_parent(tmp_path):
     """A checkout whose PARENT's chain stops at its tip.
 
@@ -2674,6 +2734,8 @@ def test_a_fork_point_the_checkout_does_not_carry_is_not_answered_with_the_last_
     assert first.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
+
+
 def test_the_refusal_names_the_other_cause_too(tmp_path):
     """The refusal names the OTHER cause of an unreadable range: a named
     base (CHART_BASE_REF) that is not in this change's line is not a
@@ -2696,6 +2758,8 @@ def test_the_refusal_names_the_other_cause_too(tmp_path):
     output = proc.stdout.strip()
     assert proc.returncode == 1
     assert "no depth of history puts it there" in output
+
+
 def _push_env(before=None, branch="main"):
     """The environment a push pipeline carries: the branch it pushed and
     the tip that branch carried before the push (absent on a first push,
@@ -3105,6 +3169,8 @@ def test_a_parent_whose_fork_point_cannot_be_read_is_not_replaced_by_another_ref
     assert first.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
+
+
 def test_a_diff_base_the_checkout_does_not_carry_fails_loudly(tmp_path):
     """A merge request from a fork: its diff base lives in the target
     project, and the fetch that would bring it there was refused. The
@@ -3146,6 +3212,8 @@ def test_a_diff_base_the_checkout_does_not_carry_fails_loudly(tmp_path):
         "FAIL: the chart history this change lives in could not be read"
     )
     assert "no depth of history puts it there" in output
+
+
 def test_a_diff_base_outside_this_change_s_history_fails_loudly(tmp_path):
     """A diff base that is not an ancestor of this change — a stale
     merge base after the branch was rebased — makes the range carry the

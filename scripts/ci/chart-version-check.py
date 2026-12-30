@@ -127,6 +127,12 @@ Exit codes:
      the change's. The chart:lint job fails on this code; it is not a
      verdict.
 
+On exit 3 the verdict's LAST stdout line is machine-readable (#3199):
+`release-line: none` — this answer resolved no release line. The
+depth-bound answers are gone with the deepen loop that read their
+trailers; this one keeps its line, so a log reader still has an
+anchor.
+
 The chart:lint job checks out the WHOLE history, so the release line
 is whole by construction and the range is never out of reach. A
 checkout that says otherwise is not the job's checkout — the gate
@@ -1432,7 +1438,11 @@ def main():
             "chart:lint job fetches it as "
             f"{TARGET_LINE_REF} "
             "before the gate runs; a checkout that never carries it cannot "
-            "be judged here, and the job fails."
+            "be judged here, and the job fails.\n"
+            # The machine-readable trailer survives on this answer (#3199):
+            # it is the only exit-3 answer left, and it still tells a log
+            # reader that no release line was resolved.
+            "release-line: none"
         )
         return 3
     chain = release_chain(release_line)

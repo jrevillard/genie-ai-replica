@@ -7449,14 +7449,14 @@ verify:overlay-locks:
       # fiddly part and must not exist twice (a fix landing in one lane
       # and not the other is a silent lane divergence).
       check_pair() {
-        in_file="$1"; lock_file="$2"; label="$3"; shift 3
+        in_file="$1"; lock_file="$2"; label="$3"; target="$4"; shift 4
         uv pip sync "$lock_file" --dry-run --system "$@"
         while IFS= read -r line; do
           pkg=$(echo "$line" | sed 's/[<>=!~].*//;s/\[.*//;s/#.*//' | xargs)
           [ -z "$pkg" ] && continue
           norm=$(echo "$pkg" | tr '[:upper:]_' '[:lower:]-')
           if ! grep -q "^${norm}==" "$lock_file"; then
-            echo "MISSING from $label lock: $pkg — run 'make lock-dataprep-$label'"
+            echo "MISSING from $label lock: $pkg — run 'make lock-dataprep-$target'"
             exit 1
           fi
         done < "$in_file"
@@ -7469,7 +7469,7 @@ verify:overlay-locks:
       # inputs could resolve differently. `unsafe-best-match` is REQUIRED:
       # uv's default `first-index` stops at the first index that has a
       # package.
-      check_pair requirements-slim.in requirements-slim.txt slim \
+      check_pair requirements-slim.in requirements-slim.txt slim slim \
         --index-url https://download.pytorch.org/whl/cpu \
         --extra-index-url https://pypi.org/simple \
         --index-strategy unsafe-best-match
@@ -7479,7 +7479,7 @@ verify:overlay-locks:
       # slim lane has always run ("must resolve without re-resolution");
       # the build stage's --require-hashes verifies the wheels, not the
       # resolution.
-      check_pair requirements-cpu.in requirements-cpu.txt fat
+      check_pair requirements-cpu.in requirements-cpu.txt fat cpu
   rules:
     - *train_skip
     - if: $FORCE_IMAGE_REBUILD == "true"

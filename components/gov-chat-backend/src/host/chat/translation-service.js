@@ -113,6 +113,16 @@ async function startBackend(backend) {
   return backend;
 }
 
+// A GPU backend that has passed the port check, before any init — the one
+// construction site for both branches that resolve to GPU (the strict branch
+// inits it through startBackend; the degraded branch hands it to the
+// background re-probe, which inits it there).
+function buildGpuBackend() {
+  const gpuBackend = new (adapterDeps().GpuTranslateBackend)();
+  assertPort(gpuBackend, 'translation', TRANSLATION_MEMBERS);
+  return gpuBackend;
+}
+
 /**
  * @class TranslationService
  * @description A proxy service for on-the-fly text translation using pluggable backends (CPU or GPU).
@@ -190,7 +200,9 @@ class TranslationService {
   /**
    * @method selectBackend
    * @description Selects and initializes the appropriate translation backend based on configuration.
-   * @returns {Promise<CpuTranslateBackend|GpuTranslateBackend>} The selected backend
+   * @returns {Promise<CpuTranslateBackend|GpuTranslateBackend|null>} The selected
+   *   backend — or null on the degraded decision (#3296): no backend exists
+   *   yet, and the background re-probe owns it until the GPU answers.
    */
   async selectBackend() {
     // If backend already selected, return it
@@ -249,9 +261,7 @@ class TranslationService {
           // Already selected (a direct second call): keep the one loop.
           return null;
         }
-        const gpuBackend = new (adapterDeps().GpuTranslateBackend)();
-        assertPort(gpuBackend, 'translation', TRANSLATION_MEMBERS);
-        this._pendingGpuBackend = gpuBackend;
+        this._pendingGpuBackend = buildGpuBackend();
         this.degraded = true;
         this._scheduleGpuReprobe(DEGRADED_GPU_RETRY_START_MS);
         logger.warn(
@@ -282,8 +292,7 @@ class TranslationService {
         // init is retried, not a fresh model load), and a wiring defect (a
         // connector missing a port member) is refused up front instead of
         // being mistaken for "the GPU did not answer".
-        const gpuBackend = new (adapterDeps().GpuTranslateBackend)();
-        assertPort(gpuBackend, 'translation', TRANSLATION_MEMBERS);
+        const gpuBackend = buildGpuBackend();
         let backoffMs = AUTO_GPU_RETRY_BACKOFF_START_MS;
         let probes = 0;
         for (;;) {
@@ -1083,13 +1092,13 @@ class TranslationService {
       return {
         type: 'degraded',
         initialized: this.initialized,
-        workerReady: null,
-        respawnAttempts: null,
-        gaveUp: null,
         // "A probe is pending" only while one is actually armed or in
         // flight: a loop stopped on a programming/config defect arms
         // nothing, and reporting a pending probe there would read as
-        // recovery-in-progress when nothing will ever probe again.
+        // recovery-in-progress when nothing will ever probe again. The
+        // worker-supervisor fields are omitted, not null-filled — the
+        // health projection's own `?? null` normalization owns that (the
+        // type:'none' branch below trusts the same rule).
         pendingBackend: this._gpuProbeTimer || this._gpuProbeInFlight ? 'gpu' : null
       };
     }

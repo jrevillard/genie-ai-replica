@@ -55,20 +55,18 @@ const BACKEND_DECISION = Object.freeze({
  *   is the refusal: the caller reports it with the value it received.
  */
 function decideBackend({ gpuApiConfigured, requestedBackend }) {
+  // Undefined and empty are `auto` (the service's own env default) — the ONE
+  // normalization, shared by both branches. Only these two forms are
+  // normalized: any other value is matched exactly, so `CPU`, `autoo` or
+  // null is a refusal rather than a silent guess.
+  const requested = requestedBackend === undefined || requestedBackend === '' ? 'auto' : requestedBackend;
+
   if (gpuApiConfigured) {
-    // The knob is normalized the same way the no-GPU branch normalizes it:
-    // undefined and empty are `auto`.
-    const requested = requestedBackend === undefined || requestedBackend === '' ? 'auto' : requestedBackend;
     // The strict forms keep the pre-#3296 semantics exactly (an init failure
     // is fatal); only `auto` degrades. An invalid value keeps its old shape
     // too — the GPU branch is where it always landed.
     return requested === 'auto' ? BACKEND_DECISION.PROBE_GPU_DEGRADED : BACKEND_DECISION.GPU;
   }
-
-  // Undefined and empty are `auto` (the service's own env default). Only
-  // these two forms are normalized: any other value is matched exactly, so
-  // `CPU`, `autoo` or null is a refusal rather than a silent guess.
-  const requested = requestedBackend === undefined || requestedBackend === '' ? 'auto' : requestedBackend;
 
   switch (requested) {
     case 'cpu':

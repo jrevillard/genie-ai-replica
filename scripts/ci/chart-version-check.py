@@ -1435,28 +1435,38 @@ def main():
         #    squashed one the branch under origin's own name) and nothing
         #    is fetched — a checkout that does not carry it is a checkout
         #    that does not hold the target branch.
-        if in_target_project():
+        name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
+        if not name:
+            # No target branch named: the gate has no line to look up, and
+            # the runner fetched nothing (it fetches by name). The answer
+            # must not claim a fetch that never ran.
+            carrier = (
+                "This pipeline names no target branch, so the gate has no "
+                "line to read."
+            )
+        elif in_target_project():
             # A merged-result checkout never reaches this answer: it
             # carries the line as the merge result's first parent, so the
             # line is never None there. The shape that reaches it is the
             # squashed one, and in that shape the carrier is the branch
             # under origin's own name.
             carrier = (
-                "the checkout's own copy of the target branch, under "
-                "origin's own name"
+                "The gate reads it from the checkout's own copy of the "
+                "target branch, under origin's own name."
             )
         else:
             carrier = (
-                f"the target project's copy, fetched as {TARGET_LINE_REF} "
-                "before the gate runs"
+                "The gate reads it from the target project's copy — the job "
+                f"fetches it as {TARGET_LINE_REF} before the gate runs."
             )
         print(
             "CANNOT JUDGE: the release line is not carried by this checkout "
             "— the chart's version was NOT compared with the versions the "
             "release line already spends.\n"
-            "  The release line is the merge request's target branch; the "
-            f"gate reads it from {carrier}. A checkout that does not carry "
-            "it cannot be judged here, and the job fails.\n"
+            "  The release line is the merge request's target branch. "
+            f"{carrier} "
+            "A checkout that does not carry it cannot be judged here, and "
+            "the job fails.\n"
             # The machine-readable trailer survives on this answer (#3199):
             # it is the only exit-3 answer left, and it keeps the shape
             # origin/main published — the gate needs the LINE, and it

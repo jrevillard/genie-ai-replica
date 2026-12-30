@@ -24,8 +24,8 @@
 # Then the gate runs once per chart release (the umbrella and the
 # identity-assets chart, #3061) and the job fails when a release's gate
 # answers anything but a pass. Each verdict is echoed in turn, so a
-# machine-readable trailer (the GATE's last two stdout lines) sits
-# inside that verdict, not at the end of the job's output.
+# machine-readable trailer (the GATE's last two stdout lines) ends that
+# verdict — it need not end the job's output.
 #
 # The gate's fork-point scan (the branch pipeline's path) reads the
 # checkout's refs/remotes/origin/* — the branches' tips — and a checkout

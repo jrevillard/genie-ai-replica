@@ -1190,6 +1190,12 @@ def test_a_same_project_pipeline_names_the_checkout_as_the_line_s_carrier(
     assert "refs/remotes/target/chart-target" not in output, (
         "the same project fetches nothing — the answer must not name a fetch"
     )
+    # The carrier it names is the ONLY one that shape can reach: a
+    # merged-result checkout carries the line as the merge result's first
+    # parent, so the line is never None there and that shape never
+    # answers exit 3.
+    assert "first parent" not in output, output
+    assert "merge result" not in output, output
     assert output.split("\n")[-2:] == ["needs: line", "release-line: none"]
 
 
@@ -1616,7 +1622,11 @@ def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
     names the target-project fetch exactly when the runner's copy
     decided the fork case, so a divergence between the two copies would
     have the gate pointing at a fetch that never ran — or at a checkout
-    that carries the line when the job never fetched it."""
+    that carries the line when the job never fetched it.
+
+    Each case states what the RUNNER does (a fetch or not) and what the
+    GATE answers (its exit code and, where it cannot judge, the line it
+    names as the carrier)."""
     module = _load_gate_module()
     source = tmp_path / "source"
     source.mkdir()
@@ -1629,15 +1639,19 @@ def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
     _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
     _git(checkout, "checkout", "-q", "feature")
 
+    # (name, the pipeline's own project, the target project, a target
+    # branch named?, the gate's exit code, the carrier it names)
     cases = [
-        # (name, the pipeline's own project, the target project, a target
-        # branch named?)
-        ("same-project", "group/project", "group/project", True),
-        ("fork", "fork/project", "group/project", True),
-        ("no-project", None, "group/project", True),
-        ("no-target-named", "group/project", None, True),
+        ("same-project", "group/project", "group/project", True, 0, None),
+        ("fork", "fork/project", "group/project", True, 3,
+         "the target project's copy"),
+        ("no-project", None, "group/project", True, 3,
+         "the target project's copy"),
+        ("no-target-project", "group/project", None, True, 0, None),
+        ("no-target-branch", "group/project", "group/project", False, 3,
+         "This pipeline names no target branch"),
     ]
-    for name, project, target_project, target_named in cases:
+    for name, project, target_project, target_named, code, carrier in cases:
         env = {
             "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
             "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main" if target_named else "",
@@ -1650,6 +1664,7 @@ def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
             env["CI_PROJECT_PATH"] = project
         if target_project is not None:
             env["CI_MERGE_REQUEST_PROJECT_PATH"] = target_project
+        # The runner, under a git shim that logs every invocation.
         shim_root = tmp_path / name
         shim_root.mkdir()
         shim_env, log = _shim_git(shim_root, env)
@@ -1671,6 +1686,12 @@ def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
             f"{name}: the runner fetched={fetched}, the gate answers "
             f"same_project={same_project} (expected fetch={expected_fetch})"
         )
+        # The gate's own answer in that shape: its exit code, and the
+        # line it names as the carrier when it cannot judge.
+        gate_code, gate_output, _ = _run_env(checkout, env)
+        assert gate_code == code, f"{name}: the gate answered {gate_code}"
+        if carrier is not None:
+            assert carrier in gate_output, f"{name}: {gate_output}"
 
 
 def test_the_runner_fails_closed_on_the_fork_case(tmp_path):

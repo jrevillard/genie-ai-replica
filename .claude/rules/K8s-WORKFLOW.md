@@ -160,8 +160,7 @@ On exit 3 the GATE's LAST two stdout lines are machine-readable (#3199),
 in the shape `origin/main` published: `needs: line` (the release line is
 what the gate could not read) and `release-line: none` (this answer
 resolved no line). The job echoes one verdict per chart release, so the
-trailer sits inside that verdict — a reader of the JOB's log finds it
-there, not at the end of the log. The depth-bound answers — and their trailers — are gone
+trailer ends that verdict — it need not end the job's log. The depth-bound answers — and their trailers — are gone
 with the deepen loop that read them.
 
 **In a FORK pipeline the release line must be fetched from the TARGET

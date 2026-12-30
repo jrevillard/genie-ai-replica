@@ -32,8 +32,6 @@ payload}` over `POST /v1/runs`) is a frozen contract documented in
 ## Wire format
 
 ```text
-data: {"type":"metadata","queryId":"abc123","responseTime":0,...}
-
 data: {"type":"agent_activity","v":1,"activity":[...]}
 
 data: {"type":"chunk","content":"The policy states that "}
@@ -41,6 +39,8 @@ data: {"type":"chunk","content":"The policy states that "}
 data: {"type":"chunk","content":"applicants must..."}
 
 data: {"type":"agent_verdict","v":1,...}
+
+data: {"type":"metadata","queryId":"abc123","responseTime":0,...}
 
 data: {"type":"done","queryId":"abc123","translationFailed":false}
 ```
@@ -114,8 +114,10 @@ curl -sk -N -X POST "https://<domain>/api/queries/stream" \
   -d '{"question":"Summarise the ingestion pipeline","context":{"language":"en"}}'
 ```
 
-You should see `metadata`, then `chunk` frames (interleaved with
-`agent_activity` when tools run), then `agent_verdict`, then `done`.
+You should see `chunk` frames (`agent_activity` interleaved when tools
+run), then `agent_verdict`, then `metadata`, then `done` — the pinned
+order (`agent_verdict` after the last chunk, before the metadata;
+`done` always last).
 Obtain the token per the
 [API contracts recipe]({{< relref "/docs/reference/api-contracts" >}}).
 

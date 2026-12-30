@@ -41,7 +41,7 @@ watch.
 | **Stateless** | `backend`, `frontend`, `kong`, `otel-collector` | Yes (freely, except `otel-collector`) | Add replicas behind the same Kong route; `otel-collector` is `mode: global` (one replica per Swarm node — do not override) |
 | **Stateful — single-writer** | `arango-vector-db`, `postgres`, `redis-cache` | Single instance by design | HA needs external/managed service |
 | **Stateful — sticky** | `document-repository`, `keycloak` | Keycloak: clustering mode. Doc-repo: shared volume (NFS, EFS) | Uploads are volume-bound |
-| **AI — GPU-bound** | `vllm`, `tei`, `tei_reranker`, `vllm-translation-guardrail`, `dataprep-arango-service` | Per-GPU budget | One replica per GPU; concurrent requests contend |
+| **AI — GPU-bound** | `vllm`, `tei`, `tei_reranker`, `vllm-translation-guardrail` | Per-GPU budget | One replica per GPU; concurrent requests contend. dataprep is GPU-PLACED but NOT in this group — see the single-replica row below |
 | **AI — single-replica** | `dataprep-arango-service` | **No** | Single-replica contract (#1247): per-process task registry, boot recovery and slot pool break silently beyond one replica — see the Dataprep section |
 | **Observability — storage-bound** | `victoriametrics`, `victorialogs`, `victoriatraces` | Per storage | Retention/size tradeoff (see env vars) |
 

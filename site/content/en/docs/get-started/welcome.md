@@ -39,8 +39,8 @@ ecosystem.
 ## How a query flows
 
 ```
-User → Frontend (Vue) → Backend (BFF) → Agent service → Retrieval
-  → Retriever (ArangoDB) → Reranker → LLM (vLLM) → Response
+User → Frontend (Vue) → Backend (BFF) → Agent service
+  → retrieval-service (embed → ArangoDB → rerank) → vLLM → verdict → Response
 ```
 
 Every stage emits OpenTelemetry traces so a single query can be debugged

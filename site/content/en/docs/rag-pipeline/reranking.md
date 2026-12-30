@@ -90,7 +90,7 @@ the user-facing signal is the **grounding verdict**, decided at finalize by
 the verification pipeline against the evidence the run actually served:
 
 - `grounding_status: grounded | ungrounded | unverified` — the tri-state
-  verdict (see [Generation → The grounding verdict]({{< relref "generation" >}}#the-grounding-verdict-abstention)).
+  verdict (see [Generation → The grounding verdict]({{< relref "generation" >}}#abstention)).
 - `insufficient_evidence: {required, reasons}` — when `required: true`,
   the delivered text is the standard insufficiency message: nothing was
   drafted from evidence.

@@ -133,8 +133,7 @@ Retired knobs, not read by retrieval-service: `RETRIEVER_ARANGO_FETCH_K`,
 > **Tuning order.** Start with the defaults, then adjust
 > `RETRIEVER_ARANGO_K` for breadth, and the
 > thresholds for precision. Enable hybrid (BM25) when proper nouns, codes,
-> or rare terms matter for recall. Enable graph traversal last — it helps
-> when a domain is densely cross-referenced but adds latency.
+> or rare terms matter for recall.
 
 ## Embedding-model note
 

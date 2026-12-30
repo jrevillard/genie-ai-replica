@@ -80,7 +80,7 @@ through query and back to the user.
   draft is checked against the evidence it actually served, and an
   unsupported draft is replaced by the standard insufficiency message
   (`insufficient_evidence.required: true`). A mechanism, not a prompt — see
-  [Generation → The grounding verdict]({{< relref "generation" >}}#the-grounding-verdict-abstention).
+  [Generation → The grounding verdict]({{< relref "generation" >}}#abstention).
 - **Sovereign and self-hosted.** Every model (embedding, reranker, LLM,
   translation) runs on infrastructure you control via vLLM / TEI.
 - **Configurable, not hardcoded.** Knobs such as retrieval depth, reranker

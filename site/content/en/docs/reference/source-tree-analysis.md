@@ -626,16 +626,13 @@ flowchart TB
 
 #### Service Groups
 
-1. **Layer 1: OPEA AI/ML Infrastructure** (`profile: [opea]`)
+1. **Layer 1: OPEA AI/ML Infrastructure** (`profile: [opea]` + the
+   `gpu-models` model tier)
+   - `dataprep-arango-service` - The surviving OPEA ingestion microservice
    - `vllm` - LLM inference service
-   - `tei-embedding` - Text embeddings (TEI)
-   - `embedding` - Embedding microservice
-   - `tei-reranker` - Reranking (TEI)
-   - `retriever` - Hybrid vector-graph retriever
-   - `reranker` - Reranking microservice
-   - `dataprep` - The surviving OPEA ingestion microservice
-   - `dataprep` - Document ingestion
-   - `translation` - Translation service (GPU)
+   - `tei` - Text embeddings (TEI)
+   - `tei_reranker` - Reranking (TEI)
+   - `vllm-translation-guardrail` - Translation vLLM (GPU)
 
 2. **Layer 2: GENIE.AI Services**
    - `frontend` - Vue 3 web app (`components/gov-chat-frontend/`)

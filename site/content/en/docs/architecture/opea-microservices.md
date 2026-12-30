@@ -53,7 +53,7 @@ graph TB
 | **dataprep** | `genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py` | Docling parse → dynamic-size chunk → contextual prefix (optional) → LLM labeling → vector embedding → ArangoDB write. Emits the `ingestion_log` to the backend. | `POST /v1/dataprep/ingest_file`, `POST /v1/dataprep/retract_file` (called by Document Repository via admin service account) |
 | **retrieval-service** | `components/retrieval-service/` | Executes the answering path's search: TEI query embedding → ArangoDB dense/hybrid search → TEI rerank. | the `RETRIEVER_*` / `RERANKER_*` knob surface (see below) |
 | **agent-service** | `components/agent-service/` | The governed run loop: budget, cancellation, tools, verdict. The only answering entry point. | `POST /v1/runs` — `docs/agentic-wire-contract.md` |
-| **vllm / tei / tei_reranker** | compose `gpu-models` profile, chart `opea.gpu.*` | Model serving, shared by dataprep (labelling, doc context, chunk embedding) and the answering path (generation, query embedding, rerank). | `VLLM_*`, `TEI_EMBEDDING_ENDPOINT`, `TEI_RERANKER_ENDPOINT` |
+| **vllm / tei / tei_reranker** | compose `gpu-models` profile, chart `opea.gpu.*` | Model serving, shared by dataprep (labelling, doc context, chunk embedding) and the answering path (generation, query embedding, rerank). | `VLLM_*`, `TEI_EMBEDDING_ENDPOINT`, `TEI_RERANKING_ENDPOINT` |
 
 ## 2. The ingestion flow (dataprep)
 
@@ -118,8 +118,7 @@ service extracts and propagates.
 | `dataprep.ingest` / `dataprep.retract` | dataprep | `dataprep.file_type`, `dataprep.file_size_bytes`, `dataprep.file_id` |
 | `dataprep.chunking` | dataprep | `dataprep.chunk_count` |
 | `dataprep.llm.label_chunk` / `dataprep.llm.label_batch` | dataprep | `dataprep.chunk_index`, `dataprep.llm_attempt`, `dataprep.llm_model`, `dataprep.llm.completion_tokens` |
-| the run's spans | agent-service | see `docs/agentic-wire-contract.md` §2 and
-[Tracing how-to](/docs/operate/tracing-howto/) |
+| the run's spans | agent-service | see `docs/agentic-wire-contract.md` §2 and the [Tracing how-to](/docs/operate/tracing-howto/) |
 
 For the full per-phase breakdown and an end-to-end debug recipe, see
 [Debugging with Tracing & Logs](/docs/operate/tracing-howto/).

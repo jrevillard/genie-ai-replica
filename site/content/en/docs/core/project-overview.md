@@ -138,7 +138,6 @@ host-exposed. All other services are inter-container only on the
 | vLLM | 8000 | No — internal, model tier |
 | TEI (embedding / reranker) | 80 | No — internal, model tier |
 | Dataprep | 5000 | No — internal OPEA |
-| Translation | 8888 | No — internal OPEA |
 | Keycloak | 8080 | No — via Kong `/auth` |
 | Kong | 8000 (proxy) / 8001 (admin, internal only) | No |
 | PostgreSQL | 5432 | No |

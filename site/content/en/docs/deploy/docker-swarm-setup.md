@@ -798,10 +798,10 @@ flowchart LR
     subgraph App["App node<br/>(gateway=true, genieai=true, gpu=true)"]
         app_svc["Frontend, Backend,<br/>ArangoDB, Redis, ..."]
         agent_svc["Agent service"]
-        retriever["Retriever"]
+        ret_svc["Retrieval service"]
         dataprep["Dataprep"]
         app_svc --- agent_svc
-        app_svc --- retriever
+        agent_svc --- ret_svc
         app_svc --- dataprep
     end
 
@@ -820,7 +820,7 @@ flowchart LR
     end
 
     agent_svc -. "internal" .-> nginx_g
-    retriever -. "HTTPS 443" .-> nginx_g
+    ret_svc -. "HTTPS 443" .-> nginx_g
     dataprep -. "HTTPS 443" .-> nginx_g
 ```
 

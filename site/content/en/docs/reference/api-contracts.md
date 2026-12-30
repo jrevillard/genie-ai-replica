@@ -865,11 +865,11 @@ stable; renaming a field is a breaking change.
 Example stream (English-then-flip path):
 
 ```
-data: {"type":"metadata","queryId":"abc123","responseTime":0,"source_documents":[...],"confidence_score":0.87,"is_grounded":true}
-
 data: {"type":"chunk","content":"The policy states that "}
 
 data: {"type":"chunk","content":"applicants must..."}
+
+data: {"type":"metadata","queryId":"abc123","responseTime":0,"source_documents":[...]}
 
 data: {"type":"translation","content":"La politique indique que les candidats doivent..."}
 

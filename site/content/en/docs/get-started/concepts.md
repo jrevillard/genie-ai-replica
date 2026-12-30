@@ -19,13 +19,11 @@ flowchart LR
     KG --> DR[Document Repository]
     BE --> KC[Keycloak<br/>OIDC]
     BE --> AG[Agent service<br/>governed run]
-    CQ --> EM[Embedding wrapper<br/>:6000]
-    EM --> TEI[TEI]
-    CQ --> RT[Retriever<br/>ArangoDB]
-    CQ --> RR[Reranker<br/>TEI]
-    CQ --> LM[vLLM<br/>LLM]
+    AG --> RS[Retrieval service<br/>embed + search + rerank]
+    RS --> TEI[TEI]
+    AG --> LM[vLLM<br/>LLM]
     DR --> ADB[(ArangoDB<br/>vectors + graph + docs)]
-    RT --> ADB
+    RS --> ADB
     DP[Dataprep<br/>PDF / Word / etc.] --> ADB
     DR --> DP
 ```
@@ -34,7 +32,7 @@ Two paths converge at NGINX: the SPA (Vue / Flutter, served on
 `location /` via the frontend container port 8090) and the API (Kong
 proxies `/api/*` and `/auth/*` to the backend BFF). One request then
 travels: User → Nginx → Kong → Backend → Agent service →
-{Embedding wrapper → TEI, Retriever, Reranker, vLLM} → streamed
+{retrieval-service (embed → ArangoDB → rerank), vLLM} → streamed
 response back. Documents are ingested through the Document Repository
 / Dataprep path into ArangoDB.
 

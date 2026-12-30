@@ -357,9 +357,10 @@ variant. On Compose there is no suffix knob: set
 `GENIE_AI_AGENT_SERVER_IMAGE_TAG=v1.2.3-deep-agents` directly, and name
 the runtime in `AGENT_RUNTIME_ID` so it matches the image.
 
-**`opea.enabled`** and **`opea.gpu.mode`** — enable the six OPEA
-services (agent-service, retrieval-service, dataprep,
-translation) and pick the model-source world:
+**`opea.enabled`** and **`opea.gpu.mode`** — enable the OPEA ingestion
+tier (dataprep) and pick the model-source world for it. The agent tier
+(agent-service, retrieval-service) is ALWAYS on — it is not gated by
+this switch:
 
 | Mode | Models run where | Endpoint layout |
 |---|---|---|

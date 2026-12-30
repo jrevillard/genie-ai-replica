@@ -28,6 +28,11 @@ variables:
   # outlived their get_sources budget (constant 65 s deaths with an empty
   # trace, measured 2026-11-17). The release process runs locally and is
   # unaffected.
+  #
+  # ONE job overrides this: chart:lint, which judges a chart change against
+  # the release line it lands on and therefore needs the line WHOLE (see the
+  # job's own variables block). It pays the 2.1 GB download the operator
+  # accepted for that judgment; every other job keeps the shallow clone.
   GIT_DEPTH: "1"
   TRIVY_IMAGE_TAG: "aquasec/trivy:0.57.0"
   SYFT_VERSION: "v1.26.0"
@@ -1606,13 +1611,13 @@ container_scanning:
 # The chart version gate's own paths: the gate AND the test file that
 # drives its branches — an MR that loosens the gate must run the gate's
 # tests, the property the lock checker's lane carries (#2182). The
-# deepen loop script rides the same lane: it drives the gate and carries
-# the budget arithmetic the tests pin (#3125).
+# gate's runner script rides the same lane: it drives the gate and
+# carries the fetch plan the tests pin (#3198).
 .chart_version_check_changes: &chart_version_check_changes
   [
     "scripts/ci/chart-version-check.py",
     "scripts/ci/test_chart_version_check.py",
-    "scripts/ci/chart-lint-deepen.sh",
+    "scripts/ci/chart-lint-check.sh",
     ".gitlab-ci.yml"
   ]
 
@@ -5533,86 +5538,32 @@ chart:lint:
   stage: test
   interruptible: true
   variables:
-    # The depth the chart version gate's history fetch reaches. The gate
-    # must read the change's OWN commit range (the diff-base range), and a
-    # range that outgrows this bound is a LOUD gate failure naming it — so
-    # this number is the operator's sizing knob. Measured cost of the
-    # target-branch fetch in isolation: ~54 MB of git objects at depth
-    # 200. The 2.1 GB that motivated the depth-1 checkout is the FULL
-    # CLONE (its largest single blob is 33.5 MB): the deepen loop below
-    # walks the target branch to the RELEASE LINE's root when the line's
-    # history is cut (a release line cannot be judged over the states the
-    # fetch reached — a version number the unread states spent would be
-    # invisible), so a merge-request pipeline's fetch now approaches the
-    # full clone. That is the accepted cost of judging a release line
-    # honestly, and CHART_HISTORY_MAX_DEPTH bounds its depth.
-    CHART_HISTORY_DEPTH: "200"
-    # The depth the chart version gate's job may reach: an ABSOLUTE
-    # ceiling on the depth of the JUDGED chain — the one the counter
-    # measures (the chain the GATE judges: a checkout whose HEAD
-    # carries a second parent judges the merge result's FIRST parent
-    # (the target tip the result was built from); otherwise the release
-    # line under the ref the job fetched the target branch under
-    # (refs/remotes/origin/chart-target); and with no target branch
-    # carried under that ref (no target branch named, or the ref
-    # absent), the measurement falls back to HEAD's first-parent
-    # chain — the gate's THIRD carrier, the branch under its own name
-    # in the target project, is the STOP's test, not the budget's
-    # measure; the
-    # OTHER chains a round deepens — a merge-request's source branch
-    # below the merge result — are NOT part of the measurement, so a
-    # checkout can hold more than this number in total) — not a number
-    # of commits to ADD. The gate
-    # reads the change's OWN commit range,
-    # and that range starts at a commit the first fetch may not have
-    # reached: the branch's fork point, or the merge request's diff
-    # base. The bound is ADAPTIVE — the gate says "out of reach" (exit
-    # 3) and the job deepens and asks again — so this number is where
-    # the deepening stops, not where it starts.
+    # The whole history: the chart version gate judges a change against the
+    # RELEASE LINE it lands on, and that judgment needs the line whole — a
+    # version number the line's unread states spent would be invisible, and
+    # the gate cannot tell whether the version this change lands is one of
+    # them. The lines grow with every commit on them (the PRD line measured
+    # 2179 first-parent commits, main 1863, on a FULL fetch), so no bounded
+    # depth holds them forever: the job reads them all.
     #
-    # The counter is MEASURED fresh every round by the deepen script
-    # (`git rev-list --first-parent --count` of the release line in
-    # scripts/ci/chart-lint-deepen.sh, #3125) — never accumulated per
-    # round: the first cut added both of a round's deepens to the chain
-    # only one of them advances, and the loop quit at roughly half the
-    # budget. The loop CLIPS the round's deepening to the budget left
-    # (the step sequence doubles, so the last step before the ceiling
-    # overshoots it) and stops when a round adds nothing — the history
-    # cannot grow any more — then fails naming that cause: the knob
-    # cannot widen a deepening it already clips.
-    #
-    # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd:
-    # the PRD-vs-main fork point sits 990 reachable commits (545
-    # first-parent) behind the tip; #3006 ignores unrelated stale remote
-    # branches, so the loop stops at the readable parent's fork point
-    # (counter 605).
-    #
-    # Raised from 2000 to 3000 on 2026-12-25 (!1751), then to 4000 the
-    # same day once the line's real length was measured: the knob now bounds the
-    # RELEASE LINE's own first-parent length, and the lines grow. The
-    # PRD line MEASURED 2179 commits (a FULL fetch — a shallow clone
-    # truncates both lines by the same 354) and gained 447 in 30 days,
-    # so it had ALREADY crossed the old ceiling: the budget stop would
-    # have fired on every pipeline touching it. 4000 covers the PRD line
-    # for ~4 months at that rate, and main (1863, +217/30 days) for
-    # ~10 months. The knob costs nothing until a line actually reaches it (the
-    # loop stops when the gate can answer, not when the ceiling is
-    # reached). Raise it as the lines grow — the budget message names the
-    # depth the deepening reached next to the ceiling.
-    CHART_HISTORY_MAX_DEPTH: "4000"
+    # This job therefore overrides the pipeline-global shallow clone
+    # (GIT_DEPTH: "1" — the full clone is the pipeline's heaviest step, a
+    # 2.1 GB blob committed by mistake) and pays that download for one
+    # judgment. The cost is the operator's, accepted with this job's
+    # contract; every other job keeps the shallow clone.
+    GIT_DEPTH: "0"
     # The branches releases are published from, besides the default
     # branch — ONE owner for the release-line list (#3183, #3191): the
-    # gate (chart-version-check.py) reads it for the judgment and the
-    # deepen script (chart-lint-deepen.sh) for its fetch plan.
+    # gate (chart-version-check.py) reads it for the judgment.
     # Whitespace-separated fnmatch globs. A new release line (a campaign
     # branch, a new product release line) is a one-line change HERE — the
-    # place an operator looks when they open the line — not a code edit
-    # in two scripts. An EMPTY value means the default lines, never
+    # place an operator looks when they open the line — not a code edit.
+    # An EMPTY value means the default lines, never
     # "none" (stripping them would judge every push as a feature
     # branch's, with no collision check). The value below MUST equal the
-    # gate's DEFAULT_RELEASE_LINE_PATTERNS and the deepen script's
-    # fallback literal; test_the_release_line_lists_cannot_drift fails
-    # when the three copies drift.
+    # gate's DEFAULT_RELEASE_LINE_PATTERNS;
+    # test_the_release_line_lists_cannot_drift fails when the two copies
+    # drift.
     CHART_RELEASE_LINE_PATTERNS: "*/prd release/*"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
@@ -6148,55 +6099,38 @@ chart:lint:
     # Git-path source — the install decision is the source's artifact
     # digest.) The rule is in .claude/rules/K8s-WORKFLOW.md ("Bump per
     # push, not per batch"); this gate makes it enforceable.
-    # The gate reads git history, and the runner checkout is depth-1
-    # (global GIT_DEPTH — a full clone is a 2.1 GB download, see the
-    # variables block). A depth-1 checkout GRAFTS its commit: git treats
-    # it as parentless, so the merge result's second parent (HEAD^2)
-    # cannot be resolved and the commit cannot be diffed against its
-    # parent.
+    # The gate reads git history, and this job checks out the WHOLE
+    # history (the job's own GIT_DEPTH: "0" — the pipeline-global
+    # shallow clone would GRAFT the commit, and the merge result's second
+    # parent (HEAD^2) could not be resolved). The judgment needs the
+    # RELEASE LINE whole, and the lines grow: the whole history is the
+    # only checkout that holds them all.
     #
-    # The initial fetch plan (the target branch, the branch tips when the
-    # fork-point scan reads them, and this checkout's own chain) and the
-    # deepening loop have ONE owner: scripts/ci/chart-lint-deepen.sh
-    # (#3198). It fetches before its first gate run, records every fetch's
-    # outcome (a failure is warned on immediately and summarized before
-    # every exit that can follow a fetch, and named at the budget stop),
-    # and keeps the refspec, URLs, fork rule and wildcard exemptions in
-    # a single place.
+    # The fetch the runner's checkout cannot make has ONE owner:
+    # scripts/ci/chart-lint-check.sh (#3198). In a fork pipeline 'origin'
+    # is the fork and the release line lives in the TARGET project, so
+    # the script fetches the target branch whole into the job's own ref
+    # namespace (refs/remotes/target/chart-target, outside
+    # refs/remotes/origin/* so a fork-owned branch of the same name
+    # cannot be read as the target's line — #3186). It keeps the refspec,
+    # the URLs and the fork rule in a single place, and names a failed
+    # fetch before the gate answers.
+    #
     # The gate reads THIS change's commit range, and that range starts at
-    # a commit the fetch may not have reached: the branch's fork point (a
-    # branch pipeline) or the merge request's diff base (a merge-request
-    # pipeline). The bound was fixed at depth 50, and a branch that
-    # forked more than that back LOST its fork point: the gate fell
-    # through to comparing the last two chart commits of HEAD — a pair
-    # this change never made, and a pair that can be bumped on the other
-    # side of the history, which launders an unbumped change here into a
-    # green pipeline (#2555).
+    # a commit a shallow checkout may not have reached: the branch's fork
+    # point (a branch pipeline) or the merge request's diff base (a
+    # merge-request pipeline). A checkout that does not carry it is a
+    # LOUD failure now, not a verdict about a pair the change never made.
     #
-    # The bound is ADAPTIVE now: the gate answers "out of reach" (exit 3)
-    # when the history it needs is not there yet, and the job deepens and
-    # asks again. Both fetches grow: the branch tips (the fork-point
-    # scan's candidates) and the checkout's own chain (the range's
-    # upper end). The deepening stops at CHART_HISTORY_MAX_DEPTH, and
-    # the job then fails with the knob named — a loud failure beats a
-    # verdict about a pair the change never made. The loop's exit
-    # discipline lives in the script: a failure exit fails the job
-    # (red), success returns and the remaining steps of this job (the
-    # clearable-blocks sweep, the instance-count check, the
-    # cluster-scope check) all run.
-    # The adaptive deepen loop and the two gate invocations live in
-    # their own script now: a shell loop embedded in a YAML script
-    # item cannot be driven by a test, and the budget arithmetic it
-    # carried is what failed on the #3125 main pipeline (the counter
-    # credited both of a round's deepens to the chain only one of
-    # them advances, so the loop quit at ~800 fetched of a 2000
-    # budget and chart:lint went red on a main push). The script is
-    # TESTED (verify:chart-version-check drives it); exit codes:
-    # 0 = both gates answered, 1 = a gate failed or the budget ran
-    # out — the job is red either way. Success must NOT exit the
-    # job's remaining steps, and a script process returns without
-    # touching this job's shell.
-    - bash scripts/ci/chart-lint-deepen.sh
+    # The two gate invocations live in their own script: a shell block
+    # embedded in a YAML script item cannot be driven by a test. The
+    # script is TESTED (verify:chart-version-check drives it); exit
+    # codes: 0 = both gates passed, the gate's own exit code otherwise
+    # (1 = a failed verdict or a history the gate could not read, 3 =
+    # the release line is not carried by this checkout) — the job is red
+    # either way. Success must NOT exit the job's remaining steps, and a
+    # script process returns without touching this job's shell.
+    - bash scripts/ci/chart-lint-check.sh
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF
     # (the same meaning as `enabled: false`) — and the chart degrades to

@@ -1197,6 +1197,16 @@ describe('scanElements — W-A294 follow-ups (#3304, #3305, #3306)', () => {
       { name: 'a', value: '', hasValue: false },
       { name: 'b', value: 'x>y', hasValue: true }
     ]);
+    // the solidus right after a bare name is the SELF-CLOSING solidus: the
+    // attribute is `a` and the tag closes — oracle 3.5.44: props ["a"],
+    // isSelfClosing true (#3312). The #3310 fold reaches the same solidus:
+    // the folded name ends at the `/` (oracle: props ["=x"]).
+    expect(attributesOf('<div a/>')).toEqual([{ name: 'a', value: '', hasValue: false }]);
+    expect(attributesOf('<div =x/>')).toEqual([{ name: '=x', value: '', hasValue: false }]);
+    // the verdict is tagEnd's own attr-name → self-closing transition: the
+    // <p> after `<div a/>` is a SIBLING, not a child
+    expect(elementsOf('<div a/><p class="x">t</p>', 'p').map((e) => e.html)).toEqual(['<p class="x">t</p>']);
+    expect(scanElements('<div a/><p class="x">t</p>', () => true)[0].children).toBe(0);
   });
 
   test('the pairing guard reads regions in order, not the nearest < alone', () => {

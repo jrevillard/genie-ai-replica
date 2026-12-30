@@ -1650,6 +1650,8 @@ def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
         ("no-target-project", "group/project", None, True, 0, None),
         ("no-target-branch", "group/project", "group/project", False, 3,
          "This pipeline names no target branch"),
+        ("no-target-branch-fork", "fork/project", "group/project", False, 3,
+         "This pipeline names no target branch"),
     ]
     for name, project, target_project, target_named, code, carrier in cases:
         env = {
@@ -1669,8 +1671,9 @@ def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
         shim_root.mkdir()
         shim_env, log = _shim_git(shim_root, env)
         _run_check_script(checkout, shim_env)
+        invocations = log.read_text(encoding="utf-8")
         fetched = _ran_fetch(
-            log.read_text(encoding="utf-8"),
+            invocations,
             refspec="+refs/heads/main:refs/remotes/target/chart-target",
         )
         # The gate's own copy of the rule, under the same environment.
@@ -1682,10 +1685,20 @@ def test_the_runner_and_the_gate_agree_on_which_pipeline_is_the_fork(
             monkeypatch.setenv("CI_MERGE_REQUEST_PROJECT_PATH", target_project)
         same_project = module.in_target_project()
         expected_fetch = target_named and not same_project
-        assert fetched == expected_fetch, (
-            f"{name}: the runner fetched={fetched}, the gate answers "
-            f"same_project={same_project} (expected fetch={expected_fetch})"
-        )
+        if expected_fetch:
+            assert fetched, (
+                f"{name}: the runner must fetch the release line from the "
+                "target project"
+            )
+        else:
+            # NO fetch at all — not even one for another branch: the
+            # runner fetches by name, and a pipeline that names no target
+            # branch fetches nothing.
+            assert not _ran_fetch(invocations), (
+                f"{name}: the runner must fetch nothing — the gate answers "
+                f"same_project={same_project} (expected fetch="
+                f"{expected_fetch})"
+            )
         # The gate's own answer in that shape: its exit code, and the
         # line it names as the carrier when it cannot judge.
         gate_code, gate_output, _ = _run_env(checkout, env)

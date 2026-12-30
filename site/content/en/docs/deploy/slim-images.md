@@ -46,8 +46,6 @@ Measured on one host, same base image:
 
 | image | `:main` | `:main-slim` |
 |---|---|---|
-| `genie-ai-reranker` | 6.82 GB | 848 MB |
-| `genie-ai-retriever-arango` | 8.54 GB | 690 MB |
 | `genie-ai-dataprep-arango` | 10.0 GB | 2.25 GB |
 
 ## What the slim variant drops, per image
@@ -55,9 +53,8 @@ Measured on one host, same base image:
 The slim variants carry **no model stack at all** — no PyTorch, no CUDA
 wheels, no local weights:
 
-- **reranker** — nothing. The reranker is a client: it calls the rerank
-  endpoint and holds nothing.
-- **retriever** — no in-process embedding fallback. The retriever loads a
+- **dataprep** — the slim dataprep delegates the document conversion to a
+  remote docling-serve and carries no local model stack.
   sentence-transformers model locally only when **no** embedding endpoint is
   configured; the slim image therefore needs a remote embedding endpoint,
   which the external-GPU mode always has.

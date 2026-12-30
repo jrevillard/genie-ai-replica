@@ -41,7 +41,7 @@ watch.
 | **Stateless** | `backend`, `frontend`, `kong`, `otel-collector` | Yes (freely, except `otel-collector`) | Add replicas behind the same Kong route; `otel-collector` is `mode: global` (one replica per Swarm node — do not override) |
 | **Stateful — single-writer** | `arango-vector-db`, `postgres`, `redis-cache` | Single instance by design | HA needs external/managed service |
 | **Stateful — sticky** | `document-repository`, `keycloak` | Keycloak: clustering mode. Doc-repo: shared volume (NFS, EFS) | Uploads are volume-bound |
-| **AI — GPU-bound** | `vllm`, `embedding`, `reranker`, `retriever-arango-service`, `chatqna-xeon-backend-server`, `translation`, `textgen` | Per-GPU budget | One replica per GPU; concurrent requests contend |
+| **AI — GPU-bound** | `vllm`, `tei`, `tei_reranker`, `vllm-translation-guardrail`, `dataprep-arango-service` | Per-GPU budget | One replica per GPU; concurrent requests contend |
 | **AI — single-replica** | `dataprep-arango-service` | **No** | Single-replica contract (#1247): per-process task registry, boot recovery and slot pool break silently beyond one replica — see the Dataprep section |
 | **Observability — storage-bound** | `victoriametrics`, `victorialogs`, `victoriatraces` | Per storage | Retention/size tradeoff (see env vars) |
 
@@ -148,12 +148,10 @@ volume (`doc_repo_uploads` mounted at `/app/uploads`). For multiple replicas:
 
 ## AI services (GPU-bound)
 
-GPU services ship a single replica per GPU node. The compose uses two
-templates: `replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}` for the
-heavyweight services (`vllm`, `vllm-translation-guardrail`, `translation`, `tei`,
-`tei_reranker`) and `replicas: ${DEPLOY_OPEA:-1}` for the lighter OPEA
-wrappers (`textgen`, `embedding`, `reranker`,
-`retriever-arango-service`, `chatqna-xeon-backend-server` — dataprep uses
+GPU services ship a single replica per GPU node. The compose uses
+`replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}` for the
+model services (`vllm`, `vllm-translation-guardrail`, `tei`,
+`tei_reranker` — dataprep uses
 the same expression but is NOT in this scaling group: it is single-replica
 by contract regardless of GPU budget, see the Dataprep section below).
 Each replica
@@ -221,26 +219,22 @@ docker service scale genieai_embedding=3
 docker service scale genieai_reranker=2
 ```
 
-These are independent of each other; chatqna calls embedding during ingest
+These are independent of each other; dataprep calls the embedding endpoint during ingest
 and reranker during query. If only one is hot, scale that one only.
 
-### Retriever / ChatQnA / Translation / Textgen
+### The answering tier (agent-service / retrieval-service)
 
-Scale per GPU availability. Each replica pins to one GPU (`node.labels.gpu
-== true`). Concrete service names (do not abbreviate when scaling):
+Scale per CPU/RAM budget (this tier does not touch the GPU). Concrete
+service names (do not abbreviate when scaling):
 
 | Logical name | Compose service name | Internal port |
 |---|---|---|
-| Retriever | `retriever-arango-service` | 7000 |
-| ChatQnA | `chatqna-xeon-backend-server` | 8888 |
-| Translation | `translation` | 8888 |
-| Textgen | `textgen` | 9000 |
+| Agent service | `agent-service` | 8010 |
+| Retrieval service | `retrieval-service` | (internal) |
 
 ```bash
-docker service scale genieai_chatqna-xeon-backend-server=2
-docker service scale genieai_retriever-arango-service=2
-docker service scale genieai_translation=2
-docker service scale genieai_textgen=2
+docker service scale genieai_agent-service=2
+docker service scale genieai_retrieval-service=2
 ```
 
 ## Observability — storage-bound
@@ -294,7 +288,7 @@ placement constraints:
 |---|---|
 | `node.labels.gateway == true` | `postgres`, `kong`, `kong-migrations`, `kong-config`, `nginx`, `certbot`, `keycloak` |
 | `node.labels.genieai == true` | `frontend`, `backend`, `redis-cache`, `db-migrations`, `document-repository`, `clamav`, `arango-vector-db` |
-| `node.labels.gpu == true` | `vllm`, `textgen`, `vllm-translation-guardrail`, `translation`, `guardrail`, `tei`, `tei_reranker`, `embedding`, `reranker`, `dataprep-arango-service`, `retriever-arango-service`, `chatqna-xeon-backend-server`, `chatqna-xeon-ui-server`, `chatqna-xeon-nginx-server` |
+| `node.labels.gpu == true` | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker`, `vllm-embedding`, `dataprep-arango-service` |
 | `mode: global` (no label) | `otel-collector` — one replica per Swarm node |
 
 Scaling a service whose placement constraint is not present on any node will
@@ -324,7 +318,7 @@ patterns in [Stateful — single-writer](#stateful--single-writer) and
 | Redis `OOM` errors | Cache too small | Scale Redis memory or enable eviction |
 | Keycloak login slow | Auth DB CPU-bound | Scale Postgres or move to managed |
 | `victorialogs` disk filling | Retention too long | Lower `VICTORIALOGS_RETENTION` or add storage |
-| `chatqna` 500s | Downstream (retriever/reranker) saturated | Scale downstream; chatqna is stateless |
+| The answering path 500s / times out | Downstream (vLLM, retrieval-service, TEI) saturated | Scale the saturated leg; the agent service is stateless |
 | Dataprep ingest slow | vLLM labelling bottleneck | Raise `DATAPREP_MAX_CONCURRENT_BATCHES` — dataprep cannot be scaled (single-replica contract, #1247) |
 
 ## Rollback

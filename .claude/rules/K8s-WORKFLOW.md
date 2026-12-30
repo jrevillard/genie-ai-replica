@@ -652,9 +652,9 @@ set before trusting it on a newer release:
 
 Known caveats:
 
-- **The chatqna tokenizer defect is FIXED** (!631): the service counts
-  tokens through the LLM server's `/tokenize` endpoint instead of loading
-  a local `AutoTokenizer`, so a fresh pod serves chat with no HF cache and
+- **The tokenizer defect is FIXED** (!631): token counting goes through
+  the LLM server's `/tokenize` endpoint instead of loading a local
+  `AutoTokenizer`, so a fresh pod serves chat with no HF cache and
   no huggingface.co egress. (The 0.2.130-pass caveat that said otherwise
   is kept in the ledger for the record.)
 - **First-boot ordering**: on a cold cluster the dataprep (and any OPEA

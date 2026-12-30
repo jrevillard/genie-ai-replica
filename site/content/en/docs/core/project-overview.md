@@ -65,7 +65,7 @@ content manager, sovereign reviewer) start here.
 1. Client Layer      — Vue 3 web app, Flutter mobile
 2. API Gateway       — Kong / NGINX
 3. Application Layer — Node.js/Express backend (BFF)
-4. AI Layer          — OPEA microservices (ChatQnA, Retriever, Reranker, Dataprep)
+4. AI Layer          — agent-service + retrieval-service (the answering path), dataprep (ingestion), vLLM/TEI (models)
 5. Data Layer        — ArangoDB (graph + vector), Redis, file storage
 ```
 
@@ -133,10 +133,10 @@ host-exposed. All other services are inter-container only on the
 | ArangoDB | 8529 | Yes |
 | Backend (BFF) | 3000 | No — via Kong `/api` |
 | Frontend | 8090 | No — via Nginx on `/` |
-| ChatQnA | 8888 | No — internal OPEA |
-| Retriever | 7000 | No — internal OPEA |
-| vLLM | 8000 | No — internal OPEA |
-| TEI (embedding / reranker) | 80 | No — internal OPEA |
+| Agent service | 8010 | No — internal, agent tier |
+| Retrieval service | — | No — internal, agent tier |
+| vLLM | 8000 | No — internal, model tier |
+| TEI (embedding / reranker) | 80 | No — internal, model tier |
 | Dataprep | 5000 | No — internal OPEA |
 | Translation | 8888 | No — internal OPEA |
 | Keycloak | 8080 | No — via Kong `/auth` |

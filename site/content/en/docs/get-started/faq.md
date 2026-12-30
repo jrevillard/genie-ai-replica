@@ -21,8 +21,8 @@ LLM. The minimum for a 7B model is 16 GB. See
 
 ### 2. Can I run GENIE.AI fully air-gapped?
 
-Yes. Pull the 18 Docker images from the GitLab Container Registry (21 tags:
-   the dataprep-arango, retriever-arango and reranker images also have a
+Yes. Pull the Docker images from the GitLab Container Registry (the branch tags:
+   the dataprep-arango image also has a
    `-slim` variant), plus
 `quay.io/keycloak/keycloak:26.8.3` (Keycloak runs from its upstream image
 rather than a GENIE.AI-built one), onto a machine with internet, copy them
@@ -46,7 +46,7 @@ See [Configure → External IdP](/docs/configure/external-idp-integration-guide/
 
 ### 4. How is data isolated?
 
-ArangoDB runs in your perimeter. The backend, ChatQnA, and the OPEA stack
+ArangoDB runs in your perimeter. The backend, the agent tier, and the model stack
 talk to it over the Docker network. Nothing leaves your host unless you
 explicitly configure a remote GPU node
 ([Deployment → Remote GPU](/docs/deploy/gpu/)).

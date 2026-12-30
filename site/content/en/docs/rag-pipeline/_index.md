@@ -1,6 +1,6 @@
 ---
 title: RAG Pipeline
-description: Sovereign retrieval-augmented generation pipeline — embedding, hybrid retrieval, reranking, generation, and optional translation.
+description: Sovereign retrieval-augmented generation pipeline — hybrid retrieval, reranking, a governed agentic run, and optional translation.
 weight: 70
 aliases:
   - /docs/rag/
@@ -13,7 +13,7 @@ infrastructure you control: no third-party model API is required.
 ## How a query flows
 
 ```
-Query → Backend (BFF) → ChatQnA → Embedding → Retriever (ArangoDB) → Reranker → LLM → [Translation] → Response
+Query → Backend (BFF) → agent-service (governed run) → retrieval-service (Embedding → ArangoDB → Reranker) → vLLM → verdict → [Translation] → Response
 ```
 
 Every stage emits OpenTelemetry spans, propagated across service boundaries
@@ -39,9 +39,9 @@ through query and back to the user.
 - [Retrieval]({{< relref "retrieval" >}}) — hybrid dense-vector + BM25 retrieval
   over ArangoDB, score thresholds, reciprocal-rank fusion, and label filtering.
 - [Reranking]({{< relref "reranking" >}}) — reranker strategies, score
-  calibration, and how the user-facing confidence score is derived.
-- [Generation]({{< relref "generation" >}}) — the LLM system prompt, abstention
-  behaviour, self-confidence scoring, and translation.
+  calibration, and the grounding verdict that replaced the confidence score.
+- [Generation]({{< relref "generation" >}}) — the governed run's system
+  prompt, the mechanical abstention (the grounding verdict), and translation.
 - [Data labelling strategy]({{< relref "data-labeling" >}}) — how ingested
   chunks are labelled against the taxonomy and filtered at retrieve time.
 - [Contextual retrieval]({{< relref "contextual-retrieval" >}}) — the on-by-
@@ -50,20 +50,19 @@ through query and back to the user.
   the answer in the target language WHILE the English stream is being
   delivered (unit-by-unit, with markdown AST preservation), gated by
   `STREAMING_TRANSLATION_ENABLED`.
-- [Streaming & metadata events]({{< relref "streaming-sse" >}}) — the SSE wire
-  format ChatQnA emits to the backend, including per-token `data:` events,
-  the terminal `data: [DONE]`, and the metadata envelope (`source_documents`,
-  `retrieval_confidence_score`, `confidence_score`, `is_grounded`,
-  `self_confidence`).
+- [Streaming & metadata events]({{< relref "streaming-sse" >}}) — the SSE
+  frames the backend writes to the client: `chunk`, the metadata envelope
+  (verdict fields, citations), the additive agentic frames
+  (`agent_activity`, `agent_verdict`, `agent_pause`), and `done`.
 
 ### Knowledge-base alignment
 
-- [Multi-turn retrieval]({{< relref "multi-turn-retrieval" >}}) — opt-in
-  vector-space blending so follow-up questions retrieve the subject of the
-  previous turn.
-- [Per-request overrides]({{< relref "per-request-overrides" >}}) — how to
-  override `retriever_parameters` and `reranker_parameters` on a single chat
-  request without changing global env defaults.
+- [Multi-turn retrieval]({{< relref "multi-turn-retrieval" >}}) — how
+  follow-up questions retrieve the subject of the previous turn: bounded
+  `turns` in, the model's own standalone retrieval queries out.
+- [Per-request overrides]({{< relref "per-request-overrides" >}}) — the
+  RETIRED v1.5 request-shape record (the agent path carries no per-request
+  retrieval overrides).
 - [Choosing models]({{< relref "choosing-models" >}}) — model and GPU-profile
   selection for embedding, reranking, generation, and translation.
 - [Model capability cache]({{< relref "model-capability-cache" >}}) —
@@ -77,18 +76,17 @@ through query and back to the user.
 
 ## Design principles
 
-- **Grounded by default.** The LLM is instructed to answer only from retrieved
-  context and to abstain when the knowledge base does not contain the answer.
-  `CHATQNA_ENFORCE_ABSTENTION=true` is the default and is the single most
-  important guardrail for a public-sector knowledge base — see
-  [Generation → Abstention]({{< relref "generation" >}}#abstention).
+- **Grounded by default.** The run's verification pipeline decides — the
+  draft is checked against the evidence it actually served, and an
+  unsupported draft is replaced by the standard insufficiency message
+  (`insufficient_evidence.required: true`). A mechanism, not a prompt — see
+  [Generation → The grounding verdict]({{< relref "generation" >}}#the-grounding-verdict-abstention).
 - **Sovereign and self-hosted.** Every model (embedding, reranker, LLM,
-  translation) runs on infrastructure you control via OPEA / vLLM / TEI.
+  translation) runs on infrastructure you control via vLLM / TEI.
 - **Configurable, not hardcoded.** Knobs such as retrieval depth, reranker
   strategy, and the system prompt are environment variables with safe defaults,
   so deployments can tune behaviour without code changes.
-- **Observable.** Each stage is an instrumented span (`chatqna.orchestrate`
-  root, with chatqna-side children such as `chatqna.reranker_selection` emitted
-  during reranker alignment) plus per-request metrics
-  (`genie_ai_chat_request_total`, `genie_ai_chat_rag_latency_seconds`), making latency and
-  retrieval-quality regressions visible in VictoriaMetrics.
+- **Observable.** Each stage is an instrumented span (the BFF's server span,
+  the agent-service run spans, retrieval-service and vLLM children), making
+  latency and retrieval-quality regressions visible in VictoriaTraces and
+  VictoriaMetrics.

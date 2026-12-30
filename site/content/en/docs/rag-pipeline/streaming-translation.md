@@ -28,7 +28,7 @@ aliases:
 Before this feature, the flow for a Spanish-speaking user was:
 
 1. The frontend requested an English-streamed answer (the only path
-   ChatQnA supports).
+   the translation backend supports).
 2. The backend proxied the English SSE stream to the browser.
 3. **At the end** of the stream, the backend ran a full `translate`
    call on the complete English text and emitted a single
@@ -51,12 +51,12 @@ Three problems:
 ## The solution: stream-translate per markdown unit
 
 With `STREAMING_TRANSLATION_ENABLED=1`, the backend buffers the English
-stream from ChatQnA and **commits complete units** (sentences, paragraph
+stream from the backend and **commits complete units** (sentences, paragraph
 breaks) to the translator as soon as they are safe to translate:
 
 ```mermaid
 flowchart TB
-    Src["ChatQnA English SSE stream:<br/>\"Sentence one. Sentence two.\n\nParagraph two begins.\""]
+    Src["Backend English SSE stream:<br/>\"Sentence one. Sentence two.\n\nParagraph two begins.\""]
     Split["stream-boundary.js commits at \\n\\n"]
     U1["\"Sentence one. Sentence two.\""]
     U2["\"Paragraph two begins.\""]

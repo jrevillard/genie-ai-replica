@@ -358,7 +358,7 @@ variant. On Compose there is no suffix knob: set
 the runtime in `AGENT_RUNTIME_ID` so it matches the image.
 
 **`opea.enabled`** and **`opea.gpu.mode`** — enable the six OPEA
-orchestrators (chatqna, retriever, dataprep, reranker, embedding,
+services (agent-service, retrieval-service, dataprep,
 translation) and pick the model-source world:
 
 | Mode | Models run where | Endpoint layout |
@@ -629,7 +629,7 @@ flowchart LR
 
 The chart deliberately ships **no application-level TLS inside the
 cluster**: TLS terminates at the edge, and service-to-service traffic
-(frontend → backend, backend → chatqna, JWTs included) rides the pod
+(frontend → backend, backend → agent-service, JWTs included) rides the pod
 network in the clear. Clusters that require wire encryption for that
 traffic should enable it at the CNI (WireGuard encryption in Cilium or
 Calico) at cluster bootstrap — that covers every pod, including same-node

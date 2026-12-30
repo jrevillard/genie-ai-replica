@@ -23,7 +23,7 @@ Keycloak JWT ──► okf-server authz ──► authorized graph set
                                           │
               chat query ──► BFF carrier (authorized_graph_names)
                                           │
-                              chatqna → retriever (routes per graph)
+                              agent → retrieval-service (routes per graph)
 ```
 
 Three facts define the model:
@@ -272,7 +272,7 @@ the mapper mints.
    receives the authorized graph set (plus a ≤30 s serving-set TTL).
 2. The BFF attaches `authorized_graph_names` to the retrieval context (ADR
    okf-039), together with sticky graphs filtered through that same set.
-3. chatqna re-encodes the set into the retrieval carrier; the retriever routes
+3. the run scopes the set into the retrieval request; retrieval-service routes
    the query into each authorized graph.
 4. Denials (closed mode, or insufficient scope on any other surface) are
    audited as `authz.denied.*` rows; admissions and resolutions carry

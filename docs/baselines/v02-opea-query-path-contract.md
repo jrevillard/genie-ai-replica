@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Artifact | **V02** — verification gate of PRD `agentic-foundations`, Epic 1 / stage S3 |
-| Status | **Recorded** |
+| Status | **Recorded** — the query path it measured is RETIRED (#3127 Phase 2, #3143/#3145, MRs !1763/!1820 and the BFF-relay retirement): the chatqna services, the `MULTI_TURN_*` knobs and the probe are gone; the git history keeps them. The record stands as the frozen measurement the agent path's frozen knob surface was audited against (issue #2360) |
 | Date | 2026-11-18 |
 | Story | [#1947](https://opensource.unicc.org/un/itu/genie-ai/-/issues/1947) — story 1.1, "Record the OPEA query-path behavioral contract (V02)" |
 | Binds | FR-8, FR-29, AR-4 · gates V02 (S3 design) |

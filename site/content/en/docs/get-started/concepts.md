@@ -18,7 +18,7 @@ flowchart LR
     KG --> BE[Backend BFF<br/>Node.js]
     KG --> DR[Document Repository]
     BE --> KC[Keycloak<br/>OIDC]
-    BE --> CQ[ChatQnA<br/>OPEA orchestrator]
+    BE --> AG[Agent service<br/>governed run]
     CQ --> EM[Embedding wrapper<br/>:6000]
     EM --> TEI[TEI]
     CQ --> RT[Retriever<br/>ArangoDB]
@@ -33,7 +33,7 @@ flowchart LR
 Two paths converge at NGINX: the SPA (Vue / Flutter, served on
 `location /` via the frontend container port 8090) and the API (Kong
 proxies `/api/*` and `/auth/*` to the backend BFF). One request then
-travels: User → Nginx → Kong → Backend → ChatQnA →
+travels: User → Nginx → Kong → Backend → Agent service →
 {Embedding wrapper → TEI, Retriever, Reranker, vLLM} → streamed
 response back. Documents are ingested through the Document Repository
 / Dataprep path into ArangoDB.
@@ -54,7 +54,7 @@ language (**translation** when the user's UI is not English).
 | 1 | **Embedding** | Turns text into a 768-D vector | TEI embedding microservice |
 | 2 | **Retrieval** | Hybrid vector + BM25 search over ArangoDB | Retriever microservice |
 | 3 | **Reranking** | Re-scores the top candidates with a cross-encoder | Reranker microservice |
-| 4 | **Generation** | LLM writes the answer from the top chunks | ChatQnA → vLLM |
+| 4 | **Generation** | LLM writes the answer from the kept evidence | Agent service → vLLM |
 | 5 | **Translation** *(optional)* | Translates the response to the user's UI locale | Translation microservice |
 
 ## The pieces you actually deploy

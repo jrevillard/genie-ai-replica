@@ -1,219 +1,126 @@
 ---
 title: Streaming & Metadata Events
-description: The SSE wire format ChatQnA emits to the backend, the metadata envelope, and the marker-stripping pass that keeps internal conversation markers out of the stream.
+description: The SSE wire the client sees — the BFF's frames, the metadata envelope, the additive agentic frames, and the translation frames.
 weight: 9
 aliases:
   - /docs/rag/streaming-sse/
 mode: reference
 persona: developer
 owner: 'docs-stewards'
-last_reviewed: 2026-09-18
+last_reviewed: 2026-12-30
 ---
 
-When the backend calls `POST /v1/chatqna` with `stream: true`, ChatQnA
-streams the answer back as **Server-Sent Events** (SSE). Each event is a
-single line `data: <json>\n\n`; the terminal event is `data: [DONE]\n\n`.
-Between the first and the last, ChatQnA interleaves per-token content
-events and a single terminal **metadata event** carrying
-`source_documents`, `retrieval_confidence_score`, `confidence_score`,
-`is_grounded`, and (when `LLM_SELF_CONFIDENCE_ENABLED=1`) `self_confidence`.
+The client-facing answer stream is the **backend's** (BFF's)
+`POST /api/queries/stream`: the BFF opens a governed run on the
+agent-service, parses the seam stream, and writes every client frame
+itself (`services/agent-frame-writer.js`). Each event is one line
+`data: <json>\n\n`; the terminal frame is `type: done`.
 
-This page is for backend developers parsing the stream, frontend developers
-rendering the citation list, and operators debugging what the user actually
-receives.
+This page documents the frames a chat client renders. The internal
+seam (BFF ↔ agent-service, the envelope `{run_id, call_id, seq, kind,
+payload}` over `POST /v1/runs`) is a frozen contract documented in
+`docs/agentic-wire-contract.md` (repo) — the client never sees it.
 
 ## Prerequisites
 
-- A running ChatQnA service (`docker service ls | grep chatqna-xeon-backend-server`).
+- A running deployment with the agent tier up (it is always on).
+- The full route and error semantics:
+  [API Contracts — SSE streaming protocol](/docs/reference/api-contracts/).
 - Familiarity with [Generation]({{< relref "generation" >}}) — the
-  metadata envelope is computed there.
-- The canonical source for the streaming logic is
-  `genie-ai-overlay/chatqna/genieai_chatqna.py:_stream_with_metadata`
-  (line 1697 for the function definition, lines 1778-1814 for the
-  terminal metadata envelope assembly).
+  verdict and the translation legs are computed there.
 
 ## Wire format
 
 ```text
-data: {"ops":[{"value":"..."}]}\n\n
-data: {"ops":[{"value":"..."}]}\n\n
-... (per-token content events) ...
-data: {"ops":[{"value":"..."}], "source_documents":[...], "retrieval_confidence_score":0.82, "confidence_score":0.82, "is_grounded":true, "self_confidence":null}\n\n
-data: [DONE]\n\n
+data: {"type":"metadata","queryId":"abc123","responseTime":0,...}
+
+data: {"type":"agent_activity","v":1,"activity":[...]}
+
+data: {"type":"chunk","content":"The policy states that "}
+
+data: {"type":"chunk","content":"applicants must..."}
+
+data: {"type":"agent_verdict","v":1,...}
+
+data: {"type":"done","queryId":"abc123","translationFailed":false}
 ```
 
-Every `data:` line is JSON-encoded and **escaped** (`repr(json_str)`
-then `.encode('utf-8')`) so it can be safely concatenated to the SSE
-stream regardless of content. Decode each line by stripping the `data:`
-prefix and `json.loads` (or equivalent in your language).
+### Frame types
 
-### Per-token content events
+| Type | Fields | Notes |
+|---|---|---|
+| `chunk` | `content: string` | One chunk of the answer text. With per-unit streaming translation on, the content is the translated unit (the client cannot tell the difference — markdown structure is preserved across translation boundaries). |
+| `metadata` | `queryId`, `responseTime`, `source_documents?`, `confidence_score?`, `grounding_status?`, `insufficient_evidence?`, `filter_labels?`, `query_translation_status?`, … | The run's attribution, captured from the run's terminal and forwarded. On the agentic path the verdict fields ride additively — see the metadata table below. |
+| `agent_activity` (version 1) | tool-call started/completed/failed entries | Additive. A tool call dispatched by the run — an older client that does not know the type ignores it. |
+| `agent_verdict` (version 1) | the verification payload | Additive. Emitted after the last chunk, before the metadata. |
+| `agent_pause` (version 1) | display fields + the turn's `queryId` | Additive. The turn's decision surface for a paused run awaiting an approval/choice; the decision endpoint is `POST /api/queries/:queryId/agent-pause/:pauseId/decision`. |
+| `translation` | `content: string` | Only on the post-stream translation path (`STREAMING_TRANSLATION_ENABLED=0`). On the agentic path that leg is GPU-only: with no GPU translation API configured it is skipped and NO `translation` frame is emitted — the `done` frame still reports `translationFailed: false`. |
+| `error` | `message`, `code` | Closes the stream; no `done`, no metadata follows. |
+| `done` | `queryId`, `translationFailed`, `queryTranslationStatus?` | ALWAYS last. `translationFailed: true` = a translation was attempted and failed, the English original stands. `queryTranslationStatus` rides only where the post-stream leg ran (see below). |
 
-Each token of the streamed English answer is one event:
+The five legacy types (`chunk`, `metadata`, `translation`, `error`,
+`done`) are byte-compatible with the pre-agentic dialect; the three
+additive ones (`agent_activity`, `agent_verdict`, `agent_pause`) are
+ignored by a client that does not know them.
 
-```json
-{"ops": [{"value": "Here's "}]}
-{"ops": [{"value": "the "}]}
-{"ops": [{"value": "first "}]}
-```
+Keepalive comment lines (`: keepalive`) are emitted on a fixed interval
+so intermediate proxies do not time out the connection.
 
-When **streaming translation** is enabled
-(`STREAMING_TRANSLATION_ENABLED=1`), the `value` carries the translated
-fragment instead of the English token — the client cannot tell the
-difference in the wire format; it just receives whatever ChatQnA decides
-to publish. Markdown structure (headings, lists, code blocks, links) is
-preserved across translation boundaries via an AST-based
-`translateMarkdown`-per-unit approach.
+## The metadata envelope
 
-### The terminal metadata event
+| Field | Meaning |
+|---|---|
+| `source_documents` | The ANSWER'S BASIS, not the served pool: the citations the delivered answer rests on. A grounded answer lists exactly what its citations claim; an insufficiency answer cites nothing (empty projection even when the run's diagnostics hold served passages); an ungrounded answer's rows stay as diagnostics. |
+| `confidence_score` | **Always `null`** on an agentic turn — the tri-state verdict replaced the synthetic score, so no number is fabricated. Consumers must accept `null` and hide the confidence row. |
+| `grounding_status` | The tri-state verdict: `grounded` / `ungrounded` / `unverified`. |
+| `insufficient_evidence` | `{required, reasons}` — `required: true` means the delivered text is the standard insufficiency message; render the dedicated no-evidence caption keyed on this field beside `grounding_status: "unverified"`. |
+| `grounding_unsupported` | Verbatim short quotes of the assertions the judge could not ground (only on `ungrounded`). Diagnostic — no client renders it yet. |
+| `abstained` / `abstention_reason` | Legacy mechanical-abstention flags retained for compatibility with stored records. |
+| `filter_labels` | The labels the retrieval filtered on — the Inspector's scope. |
+| `query_translation_status` | What the query-translation step fed the embedder: `translated`, `passthrough_english`, `passthrough_unknown_language`, `fallback_timeout`, `fallback_error`. Diagnostic — describes the retrieval query, not the answer. |
 
-The last data event before `[DONE]` is the **metadata envelope**:
+The metadata frame is written before the answer-side translation
+settles, so the ANSWER's own translation outcome rides the `done`
+frame as `queryTranslationStatus` (and `answer_translation_status` on
+the stored record) — present only where the post-stream leg ran; the
+per-unit relay (the shipped default) produces no answer-side status.
 
-```json
-{
-  "ops": [{ "value": "" }],
-  "source_documents": [
-    {
-      "text": "...first chunk text...",
-      "metadata": {
-        "file_id": "...",
-        "labels": ["Healthcare", "Diabetes"],
-        "score": 0.91,
-        "rank": 0
-      }
-    }
-  ],
-  "retrieval_confidence_score": 0.82,
-  "confidence_score": 0.82,
-  "is_grounded": true,
-  "self_confidence": null
-}
-```
+## Failure modes (SSE)
 
-| Field                        | Type             | When present                                 | Meaning                                                                                                                                                                  |
-| ---------------------------- | ---------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `source_documents`           | array            | Always                                       | The kept chunks used for the answer (after reranking). Each entry has `text` and `metadata`.                                                                             |
-| `retrieval_confidence_score` | float 0–1        | Always                                       | Rank-weighted aggregate of the calibrated reranker scores — see [Reranking → The displayed confidence score]({{< relref "reranking" >}}).                                |
-| `confidence_score`           | float 0–1        | Always                                       | The user-facing score. Equals `self_confidence` if available, otherwise `retrieval_confidence_score`.                                                                    |
-| `is_grounded`                | bool             | Always                                       | `true` iff ≥1 chunk passed the reranker. When `false` and `CHATQNA_ENFORCE_ABSTENTION=true`, the answer ends with the configured refusal phrase.                         |
-| `self_confidence`            | int 0–100        | Only when `LLM_SELF_CONFIDENCE_ENABLED=1`    | The LLM's own certainty, from the `[[CONF:n]]` token.                                                                                                                    |
-| `abstained`                  | bool             | Only on an abstaining turn                   | `true` — the turn abstained; see [Generation → Abstention](/docs/rag-pipeline/generation/#abstention).                                                                   |
-| `abstention_reason`          | string           | Only on an abstaining turn                   | The machine cause: `no_documents_retrieved`, `reranker_selected_nothing`, or `reranker_input_too_long`.                                                                  |
-| `filter_labels`              | string[] \| null | Always (chatqna ≥ this field's introduction) | The labels the retrieval filtered on — the Inspector's scope. `null` when the producing chatqna predates the field; see [API contracts](/docs/reference/api-contracts/). |
+| Symptom | Likely cause |
+|---|---|
+| HTTP 501 `STREAMING_DISABLED` | `CHAT_STREAMING_ENABLED=false` |
+| HTTP 401 `UNAUTHENTICATED` | Bearer token missing or invalid |
+| HTTP 400 `UNSUPPORTED_LANGUAGE` | The requested language is not one the deployment can serve — refused before the stream opens |
+| HTTP 502 `AGENT_SERVICE_UNAVAILABLE` | The agent service could not be reached before anything was answered |
+| Stream starts then stops with `AGENT_STREAM_ERROR` | The agent service's stream was cut before the answer completed |
+| Stream starts then stops with `AGENT_RUN_ERROR` | The run failed honestly; the frame's message is the agent's own |
+| Answer arrives in English, `done` carries `translationFailed: true` | The translation backend did not answer — the answer is complete, only its language is not |
+| Stream silently hangs and times out | The agent service is not answering; check `AGENT_UPSTREAM_TIMEOUT_MS` (default 3600000 ms = 60 min) |
 
-The metadata event is emitted **once per request**, on the same SSE
-stream as the content events. Backend parsers should buffer until the
-metadata arrives before surfacing the citation list.
+## Tracing
 
-### Terminal `data: [DONE]`
-
-The SSE standard terminal marker. `data: [DONE]` is **not** JSON; it is
-the literal string `[DONE]`. Parsers should treat it as the end of the
-stream and close the connection.
-
-## Marker stripping (what's not in the stream)
-
-Internal conversation markers must never leak into the visible answer.
-ChatQnA strips the patterns defined in `_CONV_MARKER_PREFIXES`
-(`genieai_chatqna.py:266-275` — covers `_CONV_MSG_SEPARATOR` through
-`_CONV_MARKER_PREFIXES`):
-
-- `|<-MSG->|` and the like — internal chat-history separators.
-- `USER:` / `ASSISTANT:` — role prefixes from the prompt template.
-- The `[[CONF:n]]` self-confidence sentinel (when enabled) — parsed and
-  stripped from the visible text, surfaced separately as
-  `self_confidence`.
-
-Stripping is shared between the streaming path (`_stream_with_metadata`)
-and the non-streaming path (`handle_request`), so a chunked marker that
-spans token boundaries (e.g. `USE` arriving in token 1 and `R:` in
-token 2) is reassembled before the regex strip runs.
-
-Excess-blank markdown runs (e.g. three blank lines from a heading close)
-are also collapsed across token boundaries so the rendered markdown does
-not show visual gaps that did not exist in the source.
-
-## Span attributes emitted
-
-The same metadata fields are emitted as OpenTelemetry span attributes on
-the `chatqna.orchestrate` root span (and per-stage child spans from the
-OPEA megaservice HTTP client instrumentation). The actual span attributes
-on `chatqna.orchestrate` are:
-
-| Span attribute     | Source                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `rag.query_length` | Length of the query fed into the megaservice.                                                               |
-| `rag.model_id`     | The chat LLM model (resolved from `VLLM_LLM_MODEL_ID` or the live vLLM endpoint via `core/model_cache.py`). |
-| `rag.chunk_count`  | Number of chunks that reached the LLM after reranking.                                                      |
-
-Additional attributes emitted from the reranker microservice span:
-
-| Span attribute                                                                                      | Source                                                                                                                                                                                                |
-| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reranker.strategy`                                                                                 | The strategy used for this request (`slice`, `adaptive`, etc.).                                                                                                                                       |
-| `reranker.input_doc_count` / `reranker.output_doc_count`                                            | Candidate and kept chunk counts.                                                                                                                                                                      |
-| `reranker.score_threshold`                                                                          | The `RERANKING_THRESHOLD` value applied. Emitted only when the strategy is `threshold` or `slice_threshold` — the only two that consult it. Absent on a `slice` / `knee_threshold` / `adaptive` span. |
-| `rag.adaptive_context_decay_factor` / `rag.adaptive_min_value_threshold` / `rag.adaptive_breakdown` | Emitted on the reranker microservice span when `adaptive` was used.                                                                                                                                   |
-
-The `is_grounded`, `confidence_score`, and `self_confidence` values are
-**not** exposed as chatqna span attributes — they are surfaced via the
-SSE metadata event (see the metadata envelope above). The `abstained`
-value is exposed both as a metric attribute on `genie_ai_chat_request_total`
-in VictoriaMetrics and as the `answer.abstained` attribute on the
-`chatqna.stream_outcome` span, derived from the same retrieval signal.
-
-Look for these on VictoriaTraces to debug why a particular answer was
-generated. Per-stage child spans are OPEA megaservice HTTP client spans
-named `METHOD /path` by the request hook in `genie-ai-overlay/tracing.py`,
-e.g. `POST /v1/embeddings`, `POST /v1/retrieval`, plus the chatqna-side
-`chatqna.reranker_selection` emitted during the reranker alignment.
-
-## Custom metrics
-
-ChatQnA emits two per-request metrics, scraped by the OTel Collector and
-forwarded to VictoriaMetrics:
-
-| Metric                                                            | Type      | Attributes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `genie_ai_chat_request_total` (`chat_requests_total`)             | Counter   | `response_type` (`streaming`/`sync`), `abstained` (`true`/`false` — `true` when the reranker refused the input, or — while the abstention instructions are enforced, `CHATQNA_ENFORCE_ABSTENTION` on by default — when the retrieval returned no document or the reranker kept none of the matched documents; a deployment with the guardrail off counts those turns as `false`), `abstention_reason` (the machine code — `no_documents_retrieved`, `reranker_selected_nothing`, `reranker_input_too_long`, `translation_input_too_long` — or empty when the turn did not abstain; splits a spike into stale scopes vs an over-rejecting reranker; the translation code marks a turn refused with HTTP 422 because the query or the reply did not fit the translation window, and that turn is counted with `error` = `true`), `error` (`true`/`false`), `retrieval_source` (`chunk`/`chunk_label_filter`/`hybrid`; the condense-rewrite failure path records the request's `search_type` verbatim, e.g. `similarity_score_threshold`). |
-| `genie_ai_chat_rag_latency_seconds` (`chat_rag_duration_seconds`) | Histogram | `response_type`, `abstained`, `abstention_reason`, `error`, `retrieval_source` (same values as the counter above).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-
-A PromQL probe to graph RAG latency over the last 5 minutes:
-
-```promql
-histogram_quantile(0.95, sum(rate(genie_ai_chat_rag_latency_seconds_bucket[5m])) by (le))
-```
+The same fields are visible per run in VictoriaTraces: the BFF's
+server span (`POST /api/queries/stream`), the agent-service run spans,
+retrieval-service and vLLM child spans. See the
+[Tracing how-to](/docs/operate/tracing-howto/) for the span taxonomy.
 
 ## Curl probe
 
-A direct probe of the ChatQnA SSE stream (run from a swarm node with
-network access to the `chatqna-xeon-backend-server` container):
-
 ```bash
-curl -sk -N -X POST http://chatqna-xeon-backend-server:8888/v1/chatqna \
+curl -sk -N -X POST "https://<domain>/api/queries/stream" \
   -H 'Content-Type: application/json' \
-  -d '{
-    "messages": [{"role": "user", "content": "Summarise the ingestion pipeline"}],
-    "stream": true
-  }'
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"question":"Summarise the ingestion pipeline","context":{"language":"en"}}'
 ```
 
-You should see a sequence of `data: {...}` events followed by
-`data: [DONE]`. The last content-bearing event carries the metadata
-envelope.
-
-> **Note.** This probe sends an **anonymous** request (no JWT); ChatQnA
-> in production requires a Keycloak Bearer token. To probe with a token,
-> follow the [API contracts recipe]({{< relref "/docs/reference/api-contracts" >}})
-> to obtain a token, then add `Authorization: Bearer $TOKEN`.
+You should see `metadata`, then `chunk` frames (interleaved with
+`agent_activity` when tools run), then `agent_verdict`, then `done`.
+Obtain the token per the
+[API contracts recipe]({{< relref "/docs/reference/api-contracts" >}}).
 
 ## Related
 
-- [Generation]({{< relref "generation" >}}) — what produces the streamed
-  answer.
-- [Reranking]({{< relref "reranking" >}}) — the source of the
-  `retrieval_confidence_score` and `is_grounded` fields.
-- [Pipeline architecture]({{< relref "pipeline" >}}) — how the
-  per-stage spans and metrics relate to the wire format.
-- [Reference → API contracts]({{< relref "/docs/reference/api-contracts" >}})
-  — the BFF route that wraps this stream for the frontend.
+- [Generation]({{< relref "generation" >}}) — the verdict and the translation legs.
+- [Pipeline architecture]({{< relref "pipeline" >}}) — the run lifecycle behind the frames.
+- [Reference → API contracts]({{< relref "/docs/reference/api-contracts" >}}) — the canonical route/error reference.

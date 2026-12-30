@@ -39,7 +39,7 @@ ecosystem.
 ## How a query flows
 
 ```
-User → Frontend (Vue) → Backend (BFF) → ChatQnA → Embedding
+User → Frontend (Vue) → Backend (BFF) → Agent service → Retrieval
   → Retriever (ArangoDB) → Reranker → LLM (vLLM) → Response
 ```
 

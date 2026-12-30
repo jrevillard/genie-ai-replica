@@ -225,7 +225,7 @@ flowchart LR
     end
 
     subgraph Worker["worker<br/>(gpu=true)"]
-        wrk_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>textgen, embedding, reranker<br/>translation, guardrail<br/>dataprep-arango-service<br/>retriever-arango-service<br/>chatqna-xeon-* (disabled)"]
+        wrk_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>vllm-embedding<br/>dataprep-arango-service"]
     end
 ```
 
@@ -268,7 +268,7 @@ flowchart LR
     end
 
     subgraph W2["worker-2<br/>(gpu=true)"]
-        w2_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>textgen, embedding, reranker<br/>translation, guardrail<br/>dataprep-arango-service<br/>retriever-arango-service<br/>chatqna-xeon-* (disabled)"]
+        w2_svc["vllm, vllm-translation-guardrail<br/>tei, tei_reranker<br/>vllm-embedding<br/>dataprep-arango-service"]
     end
 ```
 
@@ -294,7 +294,7 @@ docker stack deploy -c docker-compose.resolved.yaml genieai
 Verify placement:
 
 ```bash
-for s in kong nginx keycloak backend vllm tei dataprep-arango-service retriever-arango-service grafana; do
+for s in kong nginx keycloak backend vllm tei dataprep-arango-service agent-service grafana; do
   printf "%-30s %s\n" "$s" "$(docker service ps genieai_${s} --format '{{.Node}}' | head -1)"
 done
 # Expected: kong/nginx/keycloak → mgr ; backend/grafana → worker-1 ;
@@ -309,7 +309,7 @@ GPU instance), and the app cluster runs elsewhere.
 ```mermaid
 flowchart LR
     subgraph App["App node<br/>(Swarm, gateway+genieai+gpu)"]
-        app_svc["all core + observability<br/>OPEA orchestrators<br/>(chatqna, retriever,<br/>dataprep, embedding wrapper,<br/>reranker wrapper, textgen,<br/>translation, guardrail)<br/>NO gpu-models profile containers"]
+        app_svc["all core + observability<br/>the AI tier (agent-service,<br/>retrieval-service, dataprep)<br/>NO gpu-models profile containers"]
     end
 
     subgraph GPU["GPU node<br/>(standalone, no Swarm)"]
@@ -586,7 +586,7 @@ The orchestrators are up but cannot reach the remote GPU. Verify:
 grep -E '^VLLM_ENDPOINT|^EMBEDDING_SERVICE_URL|^RERANKER_SERVICE_URL|^VLLM_TRANSLATION_ENDPOINT|^DOCLING_ENDPOINT' .env
 
 # 2. API key works
-docker exec $(docker ps -q -f name=genieai_chatqna-xeon-backend-server) \
+docker exec $(docker ps -q -f name=genieai_agent-service) \
   curl -sk -H "Authorization: Bearer $VLLM_API_KEY" \
   https://${GPU_NODE_HOST}/llm/v1/models
 

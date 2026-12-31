@@ -312,7 +312,7 @@ docker service logs genieai_vllm-translation-guardrail --since 15m | grep -iE 'e
 
 - **Collector down** alert firing → the OpenTelemetry Collector is not
   running. Restart it (`mode: global`, one per node, see the
-  `otel-collector` service block in `docker-compose.yaml:3522-3587`):
+  `otel-collector` service block in `docker-compose.yaml:3522-3586`):
 
   ```bash
   # Swarm

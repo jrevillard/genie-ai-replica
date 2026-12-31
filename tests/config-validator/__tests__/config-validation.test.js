@@ -396,48 +396,43 @@ describe('Configuration Validation Suite', () => {
     });
 
     describe('malformed pins (#3336, #3337)', () => {
-      // Mutated copies keep the profile suffix so parseGpuProfile still
+      // Mutated copies keep the source file's name so parseGpuProfile still
       // resolves the profile name; the tree lives in TEMP (withTree).
-      const mutatedProfile = (sourceFile, suffix, mutate, fn) =>
-        withTree('validate-hardware-', { [`env.${suffix}`]: mutate(fs.readFileSync(sourceFile, 'utf8')) }, (root) =>
-          fn(path.join(root, `env.${suffix}`))
+      const mutatedProfile = (sourceFile, mutate, fn) =>
+        withTree(
+          'validate-hardware-',
+          { [path.basename(sourceFile)]: mutate(fs.readFileSync(sourceFile, 'utf8')) },
+          (root) => fn(path.join(root, path.basename(sourceFile)))
         );
 
-      test('a fractional value on an integer knob is rejected (env.t4)', () => {
-        mutatedProfile(
+      test.each([
+        [
+          'a fractional value on an integer knob is rejected (env.t4)',
           T4_FILE,
-          't4',
-          (content) => content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=2048.5'),
-          (file) => {
-            const result = validateHardwareProfile(file);
-            expect(result.errors.join('\n')).toContain("VLLM_MAX_MODEL_LEN='2048.5' is not an integer");
-          }
-        );
-      });
-
-      test('an integral fractional spelling on an integer knob is rejected (env.t4)', () => {
+          'VLLM_MAX_MODEL_LEN=2048.5',
+          "VLLM_MAX_MODEL_LEN='2048.5' is not an integer"
+        ],
         // '2048.0' folds to an integer under Number(), but vLLM's argparse
         // type=int rejects the flag the same way it rejects '2048.5'.
-        mutatedProfile(
+        [
+          'an integral fractional spelling on an integer knob is rejected (env.t4)',
           T4_FILE,
-          't4',
-          (content) => content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=2048.0'),
-          (file) => {
-            const result = validateHardwareProfile(file);
-            expect(result.errors.join('\n')).toContain("VLLM_MAX_MODEL_LEN='2048.0' is not an integer");
-          }
-        );
-      });
-
-      test('a trailing-garbage value on a float knob is rejected (env.rtx6000)', () => {
-        mutatedProfile(
+          'VLLM_MAX_MODEL_LEN=2048.0',
+          "VLLM_MAX_MODEL_LEN='2048.0' is not an integer"
+        ],
+        [
+          'a trailing-garbage value on a float knob is rejected (env.rtx6000)',
           RTX6000_FILE,
-          'rtx6000',
-          (content) => content.replace(/^VLLM_GPU_UTILIZATION=.*$/m, 'VLLM_GPU_UTILIZATION=0.28abc'),
+          'VLLM_GPU_UTILIZATION=0.28abc',
+          "VLLM_GPU_UTILIZATION='0.28abc' is not a valid number"
+        ]
+      ])('%s', (_name, sourceFile, replacement, expectedError) => {
+        mutatedProfile(
+          sourceFile,
+          (content) => content.replace(/^VLLM_[A-Z_]+=.*$/m, replacement),
           (file) => {
             const result = validateHardwareProfile(file);
-            expect(result.errors.join('\n')).toContain('VLLM_GPU_UTILIZATION');
-            expect(result.errors.join('\n')).toContain("VLLM_GPU_UTILIZATION='0.28abc' is not a valid number");
+            expect(result.errors.join('\n')).toContain(expectedError);
           }
         );
       });
@@ -445,7 +440,6 @@ describe('Configuration Validation Suite', () => {
       test('a well-formed value with surrounding whitespace still validates (env.t4)', () => {
         mutatedProfile(
           T4_FILE,
-          't4',
           (content) => content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN= 2048 '),
           (file) => {
             const result = validateHardwareProfile(file);

@@ -331,6 +331,10 @@ describe('Configuration Validation Suite', () => {
       expect(result.errors).toEqual([]);
     });
 
+    test('T4 profile resolves its name', () => {
+      expect(parseGpuProfile(T4_FILE).profileName).toBe('T4 (16GB VRAM)');
+    });
+
     test('RTX6000 profile resolves its name', () => {
       expect(parseGpuProfile(RTX6000_FILE).profileName).toBe('RTX6000 ADA (48GB VRAM)');
     });

@@ -394,6 +394,61 @@ describe('Configuration Validation Suite', () => {
         }
       }
     });
+
+    describe('malformed pins (#3336, #3337)', () => {
+      // Mutated copies keep the profile suffix so parseGpuProfile still
+      // resolves the profile name; the tree lives in TEMP (withTree).
+      const mutatedProfile = (sourceFile, suffix, mutate, fn) =>
+        withTree('validate-hardware-', { [`env.${suffix}`]: mutate(fs.readFileSync(sourceFile, 'utf8')) }, (root) =>
+          fn(path.join(root, `env.${suffix}`))
+        );
+
+      test('a fractional value on an integer knob is rejected (env.t4)', () => {
+        mutatedProfile(
+          T4_FILE,
+          't4',
+          (content) => content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=2048.5'),
+          (file) => {
+            const result = validateHardwareProfile(file);
+            expect(result.errors.join('\n')).toContain('VLLM_MAX_MODEL_LEN');
+            expect(result.errors.join('\n')).toContain('is not an integer');
+          }
+        );
+      });
+
+      test('a trailing-garbage value on a float knob is rejected (env.rtx6000)', () => {
+        mutatedProfile(
+          RTX6000_FILE,
+          'rtx6000',
+          (content) => content.replace(/^VLLM_GPU_UTILIZATION=.*$/m, 'VLLM_GPU_UTILIZATION=0.28abc'),
+          (file) => {
+            const result = validateHardwareProfile(file);
+            expect(result.errors.join('\n')).toContain('VLLM_GPU_UTILIZATION');
+            expect(result.errors.join('\n')).toContain("VLLM_GPU_UTILIZATION='0.28abc' is not a valid number");
+          }
+        );
+      });
+
+      test('a well-formed value with surrounding whitespace still validates (env.t4)', () => {
+        mutatedProfile(
+          T4_FILE,
+          't4',
+          (content) => content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN= 2048 '),
+          (file) => {
+            const result = validateHardwareProfile(file);
+            expect(result.errors).toEqual([]);
+          }
+        );
+      });
+
+      test('an unrecognized profile suffix throws at parse time (#3337)', () => {
+        withTree('validate-hardware-', { 'env.gpu-next': 'VLLM_GPU_UTILIZATION=0.28\n' }, (root) => {
+          const file = path.join(root, 'env.gpu-next');
+          expect(() => parseGpuProfile(file)).toThrow(/Unrecognized GPU profile suffix/);
+          expect(() => validateHardwareProfile(file)).toThrow(/Unrecognized GPU profile suffix/);
+        });
+      });
+    });
   });
 
   // --- GPU node compose validation (issue #758) ---

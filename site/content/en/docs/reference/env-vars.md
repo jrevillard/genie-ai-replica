@@ -9,6 +9,9 @@ last_reviewed: 2026-12-24
 pins:
   - "components/shared/lib/melt/victorialogs-client.js:141: VICTORIALOGS_URL"
   - "components/shared/lib/melt/victorialogs-client.js:144: VICTORIALOGS_TENANT_ID"
+  - "deploy/ansible/templates/env.j2:726: VICTORIALOGS_TENANT_ID={{"
+  - "docker-compose.yaml:1073: VICTORIALOGS_TENANT_ID=${VICTORIALOGS_TENANT_ID:-0:0}"
+  - "docker-compose.yaml:2442: VICTORIALOGS_TENANT_ID=${VICTORIALOGS_TENANT_ID:-0:0}"
   - "deploy/ansible/templates/env.j2:725: VICTORIALOGS_URL={{"
   - "docker-compose.yaml:1072: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
   - "docker-compose.yaml:2441: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
@@ -217,7 +220,7 @@ reader is fail-closed), not a budget.
 | `VICTORIAMETRICS_RETENTION` | `30d` | victoriametrics | |
 | `VICTORIALOGS_RETENTION` | `30d` | victorialogs | |
 | `VICTORIALOGS_URL` | _(the client falls back to `http://victorialogs:9428` — `components/shared/lib/melt/victorialogs-client.js:141`; Ansible sets the same value at `deploy/ansible/templates/env.j2:725`; Compose sets the same default at `docker-compose.yaml:1072`, `docker-compose.yaml:2441`, `docker-compose.yaml:3562`)_ | backend, document-repository, otel-collector | VL HTTP base URL. The constructor's `baseURL` option overrides the fallback; set the variable to point the client somewhere else. |
-| `VICTORIALOGS_TENANT_ID` | _(the client falls back to `0:0` — `components/shared/lib/melt/victorialogs-client.js:144`)_ | backend | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). Ansible splits `VICTORIALOGS_TENANT_ID` into `VICTORIALOGS_TENANT_ID_ACCOUNT_ID` + `VICTORIALOGS_TENANT_ID_PROJECT_ID` for the underlying VL request. |
+| `VICTORIALOGS_TENANT_ID` | _(the client falls back to `0:0` — `components/shared/lib/melt/victorialogs-client.js:144`; Ansible sets the same value at `deploy/ansible/templates/env.j2:726`; Compose sets the same default at `docker-compose.yaml:1073`, `docker-compose.yaml:2442`)_ | backend | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). `docker-compose.yaml:2442` delivers it to document-repository, which reads no VictoriaLogs configuration today (tracked: #3343). Ansible splits `VICTORIALOGS_TENANT_ID` into `VICTORIALOGS_TENANT_ID_ACCOUNT_ID` + `VICTORIALOGS_TENANT_ID_PROJECT_ID` for the underlying VL request. |
 | `VICTORIATRACES_RETENTION` | `30d` | victoriatraces | |
 | `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`) | backend | Future-proof seam selector for the OTel metrics/logs/traces exporter. Whitelisted by `tests/config-validator/` so a deployer may override the env file; the runtime constant is the actual current value. Today there is only one backend implementation. |
 | `OTEL_TRACES_SAMPLER_RATE` | `100.0` | backend, opea | 0.0–100.0 |

@@ -395,16 +395,16 @@ describe('Configuration Validation Suite', () => {
       }
     });
 
-    describe('malformed pins (#3336, #3337, #3339)', () => {
-      // Mutated copies keep the source file's name so parseGpuProfile still
-      // resolves the profile name; the tree lives in TEMP (withTree).
-      const mutatedProfile = (sourceFile, mutate, fn) =>
-        withTree(
-          'validate-hardware-',
-          { [path.basename(sourceFile)]: mutate(fs.readFileSync(sourceFile, 'utf8')) },
-          (root) => fn(path.join(root, path.basename(sourceFile)))
-        );
+    // Mutated copies keep the source file's name so parseGpuProfile still
+    // resolves the profile name; the tree lives in TEMP (withTree).
+    const mutatedProfile = (sourceFile, mutate, fn) =>
+      withTree(
+        'validate-hardware-',
+        { [path.basename(sourceFile)]: mutate(fs.readFileSync(sourceFile, 'utf8')) },
+        (root) => fn(path.join(root, path.basename(sourceFile)))
+      );
 
+    describe('malformed pins (#3336, #3337, #3339)', () => {
       test.each([
         [
           'a fractional value on an integer knob is rejected (env.t4)',
@@ -488,19 +488,10 @@ describe('Configuration Validation Suite', () => {
       // range gate refuses must produce a warning here, not pass every
       // comparison in silence (NaN makes '>' and '<' both false).
       const t4WithUtilization = (value) =>
-        withTree(
-          'validate-hardware-',
-          {
-            'env.t4': fs
-              .readFileSync(T4_FILE, 'utf8')
-              .replace(/^VLLM_GPU_UTILIZATION=.*$/m, `VLLM_GPU_UTILIZATION=${value}`),
-            'env.rtx6000': fs.readFileSync(RTX6000_FILE, 'utf8')
-          },
-          (root) =>
-            validateProfileConsistency(
-              parseGpuProfile(path.join(root, 'env.t4')),
-              parseGpuProfile(path.join(root, 'env.rtx6000'))
-            ).warnings
+        mutatedProfile(
+          T4_FILE,
+          (content) => content.replace(/^VLLM_GPU_UTILIZATION=.*$/m, `VLLM_GPU_UTILIZATION=${value}`),
+          (file) => validateProfileConsistency(parseGpuProfile(file), parseGpuProfile(RTX6000_FILE)).warnings
         );
 
       test('a non-numeric utilization warns instead of comparing as NaN (env.t4)', () => {

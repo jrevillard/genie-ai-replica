@@ -161,7 +161,9 @@ in the shape `origin/main` published: `needs: line` (the release line is
 what the gate could not read) and `release-line: none` (this answer
 resolved no line). The job echoes one verdict per chart release, so the
 trailer ends that verdict — it need not end the job's log. The depth-bound answers — and their trailers — are gone
-with the deepen loop that read them.
+with the deepen loop that read them. ONE exit 3 carries NO trailer: a
+failed target fetch aborts the runner BEFORE any gate runs (#3319) —
+exit 3 with empty stdout, the cause on stderr.
 
 **In a FORK pipeline the release line must be fetched from the TARGET
 project.** The pipeline's `origin` is the fork there, and the fork's
@@ -170,10 +172,11 @@ branch from the target project (as `refs/remotes/target/chart-target` —
 a namespace outside `refs/remotes/origin/*`, so no fork-owned branch of
 the same name can occupy it, #3186),
 never from the fork, and the gate refuses to compare a change with the
-fork's states. A fork pipeline whose target fetch fails answers exit 3
-and says so — the fork's line is not carried under that ref, not judged
-(a merge-result checkout still carries the line: its first parent is the
-target tip, and the gate judges that).
+fork's states. A fork pipeline whose target fetch fails aborts the job
+before any gate runs (exit 3, the cause on stderr — #3319): the fork's
+line is not carried under that ref, not judged. A same-project checkout
+whose target branch is missing (and any direct gate run in that shape)
+reaches the gate's own exit-3 answer instead.
 
 The fetch plan has ONE owner: `scripts/ci/chart-lint-check.sh` — the job's
 script may not carry a fetch recipe of its own (a test fails when it does).

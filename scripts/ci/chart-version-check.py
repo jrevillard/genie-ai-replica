@@ -899,7 +899,7 @@ def uncarried_line_message():
       - a FORK pipeline: the job fetches the target branch from the
         TARGET project (as TARGET_LINE_REF) before the gate runs,
         because the checkout's own origin is the fork. A checkout that
-        never carries it is a broken fetch.
+        never carries it is a fetch that failed or never ran.
       - the SAME project: the checkout carries the line ITSELF (the
         branch under origin's own name, the merge result's first parent
         as the last resort) and nothing is fetched — a checkout that

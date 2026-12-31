@@ -17,6 +17,9 @@ pins:
   - "docker-compose.yaml:2437: VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}"
   - "docker-compose.yaml:327: ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}"
   - "docker-compose.yaml:3646: image: victoriametrics/victoria-logs:v1.50.0"
+  - "docker-compose.yaml:1072: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
+  - "docker-compose.yaml:2441: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
+  - "docker-compose.yaml:3562: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
   - "deploy/ansible/templates/env.j2:725: VICTORIALOGS_URL={{"
 ---
 
@@ -190,7 +193,7 @@ controlled separately by `ENABLE_OBSERVABILITY` (see
 | Env var | Default | Purpose |
 |---|---|---|
 | `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`) | Future-proof seam selector. Whitelisted by `tests/config-validator/` so a deployer can override the env file; the runtime constant is the actual current value. Today there is only one backend implementation. |
-| `VICTORIALOGS_URL` | `http://victorialogs:9428` (set by Ansible `env.j2:725`) | VL HTTP base URL. The client falls back to the same URL in code (`components/shared/lib/melt/victorialogs-client.js:141`); the constructor's `baseURL` argument overrides both. |
+| `VICTORIALOGS_URL` | `http://victorialogs:9428` (set by Ansible `env.j2:725` and by Compose for backend, document-repository and otel-collector: `docker-compose.yaml:1072,2441,3562`) | VL HTTP base URL. The client falls back to the same URL in code (`components/shared/lib/melt/victorialogs-client.js:141`); the constructor's `baseURL` argument overrides both. |
 | `VICTORIALOGS_TENANT_ID` | `0:0` (read by `components/shared/lib/melt/victorialogs-client.js:144`) | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). |
 | `VL_QUERY_TIMEOUT_MS` | `30000` (hardcoded `docker-compose.yaml:1066,2437`) | axios timeout for VL `query` and `hits` methods. Raise for long scans. Lower for fast-fail dashboards. |
 | `ENABLE_OBSERVABILITY` | `0` (`docker-compose.yaml:327`) | Gate for the OTel SDK self-telemetry. The Logs tab itself stays functional regardless — VL + OTel Collector + LogsService do not depend on this flag. |

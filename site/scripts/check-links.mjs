@@ -30,6 +30,14 @@
  * Finally it rejects a link to the project on the wrong GitLab host: the
  * repository is self-hosted, and a `gitlab.com` link to it answers 403.
  *
+ * It also validates what a page CLAIMS about a line pin. A front-matter
+ * `pins:` list of rows `"path:line: expected substring"` (the path written
+ * from the repository root) makes a citation checkable: the cited line must
+ * exist, be in range and carry the substring, so a line shift in the cited
+ * file fails the checker and forces a re-pin instead of silently stranding
+ * the citation. And a blob link to this project without a line pin still
+ * claims the file — the file must exist in the tree.
+ *
  * Usage:  node scripts/check-links.mjs [--fix] [--config <file>] [--repo-root <dir>] [contentDir]
  * Exit code 0 = all links resolve to a published URL, 1 = problems found.
  *
@@ -73,15 +81,20 @@ const CONFIG = resolve(process.cwd(), optionValue('--config') ?? join(HERE, '..'
 // ---------------------------------------------------------------- front matter
 
 function parseFrontMatter(text) {
-  const fm = { aliases: [] };
+  const fm = { aliases: [], pins: [] };
   if (!text.startsWith('---')) return fm;
   const end = text.indexOf('\n---', 3);
   if (end === -1) return fm;
-  const block = text.slice(3, end);
+  // slice(4, end): text starts `---\n`, so index 3 is that newline — the
+  // block content begins on the line after it, source line 2.
+  const block = text.slice(4, end);
   let inAliases = false;
-  for (const line of block.split('\n')) {
+  let inPins = false;
+  for (const [i, line] of block.split('\n').entries()) {
+    const lineNo = i + 2;
     if (/^aliases:\s*$/.exec(line)) {
       inAliases = true;
+      inPins = false;
       continue;
     }
     if (inAliases) {
@@ -92,6 +105,20 @@ function parseFrontMatter(text) {
       }
       if (line.trim() === '') continue;
       inAliases = false;
+    }
+    if (/^pins:\s*$/.exec(line)) {
+      inPins = true;
+      inAliases = false;
+      continue;
+    }
+    if (inPins) {
+      const m = /^\s*-\s+(.+?)\s*$/.exec(line);
+      if (m) {
+        fm.pins.push({ text: m[1].replace(/^["']|["']$/g, ''), line: lineNo });
+        continue;
+      }
+      if (line.trim() === '') continue;
+      inPins = false;
     }
     const m = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
     if (!m) continue;
@@ -249,6 +276,10 @@ function pageHeadingIds(source) {
   return ids;
 }
 
+// front-matter `pins:` row lines per page file; filled during the pages pass
+// below, consulted by the source-path scans and the claims block.
+const pinsRowLines = new Map();
+
 for (const file of files) {
   const source = readFileSync(file, 'utf8');
   const fm = parseFrontMatter(source);
@@ -288,6 +319,10 @@ for (const file of files) {
   baseNames.get(base).push(file);
 
   headingIds.set(file, new Set(pageHeadingIds(source)));
+
+  // The lines a `pins:` block list occupies. The source-path scans must not
+  // read a row as prose — the claims block is the row's one validator.
+  if (Array.isArray(fm.pins) && fm.pins.length) pinsRowLines.set(file, new Set(fm.pins.map((p) => p.line)));
 }
 
 // ------------------------------------------------------------------ resolution
@@ -472,11 +507,22 @@ const PROJECT_WEB_PATH = 'international-telecommunications-union/genie-ai';
 const BLOB_LINK_PATH = new RegExp(`^.*${PROJECT_WEB_PATH}/-/blob/[^/]+/`);
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
+// The path families the scoped scan follows, as one regex fragment: the
+// SOURCE_PATH scan and the anchorless scan's skip rule must stay the same
+// list, so both are built from this one copy.
+const SOURCE_PATH_FAMILY_SRC = String.raw`(?:components/gov-chat-backend|components/shared/lib|shared/lib|src/(?:host|domain|adapters|ports))`;
 const SOURCE_PATH = new RegExp(
-  String.raw`((?:components/gov-chat-backend|components/shared/lib|shared/lib|src/(?:host|domain|adapters|ports))/[A-Za-z0-9_./@+~%-]+)(?:(${LINE_PIN.source}))?`,
+  String.raw`(${SOURCE_PATH_FAMILY_SRC}/[A-Za-z0-9_./@+~%-]+)(?:(${LINE_PIN.source}))?`,
   'g'
 );
 const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)(${LINE_PIN.source})`, 'g');
+// A blob link to this project: its path follows the single-segment ref after
+// `/-/blob/`. Used for the anchorless shape (no line pin), whose only claim
+// is that the file exists — the pinned shapes above carry the pin checks.
+const ANCHORLESS_BLOB = new RegExp(`${PROJECT_WEB_PATH}/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%#-]+)`, 'g');
+// The paths the scoped SOURCE_PATH scan follows; it checks their existence
+// whether they carry a pin or not, so the anchorless scan skips them.
+const SOURCE_PATH_FAMILY = new RegExp(String.raw`^${SOURCE_PATH_FAMILY_SRC}/`);
 const statCache = new Map();
 const lineCountCache = new Map();
 
@@ -508,9 +554,24 @@ function parsePins(spec) {
     });
 }
 
+const fileTextCache = new Map();
+
+function fileText(file) {
+  if (!fileTextCache.has(file)) fileTextCache.set(file, readFileSync(file, 'utf8'));
+  return fileTextCache.get(file);
+}
+
+const fileLinesCache = new Map();
+
+/** The file's lines, split once — a pinned file is read line-wise per claim. */
+function fileLines(file) {
+  if (!fileLinesCache.has(file)) fileLinesCache.set(file, fileText(file).split('\n'));
+  return fileLinesCache.get(file);
+}
+
 function lineCount(file) {
   if (!lineCountCache.has(file)) {
-    const text = readFileSync(file, 'utf8');
+    const text = fileText(file);
     let lines = 0;
     for (let i = 0; i < text.length; i += 1) {
       if (text.charCodeAt(i) === 10) lines += 1;
@@ -544,6 +605,10 @@ function checkSourcePath(report, raw, full, pinSpec) {
 }
 
 function checkSourcePaths(file, lineNo, text) {
+  // A front-matter `pins:` row is the claims block's input, not prose: the
+  // block below validates it in full (existence, range, content). Scanning
+  // the row here too would report one stale row twice.
+  if (pinsRowLines.get(file)?.has(lineNo)) return;
   const relFile = rel(file);
   const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
   const scoped = [...text.matchAll(SOURCE_PATH)];
@@ -584,6 +649,24 @@ function checkSourcePaths(file, lineNo, text) {
       continue;
     }
     checkSourcePath(report, raw, join(REPO_ROOT, raw), m[2]);
+  }
+  // An anchorless blob link to this project (no line pin) still claims the
+  // file: the file must exist in the tree. Every match that carries a line
+  // pin is the pinned scan's above, and the scoped scan owns the backend and
+  // shared-library paths, so only the rest is checked here. Attribution
+  // follows the same rule as the pinned scan: a path whose first segment is
+  // not an entry of the checkout (a local-only `.env*`) cannot be checked
+  // against it.
+  for (const m of text.matchAll(ANCHORLESS_BLOB)) {
+    // A bare-form path in prose carries the sentence's punctuation with it.
+    const path = m[2].split('#')[0].replace(/[.,;:]+$/, '');
+    if (LINE_PIN.test(m[2])) continue;
+    if (SOURCE_PATH_FAMILY.test(path)) continue;
+    if (path.includes('...') || path.includes('node_modules')) continue;
+    if (!ROOT_ENTRIES.has(path.split('/')[0])) continue;
+    // With no pin spec the shared entry reports exactly the one claim this
+    // shape makes: the file exists (a directory target is silently fine).
+    checkSourcePath(report, path, join(REPO_ROOT, path), undefined);
   }
 }
 
@@ -770,6 +853,51 @@ for (const file of files) {
   }
 }
 
+// ------------------------------------------------------------ pin content claims
+
+// A page may restate its line citations as claims: a front-matter `pins:`
+// block list of rows `"path:line: expected substring"`, the path written
+// from the repository root. The row is what makes a citation checkable —
+// the cited line must still exist, be in range and carry the substring —
+// so a line shift in the pinned file fails the checker and forces a re-pin
+// instead of silently stranding the citation (#3328: every stale-pin issue
+// to date is exactly that class). A row is validated ONLY here: the
+// source-path scans skip the block's lines (pinsRowLines above).
+const PIN_CLAIM_ROW = /^([A-Za-z0-9_./@+~%-]+):(\d+):\s*(.+)$/;
+const pinClaims = [];
+
+for (const file of files) {
+  const fm = pages.get(file).fm;
+  const rows = Array.isArray(fm.pins) ? fm.pins : fm.pins ? [{ text: String(fm.pins), line: null }] : [];
+  for (const { text: row, line } of rows) {
+    const claim = { file: rel(file), line: line ?? null, path: row, reason: null };
+    const m = PIN_CLAIM_ROW.exec(row);
+    if (!m) {
+      claim.reason = 'pin claims are a front-matter block list; each row must read "path:line: expected substring"';
+      pinClaims.push(claim);
+      continue;
+    }
+    const raw = m[1];
+    const lineNo = Number(m[2]);
+    const expected = m[3];
+    claim.path = `${raw}:${lineNo}`;
+    // Existence and range are the source-path scan's ladder — delegate to it
+    // so the two can never disagree — and add only the content check.
+    const full = join(REPO_ROOT, raw);
+    checkSourcePath(
+      (_path, reason) => {
+        claim.reason = reason;
+      },
+      raw,
+      full,
+      `:${lineNo}`
+    );
+    if (!claim.reason && !fileLines(full)[lineNo - 1].includes(expected))
+      claim.reason = `line ${lineNo} does not contain ${JSON.stringify(expected)} — the pin needs re-checking`;
+    if (claim.reason) pinClaims.push(claim);
+  }
+}
+
 // ---------------------------------------------------------------------- report
 
 const problems =
@@ -780,7 +908,8 @@ const problems =
   slugViolations.length +
   wrongHost.length +
   configViolations.length +
-  sourcePathProblems.length;
+  sourcePathProblems.length +
+  pinClaims.length;
 
 if (problems === 0) {
   console.log(`check-links: OK — ${published.size} pages, ${aliasMap.size} aliases, no broken internal links.`);
@@ -852,6 +981,15 @@ if (sourcePathProblems.length) {
   );
   for (const s of sourcePathProblems) {
     console.error(`  ${s.file}:${s.line}  ${s.path} — ${s.reason}`);
+  }
+  console.error('');
+}
+
+if (pinClaims.length) {
+  console.error(`check-links: ${pinClaims.length} pin content claim(s) failed:\n`);
+  for (const p of pinClaims) {
+    const at = p.line === null ? p.file : `${p.file}:${p.line}`;
+    console.error(`  ${at}  ${p.path} — ${p.reason}`);
   }
   console.error('');
 }

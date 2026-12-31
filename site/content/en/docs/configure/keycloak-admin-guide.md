@@ -9,6 +9,15 @@ mode: how-to
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-11-06
+pins:
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:131: tokenVerifier.verify(token)"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:138: userProvisioningService.provisionUser(decoded, { token, issuer"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:158: req.user = user;"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:161: req.claims = decoded;"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:209: tokenVerifier.checkAccountStatus("
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:255: requireAdmin(req, res, next) {"
+  - "components/gov-chat-backend/src/host/identity/user-provisioning-service.js:160: roles: decodedToken.realm_access?.roles || []"
+  - "components/gov-chat-backend/src/host/identity/user-provisioning-service.js:494: async provisionUser(decodedToken, authContext) {"
 ---
 
 This guide explains how to manage users, roles, and groups for GENIE.AI through the Keycloak admin console. Everything identity-related — sign-up, sign-in, password reset, role assignment — happens in Keycloak; no GENIE.AI-specific UI is needed for user administration.

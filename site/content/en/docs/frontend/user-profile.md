@@ -7,6 +7,14 @@ audience: developer, user
 last_reviewed: 2026-09-18
 persona: developer
 owner: "docs-stewards"
+pins:
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:53: router.get('/', keycloakAuthMiddleware"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:85: router.get('/context'"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:147: router.post('/reset-data'"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:212: router.post('/delete'"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:285: router.put('/', keycloakAuthMiddleware"
+  - "components/gov-chat-backend/src/host/main.js:192: 'user-routes', paths: ['/api/me']"
+  - "components/gov-chat-frontend/src/components/UserProfileComponent.vue:403: tabs: ["
 ---
 
 > **For frontend developers extending the form, and for operators

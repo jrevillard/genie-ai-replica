@@ -9,6 +9,33 @@ persona: deployer
 owner: "docs-stewards"
 aliases:
   - /docs/operations/security-hardening/
+pins:
+  - "api-gateway-solution/nginx/conf/default.conf.template:44: $permissions_policy"
+  - "api-gateway-solution/nginx/conf/default.conf.template:50: DENY"
+  - "api-gateway-solution/nginx/conf/default.conf.template:66: (?!well-known)"
+  - "api-gateway-solution/nginx/conf/default.conf.template:99: $frame_options"
+  - "api-gateway-solution/nginx/conf/default.conf.template:127: $frame_options"
+  - "api-gateway-solution/nginx/conf/default.conf.template:148: default-src 'none'; script-src 'self'; connect-src 'self'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:205: default-src 'none'; script-src 'self'; connect-src 'self'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:222: default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:250: $frame_options"
+  - "api-gateway-solution/nginx/conf/default.conf.template:253: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:264: connect-src ${CSP_CONNECT_SRC}"
+  - "api-gateway-solution/nginx/conf/hide-upstream-headers.inc:10: proxy_hide_header X-Powered-By;"
+  - "api-gateway-solution/nginx/conf/security-headers.inc:11: add_header X-Frame-Options"
+  - "api-gateway-solution/nginx/conf/security-headers.inc:15: add_header Strict-Transport-Security"
+  - "api-gateway-solution/nginx/conf/security-headers.inc:18: add_header Referrer-Policy"
+  - "components/document-repository/src/controllers/fileController.js:693: async downloadFile(req, res) {"
+  - "components/gov-chat-backend/src/host/main.js:103: const connectSrcUrls = ("
+  - "components/gov-chat-backend/src/host/main.js:244: app.disable('x-powered-by');"
+  - "components/gov-chat-backend/src/host/main.js:276: app.use((req, res, next) => {"
+  - "components/gov-chat-backend/src/host/main.js:314: app.use("
+  - "components/gov-chat-backend/src/host/main.js:390: app.use("
+  - "components/gov-chat-backend/src/host/main.js:412: app.use("
+  - "components/gov-chat-backend/src/host/main.js:482: app.get('/robots.txt'"
+  - "components/gov-chat-backend/src/host/main.js:795: UserProfileService: require('./identity/user-profile-service'),"
+  - "components/shared/lib/keycloak-auth-service.js:284: jwtVerify(token, candidate"
+  - "components/shared/lib/keycloak-auth-service.js:830: jwtVerify(token, jwks"
 ---
 
 > **For deployers and security reviewers.** This page documents the

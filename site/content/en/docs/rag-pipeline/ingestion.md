@@ -8,6 +8,9 @@ mode: explanation
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-20
+pins:
+  - "docker-compose.yaml:1221: OKF_AUDIENCE=$"
+  - "docker-compose.yaml:2269: never publicly routed"
 ---
 
 Ingestion is **step 0 of the RAG pipeline**. It runs before the embedding model

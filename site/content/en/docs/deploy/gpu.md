@@ -9,6 +9,11 @@ mode: how-to
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-11-17
+pins:
+  - "docker-compose.yaml:79: hf_cache:"
+  - "docker-compose.yaml:2726: --dtype="
+  - "docker-compose.yaml:2746: hf_cache:/root/.cache/huggingface"
+  - "env:275: RETRIEVER_ARANGO_K=4"
 ---
 
 This guide covers how to deploy GENIE.AI's AI layer on GPUs: choosing the

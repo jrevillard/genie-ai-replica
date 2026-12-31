@@ -6,6 +6,14 @@ mode: reference
 persona: mixed
 owner: docs-stewards
 last_reviewed: 2026-12-24
+pins:
+  - "components/shared/lib/melt/victorialogs-client.js:141: VICTORIALOGS_URL"
+  - "components/shared/lib/melt/victorialogs-client.js:144: VICTORIALOGS_TENANT_ID"
+  - "deploy/ansible/templates/env.j2:725: VICTORIALOGS_URL={{"
+  - "docker-compose.yaml:1311: VLLM_MODEL_ID=$"
+  - "docker-compose.yaml:1314: VLLM_LLM_MODEL_ID=$"
+  - "docker-compose.yaml:2737: ibm-granite/granite-4.1-8b"
+  - "docker-compose.yaml:2999: VLLM_MODEL_ID: $"
 ---
 
 ## Purpose

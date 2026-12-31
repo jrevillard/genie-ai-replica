@@ -9,6 +9,9 @@ mode: how-to
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-11-17
+pins:
+  - "docker-compose.yaml:372: KONG_ADMIN_LISTEN"
+  - "docker-compose.yaml:2722: --gpu_memory_utilization"
 ---
 
 This is the canonical end-to-end install procedure for GENIE.AI. **Choose

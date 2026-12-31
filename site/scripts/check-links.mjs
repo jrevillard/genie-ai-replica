@@ -150,21 +150,33 @@ function parseFrontMatter(text) {
 // --------------------------------------------------------------- line scanner
 
 // A fenced code block opens with a fence and an optional info string, and
-// closes with a bare fence of the same character.  A fence line that carries
-// an info string never closes a block, and a fence inside a blockquote still
-// opens a block — both matter for the headings we read below.
+// closes with a bare fence of the same character that carries the SAME
+// blockquote prefix as the opening line.  A fence line that carries an info
+// string never closes a block, and a fence inside a blockquote still opens a
+// block — all three matter for the headings we read below.  The prefix match
+// is CommonMark's: a fence opened inside a blockquote is not closed by a bare
+// fence line, and a `>`-prefixed fence line does not close a top-level fence
+// (it is literal fence content; goldmark verified on both, #3338).
 // The indent bound is CommonMark's: a fence or ATX heading is recognized at
 // 0-3 spaces of indentation at the top level, and a 4+-space indented line
 // opens an INDENTED CODE BLOCK rendered as literal text — not a fence, not a
-// heading (#3335).  Two flat-regex divergences from goldmark are accepted:
+// heading (#3335).  Four flat-regex divergences from goldmark are accepted:
 // a FENCE indented past 3 spaces — at a list item's content column or as a
 // uniformly indented block — is missed, so its content is over-scanned as
 // prose, and a HEADING at such an indent is missed too, so a link to its
-// anchor would be reported broken.  Neither
-// shape lives in the tree, and both cost a link checker less than the fence
-// over-match they replace.  check-mermaid.mjs keeps any-indent on purpose
+// anchor would be reported broken.  The prefix match adds three more: the
+// blockquote DEPTH is not tracked, so a `> > ` fence line closes a fence
+// opened at one `> ` where goldmark keeps it open as content; where a
+// blockquote ends at a bare fence line goldmark opens a NEW top-level fence
+// there, so the checker's later `>`-prefixed close sits a fence too early and
+// content after it can be over-scanned as prose; and a quoted fence that
+// never receives its prefixed close leaves everything to EOF unscanned,
+// where the old close recovered at the first bare fence line (goldmark too
+// renders an unterminated fence as raw code).  None of those shapes lives
+// in the tree, and they cost a link checker less than the fence over-match
+// they replace.  check-mermaid.mjs keeps any-indent on purpose
 // for the opposite reason — do not copy this bound there.
-const FENCE_LINE = /^ {0,3}(?:>\s*)*(`{3,}|~{3,})(.*)$/;
+const FENCE_LINE = /^(?: {0,3})((?:>\s*)*)(`{3,}|~{3,})(.*)$/;
 const ATX_HEADING = /^ {0,3}(?:>\s*)*(#{1,6})\s+(.*?)\s*$/;
 
 /** Split a file into lines, flagging the ones that sit inside a code fence. */
@@ -174,14 +186,24 @@ function scanLines(source) {
   for (const text of source.split('\n')) {
     const f = FENCE_LINE.exec(text);
     if (f) {
+      const quoted = f[1] !== '';
       if (fence === null) {
-        fence = { char: f[1][0], length: f[1].length };
-      } else if (f[2].trim() === '' && f[1][0] === fence.char && f[1].length >= fence.length) {
+        fence = { char: f[2][0], length: f[2].length, quoted };
+      } else if (
+        f[3].trim() === '' &&
+        f[2][0] === fence.char &&
+        f[2].length >= fence.length &&
+        quoted === fence.quoted
+      ) {
         fence = null;
       }
-      lines.push({ text, inFence: false });
-      continue;
     }
+    // A fence line is prose only when no fence is open after it: the closing
+    // fence line (the fence is null now) is syntax, and every fence line seen
+    // while a fence stays open — a nested open attempt, or a close that fails
+    // the prefix, the character, the character-length or the info-string
+    // test — is literal
+    // content goldmark never renders as a link.
     lines.push({ text, inFence: fence !== null });
   }
   return lines;

@@ -176,7 +176,7 @@ function parseFrontMatter(text) {
 // in the tree, and they cost a link checker less than the fence over-match
 // they replace.  check-mermaid.mjs keeps any-indent on purpose
 // for the opposite reason — do not copy this bound there.
-const FENCE_LINE = /^( {0,3})((?:>\s*)*)(`{3,}|~{3,})(.*)$/;
+const FENCE_LINE = /^(?: {0,3})((?:>\s*)*)(`{3,}|~{3,})(.*)$/;
 const ATX_HEADING = /^ {0,3}(?:>\s*)*(#{1,6})\s+(.*?)\s*$/;
 
 /** Split a file into lines, flagging the ones that sit inside a code fence. */
@@ -186,13 +186,13 @@ function scanLines(source) {
   for (const text of source.split('\n')) {
     const f = FENCE_LINE.exec(text);
     if (f) {
-      const quoted = f[2] !== '';
+      const quoted = f[1] !== '';
       if (fence === null) {
-        fence = { char: f[3][0], length: f[3].length, quoted };
+        fence = { char: f[2][0], length: f[2].length, quoted };
       } else if (
-        f[4].trim() === '' &&
-        f[3][0] === fence.char &&
-        f[3].length >= fence.length &&
+        f[3].trim() === '' &&
+        f[2][0] === fence.char &&
+        f[2].length >= fence.length &&
         quoted === fence.quoted
       ) {
         fence = null;

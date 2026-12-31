@@ -738,3 +738,35 @@ test('reports a pinned blob link once — the pin scan owns it, not the anchorle
   assert.equal(r.code, 1);
   assert.equal(r.out.match(/GONE\.md/g).length, 1, r.out);
 });
+
+test('accepts a bare anchorless blob path followed by sentence punctuation', () => {
+  const root = claimPage(
+    'title: "Page"',
+    'See international-telecommunications-union/genie-ai/-/blob/main/docs/README.md.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('reports a stale pin claim row once — the claims block owns the rows', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:99: services"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.doesNotMatch(r.out, /source path\(s\)/);
+  assert.equal(r.out.match(/docker-compose\.yaml:99/g).length, 1, r.out);
+});
+
+test('prints the front-matter line of a failed pin claim', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:3: nginx"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /docs\/operate\/page\.md:\d+  docker-compose\.yaml:3/);
+});
+
+test('names the block-list form when a pins value is not a list', () => {
+  const root = claimPage('title: "Page"\npins: []');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /block list/);
+});

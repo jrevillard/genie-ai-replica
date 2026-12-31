@@ -81,14 +81,18 @@ const CONFIG = resolve(process.cwd(), optionValue('--config') ?? join(HERE, '..'
 // ---------------------------------------------------------------- front matter
 
 function parseFrontMatter(text) {
-  const fm = { aliases: [], pins: [] };
+  const fm = { aliases: [], pins: [], pinsLines: [] };
   if (!text.startsWith('---')) return fm;
   const end = text.indexOf('\n---', 3);
   if (end === -1) return fm;
-  const block = text.slice(3, end);
+  // slice(4, end): text starts `---\n`, so index 3 is that newline — the
+  // block content begins on the line after it, source line 2.
+  const block = text.slice(4, end);
   let inAliases = false;
   let inPins = false;
+  let lineNo = 1; // incremented to 2 by the first block line
   for (const line of block.split('\n')) {
+    lineNo += 1;
     if (/^aliases:\s*$/.exec(line)) {
       inAliases = true;
       inPins = false;
@@ -112,6 +116,7 @@ function parseFrontMatter(text) {
       const m = /^\s*-\s+(.+?)\s*$/.exec(line);
       if (m) {
         fm.pins.push(m[1].replace(/^["']|["']$/g, ''));
+        fm.pinsLines.push(lineNo);
         continue;
       }
       if (line.trim() === '') continue;
@@ -273,6 +278,10 @@ function pageHeadingIds(source) {
   return ids;
 }
 
+// front-matter `pins:` row lines per page file; filled during the pages pass
+// below, consulted by the source-path scans and the claims block.
+const pinsRowLines = new Map();
+
 for (const file of files) {
   const source = readFileSync(file, 'utf8');
   const fm = parseFrontMatter(source);
@@ -312,6 +321,10 @@ for (const file of files) {
   baseNames.get(base).push(file);
 
   headingIds.set(file, new Set(pageHeadingIds(source)));
+
+  // The lines a `pins:` block list occupies. The source-path scans must not
+  // read a row as prose — the claims block is the row's one validator.
+  if (fm.pinsLines.length) pinsRowLines.set(file, new Set(fm.pinsLines));
 }
 
 // ------------------------------------------------------------------ resolution
@@ -583,6 +596,10 @@ function checkSourcePath(report, raw, full, pinSpec) {
 }
 
 function checkSourcePaths(file, lineNo, text) {
+  // A front-matter `pins:` row is the claims block's input, not prose: the
+  // block below validates it in full (existence, range, content). Scanning
+  // the row here too would report one stale row twice.
+  if (pinsRowLines.get(file)?.has(lineNo)) return;
   const relFile = rel(file);
   const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
   const scoped = [...text.matchAll(SOURCE_PATH)];
@@ -632,7 +649,8 @@ function checkSourcePaths(file, lineNo, text) {
   // not an entry of the checkout (a local-only `.env*`) cannot be checked
   // against it.
   for (const m of text.matchAll(ANCHORLESS_BLOB)) {
-    const path = m[2].split('#')[0];
+    // A bare-form path in prose carries the sentence's punctuation with it.
+    const path = m[2].split('#')[0].replace(/[.,;:]+$/, '');
     if (LINE_PIN.test(m[2])) continue;
     if (SOURCE_PATH_FAMILY.test(path)) continue;
     if (path.includes('...') || path.includes('node_modules')) continue;
@@ -829,25 +847,24 @@ for (const file of files) {
 // ------------------------------------------------------------ pin content claims
 
 // A page may restate its line citations as claims: a front-matter `pins:`
-// list of rows `"path:line: expected substring"`, the path written from the
-// repository root. The row is what makes a citation checkable — the cited
-// line must still exist, be in range and carry the substring — so a line
-// shift in the pinned file fails the checker and forces a re-pin instead
-// of silently stranding the citation (#3328: every stale-pin issue to
-// date is exactly that class). The rows' ranges are also scanned as source
-// paths above, but a claim must not depend on the scan's attribution
-// rules, so it is validated here in full.
+// block list of rows `"path:line: expected substring"`, the path written
+// from the repository root. The row is what makes a citation checkable —
+// the cited line must still exist, be in range and carry the substring —
+// so a line shift in the pinned file fails the checker and forces a re-pin
+// instead of silently stranding the citation (#3328: every stale-pin issue
+// to date is exactly that class). A row is validated ONLY here: the
+// source-path scans skip the block's lines (pinsRowLines above).
 const PIN_CLAIM_ROW = /^([A-Za-z0-9_./@+~%-]+):(\d+):\s*(.+)$/;
 const pinClaims = [];
 
 for (const file of files) {
   const fm = pages.get(file).fm;
   const rows = Array.isArray(fm.pins) ? fm.pins : fm.pins ? [fm.pins] : [];
-  for (const row of rows) {
-    const claim = { file: rel(file), path: row, reason: null };
+  for (const [index, row] of rows.entries()) {
+    const claim = { file: rel(file), line: fm.pinsLines[index] ?? null, path: row, reason: null };
     const m = PIN_CLAIM_ROW.exec(row);
     if (!m) {
-      claim.reason = 'pin claim rows must read "path:line: expected substring"';
+      claim.reason = 'pin claims are a front-matter block list; each row must read "path:line: expected substring"';
       pinClaims.push(claim);
       continue;
     }
@@ -960,7 +977,8 @@ if (sourcePathProblems.length) {
 if (pinClaims.length) {
   console.error(`check-links: ${pinClaims.length} pin content claim(s) failed:\n`);
   for (const p of pinClaims) {
-    console.error(`  ${p.file}  ${p.path} — ${p.reason}`);
+    const at = p.line === null ? p.file : `${p.file}:${p.line}`;
+    console.error(`  ${at}  ${p.path} — ${p.reason}`);
   }
   console.error('');
 }

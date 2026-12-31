@@ -36,8 +36,6 @@ pins:
   - "components/gov-chat-backend/src/host/main.js:795: UserProfileService: require('./identity/user-profile-service'),"
   - "components/shared/lib/keycloak-auth-service.js:284: jwtVerify(token, candidate"
   - "components/shared/lib/keycloak-auth-service.js:830: jwtVerify(token, jwks"
-  - "components/gov-chat-backend/src/host/main.js:244: app.disable('x-powered-by');"
-  - "components/gov-chat-backend/src/host/main.js:795: UserProfileService: require('./identity/user-profile-service'),"
 ---
 
 > **For deployers and security reviewers.** This page documents the

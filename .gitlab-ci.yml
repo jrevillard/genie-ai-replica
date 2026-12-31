@@ -7836,10 +7836,15 @@ config:docs-mermaid:
       paths:
         - .npm/
   script:
-    - cd ${CI_PROJECT_DIR}/site
-    - npm install --no-save --cache .npm mermaid@13.0.0 jsdom@26.1.0
-    - node --test scripts/check-mermaid.test.mjs
-    - node scripts/check-mermaid.mjs
+    # The manifest + lockfile live in site/scripts/ (site/package.json is
+    # reserved for Docsy's first-build pipeline and stays gitignored): the
+    # two top-level pins AND every transitive dependency install exactly
+    # as locked. The --cache path matches the declared cache path at the
+    # project root, which .node_base's git clean preserves (-e .npm).
+    - cd ${CI_PROJECT_DIR}/site/scripts
+    - npm ci --cache ${CI_PROJECT_DIR}/.npm
+    - node --test check-mermaid.test.mjs
+    - node check-mermaid.mjs
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:

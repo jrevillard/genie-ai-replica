@@ -152,3 +152,43 @@ test('rejects an unclosed mermaid fence', () => {
   assert.match(r.out, /unclosed/);
   assert.match(r.out, /docs\/operate\/page\.md:1/);
 });
+
+test('collects fences whose info string starts with mermaid', () => {
+  // goldmark takes the FIRST whitespace-separated token of the info string
+  // as the language: ```mermaid title="x" renders a diagram like a bare
+  // ```mermaid fence does — and must be validated like one.
+  const root = fixture();
+  const body = ['```mermaid title="Logout"', 'flowchart TD', '    A[unclosed --> B', '```', ''];
+  write(root, 'docs/operate/page.md', body.join('\n'));
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /docs\/operate\/page\.md:1/);
+  assert.match(r.out, /Unclosed node label/);
+});
+
+test('ignores a fence indented into an indented code block', () => {
+  // CommonMark bounds a fence's indentation to 3 spaces: 4+ spaces is an
+  // indented code block that goldmark renders as literal text — no diagram
+  // renders, so an illustrative syntax error in there must not fail CI.
+  const root = fixture();
+  const body = ['1. Step', '', '    ```mermaid', '    flowchart TD', '        A[unclosed --> B', '    ```', ''];
+  write(root, 'docs/operate/page.md', body.join('\n'));
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /0 mermaid block/);
+});
+
+test('reports a swallowed fence once, not twice', () => {
+  // A ```mermaid line inside an open MERMAID block is swallowed (never
+  // renders) and lands in the outer block's code — one authoring mistake
+  // must yield one report, not a swallowed line plus a parse error on the
+  // outer fence.
+  const root = fixture();
+  const body = ['```mermaid', 'flowchart TD', '    A --> B', '```mermaid', 'flowchart LR', '    C --> D', '```', ''];
+  write(root, 'docs/operate/page.md', body.join('\n'));
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /1 mermaid block\(s\) failed/);
+  assert.match(r.out, /docs\/operate\/page\.md:4/);
+  assert.match(r.out, /literal/);
+});

@@ -47,40 +47,52 @@ mermaid.initialize({ startOnLoad: false });
 
 // -------------------------------------------------------------- fence scanner
 
-// Same fence semantics as check-links.mjs: a fence line opens a block when
-// no block is open, and closes it only when bare (no info string) with the
-// same fence character and at least the same length. A fence line that
-// carries an info string never closes a block.
-const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
+// Fence semantics shared with check-links.mjs — a fence line opens a block
+// when no block is open, and closes it only when bare (no info string) with
+// the same fence character and at least the same length — with two
+// deliberate differences: the indentation is bounded to the 3 spaces
+// CommonMark allows (a deeper fence is an indented code block that goldmark
+// renders as literal text), and a blockquote-prefixed fence line (`> ````…`)
+// is NOT matched — the flat line scan cannot model goldmark's blockquote
+// continuation, and no blockquote fence exists in the tree.
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 /** Collect the mermaid blocks of one file: `{ code, line }` per block, the
- *  line of the opening ```mermaid fence. A fence left open at EOF is
- *  returned as an unclosed block — Docsy would render its text raw. A
- *  ```mermaid fence line seen while another block is open is returned as
- *  swallowed: a fence that carries an info string never closes a block, so
- *  goldmark keeps that line (and its diagram) as literal text of the outer
- *  block and renders NO diagram (#3331). */
+ *  line of the opening ```mermaid fence. The language is the FIRST token of
+ *  the info string (goldmark's rule), so ` ```mermaid title="x" ` opens a
+ *  diagram too. A fence left open at EOF is returned as an unclosed block —
+ *  Docsy would render its text raw. A ```mermaid fence line seen while
+ *  another block is open is returned as swallowed: a fence that carries an
+ *  info string never closes a block, so goldmark keeps that line (and its
+ *  diagram) as literal text of the outer block and renders NO diagram
+ *  (#3331); when the outer block is itself a mermaid block the swallowed
+ *  flag rides on it so the outer block's parse does not double-report the
+ *  same mistake. */
 function collectMermaidBlocks(source) {
   const blocks = [];
   const swallowed = [];
-  let open = null; // { char, length, line, collect }
+  let open = null; // { char, length, line, collect, hasSwallowed }
   let code = [];
   const lines = source.split('\n');
   for (const [i, text] of lines.entries()) {
     const f = FENCE_LINE.exec(text);
     if (f) {
       const info = f[2].trim();
+      const lang = info.split(/\s+/)[0];
       if (open === null) {
-        open = { char: f[1][0], length: f[1].length, line: i + 1, collect: info === 'mermaid' };
+        open = { char: f[1][0], length: f[1].length, line: i + 1, collect: lang === 'mermaid', hasSwallowed: false };
         code = [];
         continue;
       }
       if (f[1][0] === open.char && f[1].length >= open.length && info === '') {
-        if (open.collect) blocks.push({ code: code.join('\n'), line: open.line });
+        if (open.collect) blocks.push({ code: code.join('\n'), line: open.line, hasSwallowed: open.hasSwallowed });
         open = null;
         continue;
       }
-      if (info === 'mermaid') swallowed.push({ line: i + 1 });
+      if (lang === 'mermaid') {
+        swallowed.push({ line: i + 1 });
+        if (open?.collect) open.hasSwallowed = true;
+      }
     }
     if (open?.collect) code.push(text.replace(/\r$/, ''));
   }
@@ -117,6 +129,10 @@ for (const file of files) {
       });
       continue;
     }
+    // The swallowed report already owns an outer block whose code contains
+    // a nested ```mermaid fence — parsing it would double-report one
+    // authoring mistake.
+    if (block.hasSwallowed) continue;
     try {
       await mermaid.parse(block.code);
     } catch (e) {

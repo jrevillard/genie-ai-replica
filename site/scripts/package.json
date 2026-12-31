@@ -1,0 +1,9 @@
+{
+  "name": "genie-ai-docs-checks",
+  "private": true,
+  "description": "Dependencies of the site's mermaid CI guard. check-links.mjs stays Node-builtins-only (#1671); the config:docs-mermaid job runs `npm ci` in this directory. The manifest lives in scripts/ (not site/) because site/.gitignore reserves site/package.json for Docsy's first-build pipeline.",
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "mermaid": "13.0.0"
+  }
+}

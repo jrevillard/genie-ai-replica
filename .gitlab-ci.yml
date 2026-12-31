@@ -7833,9 +7833,10 @@ config:docs-mermaid:
   stage: config
   cache:
     # Same shape as .npm_download_cache (content-derived key, when: always)
-    # but a SEPARATE key: mermaid/jsdom tarballs must stay out of the
-    # component jobs' shared store — same .npm/ path, different prefix, so
-    # the two caches never share an archive.
+    # but a SEPARATE key: a lockfile bump on either side must not
+    # invalidate the other side's store, and this job's archive stays
+    # small — a shared tarball would be stale, never wrong, so this is
+    # churn isolation, not a correctness fence.
     - key:
         files:
           - site/scripts/package-lock.json

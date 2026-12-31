@@ -10,6 +10,7 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-20
 pins:
   - "docker-compose.yaml:3148: DATAPREP_CHUNK_SIZE: ${DATAPREP_CHUNK_SIZE:-500}"
+  - "docker-compose.yaml:3155: DATAPREP_CHUNK_SIZE_MD"
   - "docker-compose.yaml:3179: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001: CONTEXTUAL_STRATEGY = os.getenv"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3223: async def _load_and_chunk"
@@ -310,9 +311,9 @@ same values as commented-out examples.
 
 **You have a very small corpus and can afford to be slow.**
 
-- Switch `CONTEXTUAL_STRATEGY=per_chunk`. You get the most precise
-  retrievals at the cost of one
-  context-generation call per chunk.
+- Keep `CONTEXTUAL_STRATEGY=per_chunk` (the default; restore it if you
+  set `doc_level` for speed). You get the most precise retrievals at
+  the cost of one context-generation call per chunk.
 
 ## Verification
 

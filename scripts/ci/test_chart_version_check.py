@@ -1014,32 +1014,8 @@ def test_an_mr_of_a_branch_whose_own_tip_is_a_merge_commit_judges_the_branchs_co
     no merge result is minted). The merge result must be identified by its
     first parent lying ON the target branch line, and any other shape
     falls back to HEAD — the branch's own commits."""
-    repo = tmp_path / "branch-tip-merge-commit"
-    repo.mkdir()
-    _init_repo(repo)
-    version, value = 1, 0
-    for index in range(2):
-        version, value = _commit_step(
-            repo, OTHER, version, value, f"main moves on {index}",
-            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
-        )
-    fork = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "checkout", "-q", "-b", "change")
-    version, value = _commit_step(
-        repo, CHART_NOBUMP, version, value,
-        "the branch's unbumped chart change",
-        date="2026-12-10T10:00:00 +0000",
-    )
-    # main moves on AFTER the fork, and the branch merges it in — the tip
-    # becomes a merge commit whose second parent is main's OLD tip.
-    _git(repo, "checkout", "-q", "main")
-    version, value = _commit_step(
-        repo, OTHER, version, value, "main moves on post-fork",
-        date="2026-12-09T10:00:00 +0000",
-    )
-    _git(repo, "update-ref", "refs/remotes/origin/main", "main")
-    _git(repo, "checkout", "-q", "change")
-    _git(repo, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
+    repo, fork = _merge_tip_source(tmp_path, "branch-tip-merge-commit",
+                                   with_origin_main=True)
     code, first, _ = _run_env(repo, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
         "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
@@ -1058,31 +1034,7 @@ def test_a_merge_commit_tip_with_no_target_refs_keeps_the_legacy_walk(tmp_path):
     chart edit rides unjudged (the #3317 blind spot, exit 0). This pin
     holds that documented verdict while the named-target shape around it
     is refused: no line is named here to refuse with."""
-    repo = tmp_path / "legacy-unnamed-merge-tip"
-    repo.mkdir()
-    _init_repo(repo)
-    version, value = 1, 0
-    for index in range(2):
-        version, value = _commit_step(
-            repo, OTHER, version, value, f"main moves on {index}",
-            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
-        )
-    fork = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "checkout", "-q", "-b", "change")
-    version, value = _commit_step(
-        repo, CHART_NOBUMP, version, value,
-        "the branch's unbumped chart change",
-        date="2026-12-10T10:00:00 +0000",
-    )
-    # main moves on AFTER the fork, and the branch merges it in: the tip
-    # becomes a merge commit whose second parent is main's tip.
-    _git(repo, "checkout", "-q", "main")
-    version, value = _commit_step(
-        repo, OTHER, version, value, "main moves on post-fork",
-        date="2026-12-09T10:00:00 +0000",
-    )
-    _git(repo, "checkout", "-q", "change")
-    _git(repo, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
+    repo, fork = _merge_tip_source(tmp_path, "legacy-unnamed-merge-tip")
     # No origin refs, no TARGET_LINE_REF, and NO target branch named:
     # the shape the legacy branch keeps.
     code, first, _ = _run_env(repo, {
@@ -1105,29 +1057,7 @@ def test_a_fork_mr_with_a_merge_commit_tip_and_an_unreadable_target_refuses(
     named here (a real MR pipeline whose fetch broke), so the line is
     simply not carried: the gate refuses to answer (exit 3) instead of a
     verdict over a walk it cannot verify."""
-    repo = tmp_path / "fork-merge-tip-fetch-failed"
-    repo.mkdir()
-    _init_repo(repo)
-    version, value = 1, 0
-    for index in range(2):
-        version, value = _commit_step(
-            repo, OTHER, version, value, f"main moves on {index}",
-            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
-        )
-    fork = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "checkout", "-q", "-b", "change")
-    version, value = _commit_step(
-        repo, CHART_NOBUMP, version, value,
-        "the branch's unbumped chart change",
-        date="2026-12-10T10:00:00 +0000",
-    )
-    _git(repo, "checkout", "-q", "main")
-    version, value = _commit_step(
-        repo, OTHER, version, value, "main moves on post-fork",
-        date="2026-12-09T10:00:00 +0000",
-    )
-    _git(repo, "checkout", "-q", "change")
-    _git(repo, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
+    repo, fork = _merge_tip_source(tmp_path, "fork-merge-tip-fetch-failed")
     # The fork pipeline's checkout: origin is the FORK, the target
     # project's fetch failed, so NEITHER ref names the line — and the
     # target branch is named.
@@ -1168,26 +1098,20 @@ def test_a_resolution_only_edit_on_a_sibling_merge_is_judged(tmp_path):
     # The sibling: no chart commit of its own.
     _git(source, "checkout", "-q", "-b", "sib")
     for index in range(2):
-        _write(source, "README.md", f"sibling {index}\n")
-        _git(source, "add", "-A")
-        _git(source, "commit", "-qm", f"sibling moves on {index}",
-             date=f"2026-12-1{index}T10:00:00 +0000")
+        version, value = _commit_step(
+            source, OTHER, version, value, f"sibling moves on {index}",
+            date=f"2026-12-1{index}T10:00:00 +0000")
     # main advances post-fork, and the checkout carries the tip under
     # origin's own name — the line the ancestor test reads.
     _git(source, "checkout", "-q", "main")
-    _write(source, "README.md", "main moves on post-fork\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "main moves on post-fork",
-         date="2026-12-20T10:00:00 +0000")
+    version, value = _commit_step(
+        source, OTHER, version, value, "main moves on post-fork",
+        date="2026-12-20T10:00:00 +0000")
     _git(source, "update-ref", "refs/remotes/origin/main", "main")
     # The branch: forked at the fork point, its ONLY commit merges the
     # sibling in, and the merge's resolution carries the chart edit.
     _git(source, "checkout", "-q", "-b", "change", fork)
-    merge = subprocess.run(
-        ["git", "merge", "--no-ff", "--no-commit", "sib"],
-        cwd=source, capture_output=True, text=True, check=False,
-    )
-    assert merge.returncode == 0, merge.stderr
+    _git(source, "merge", "--no-ff", "--no-commit", "sib")
     value += 1
     _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
     _git(source, "add", "-A")
@@ -1199,6 +1123,43 @@ def test_a_resolution_only_edit_on_a_sibling_merge_is_judged(tmp_path):
     })
     assert code == 1
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def _merge_tip_source(tmp_path, name, with_origin_main=False):
+    """A repository whose `change` branch tip is a merge commit — the
+    "merge main into my branch" shape: main carries two commits, the
+    fork is captured, the branch adds ONE unbumped chart commit, main
+    moves on post-fork, and the branch merges main in. The tests over
+    this shape differ only in which refs the checkout carries and what
+    the pipeline env names. Returns (repo, fork)."""
+    repo = tmp_path / name
+    repo.mkdir()
+    _init_repo(repo)
+    version, value = 1, 0
+    for index in range(2):
+        version, value = _commit_step(
+            repo, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    fork = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "change")
+    version, value = _commit_step(
+        repo, CHART_NOBUMP, version, value,
+        "the branch's unbumped chart change",
+        date="2026-12-10T10:00:00 +0000",
+    )
+    # main moves on AFTER the fork, and the branch merges it in: the tip
+    # becomes a merge commit whose second parent is main's tip.
+    _git(repo, "checkout", "-q", "main")
+    version, value = _commit_step(
+        repo, OTHER, version, value, "main moves on post-fork",
+        date="2026-12-09T10:00:00 +0000",
+    )
+    if with_origin_main:
+        _git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    _git(repo, "checkout", "-q", "change")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
+    return repo, fork
 
 
 def test_a_merge_result_reads_the_release_line_the_job_fetched(tmp_path):

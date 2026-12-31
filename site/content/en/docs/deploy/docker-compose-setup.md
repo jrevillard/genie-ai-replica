@@ -88,13 +88,13 @@ flowchart TD
     KONG --> NG
 
     %% Always-on admin-logs substrate (no profile — runs regardless of ENABLE_OBSERVABILITY)
-    OTEL[OTel Collector] -.always-on.-|> NG
-    VL[(VictoriaLogs)] -.always-on.-|> OTEL
+    OTEL[OTel Collector] -.always-on.-> NG
+    VL[(VictoriaLogs)] -.always-on.-> OTEL
 
     %% Profile-gated services
-    OPEA[Dataprep] -.profile opea.-|> ADB
-    GPU[GPU models] -.profile gpu-models.-|> OPEA
-    VM[VictoriaMetrics +<br/>VictoriaTraces +<br/>tempo-proxy + Grafana] -.profile observability.-|> OTEL
+    OPEA[Dataprep] -.profile opea.-> ADB
+    GPU[GPU models] -.profile gpu-models.-> OPEA
+    VM[VictoriaMetrics +<br/>VictoriaTraces +<br/>tempo-proxy + Grafana] -.profile observability.-> OTEL
 ```
 
 Solid arrows = hard `depends_on` startup order. Dotted arrows = profile-gated
@@ -344,7 +344,7 @@ docker compose --env-file .env --env-file env.t4 \
   --profile opea --profile gpu-models up -d
 ```
 
-For an RTX 6000 ADA (24 GB):
+For an RTX 6000 ADA (48 GB):
 
 ```bash
 docker compose --env-file .env --env-file env.rtx6000 \

@@ -90,7 +90,7 @@ The model tier (`vllm`, `tei`, `tei_reranker`) and the ingestion service
 GPU-specific env files:
 
 - `env.t4` — NVIDIA T4 (16 GB VRAM).
-- `env.rtx6000` — RTX 6000 ADA (24 GB VRAM).
+- `env.rtx6000` — RTX 6000 ADA (48 GB VRAM).
 
 ```bash
 docker compose --env-file .env --env-file env.t4 --profile opea --profile gpu-models up -d

@@ -156,11 +156,13 @@ function parseFrontMatter(text) {
 // The indent bound is CommonMark's: a fence or ATX heading is recognized at
 // 0-3 spaces of indentation at the top level, and a 4+-space indented line
 // opens an INDENTED CODE BLOCK rendered as literal text — not a fence, not a
-// heading (#3335).  A fence indented deeper inside a list item (content
-// column 4+) is therefore missed; the divergence runs toward over-scanning
-// its content, which a link checker survives better than the fence over-match
-// it replaces.  check-mermaid.mjs keeps any-indent on purpose for the
-// opposite reason — do not copy this bound there.
+// heading (#3335).  Two flat-regex divergences from goldmark are accepted:
+// a FENCE indented to a list item's content column (4+) is missed, so its
+// content is over-scanned as prose, and a HEADING at such an indent is
+// missed too, so a link to its anchor would be reported broken.  Neither
+// shape lives in the tree, and both cost a link checker less than the fence
+// over-match they replace.  check-mermaid.mjs keeps any-indent on purpose
+// for the opposite reason — do not copy this bound there.
 const FENCE_LINE = /^ {0,3}(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 const ATX_HEADING = /^ {0,3}(?:>\s*)*(#{1,6})\s+(.*?)\s*$/;
 

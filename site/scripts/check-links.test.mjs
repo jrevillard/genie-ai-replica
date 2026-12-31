@@ -140,6 +140,25 @@ test('ignores links inside fenced code blocks', () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test('models a 4-space indented code block as code, not a fence (CommonMark)', () => {
+  // Per CommonMark a fence (and an ATX heading) is only recognized when
+  // indented 0-3 spaces at the top level; at 4+ spaces the line opens an
+  // INDENTED CODE BLOCK that goldmark renders as literal text (#3335). The
+  // fixture is that shape: goldmark ends the block at the dedented prose
+  // line, the indented `#` line is code, the heading after is real — so
+  // only the link to the phantom anchor is broken.
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n    ```js\n    # not a heading\n\nProse at column zero ends the indented code block.\n\n## Real heading\n\n[bad](#not-a-heading)\n[good](#real-heading)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /anchor that does not exist/);
+  assert.match(r.out, /#not-a-heading/);
+  assert.doesNotMatch(r.out, /#real-heading/);
+});
+
 test('accepts a relative Markdown link to a sibling page', () => {
   const root = fixture();
   writeFileSync(join(root, 'docs/operate/other.md'), '---\ntitle: "Other"\n---\n\n# Other\n');

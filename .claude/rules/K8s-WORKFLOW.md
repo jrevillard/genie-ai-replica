@@ -136,16 +136,34 @@ Three answers, and the third one is not a failure:
 | Exit | Meaning | What the job does |
 |---|---|---|
 | 0 | a verdict was reached | the job continues |
-| 1 | the history the range needs could not be read, or the change spends a number the line already spent | the job fails, naming the cause |
-| 3 | the gate read too little to judge: the range's bound lies beyond the fetched history, the release line's history is CUT where the version may already have been spent, or the line is not carried by the checkout at all | the job deepens and asks again |
+| 1 | the history the range needs could not be read (the range's bound lies beyond what the checkout carries, the release line's history is CUT where the version may already have been spent, or the base is not in this change's line), or the change spends a number the line already spent | the job fails, naming the cause |
+| 3 | the gate could not judge: the release line is not carried by the checkout at all, so the versions it spends cannot be compared with the change's | the job fails, naming the cause |
 
-On exit 3 the verdict's LAST two stdout lines are machine-readable (#3199): `needs: range` or `needs: line` (what the gate waits on), and `release-line: <ref>` naming the ref whose history it waits on, or `none`. The deepen loop acts on that published answer — the budget and the progress measure follow the named ref, and the unreachable stop fires only when the gate itself says the line is the wait it cannot satisfy — instead of re-deriving the gate's meaning from git state.
+The `chart:lint` job checks out the **whole history** (`GIT_DEPTH: "0"` in
+its own variables block): the judgment needs the release line WHOLE — the
+states below a cut are not read, and one of them may carry the same number
+over a different chart content, the failure this check exists for — and
+the lines grow with every commit on them (main measured 1863 first-parent
+commits, the PRD line 2179, on a full fetch), so no bounded depth holds
+them forever. The job pays the pipeline's full-clone download for the
+judgment the `chart:lint` job makes — and MORE than the chart changes pay
+it: the job's rules fire on any change under `charts/**`, `scripts/**`,
+`configs/keycloak/**`, `configs/grafana/**`, `configs/agent/**`,
+`components/agent-service/agent/kernel_contracts.py` or `.gitlab-ci.yml`, so
+a script-only edit downloads the whole history too (main alone carries
+1011 MiB of uncompressed blob content, the PRD line 1.29 GiB — they overlap,
+so together ~1.4 GiB; measured on a full fetch, 2026-12-30 — the GPU runner
+spent 36 s fetching and 284 s on the whole job); every other job keeps the
+shallow checkout.
 
-A cut release line is refused on purpose: the states below the cut were
-not read, and one of them may carry the same number over a different chart
-content — the failure this check exists for. The gate does not answer over
-the states the fetch reached; it asks for more history until the line is
-whole.
+On exit 3 the GATE's LAST two stdout lines are machine-readable (#3199),
+in the shape `origin/main` published: `needs: line` (the release line is
+what the gate could not read) and `release-line: none` (this answer
+resolved no line). The job echoes one verdict per chart release, so the
+trailer ends that verdict — it need not end the job's log. The depth-bound answers — and their trailers — are gone
+with the deepen loop that read them. ONE exit 3 carries NO trailer: a
+failed target fetch aborts the runner BEFORE any gate runs (#3319) —
+exit 3 with empty stdout, the cause on stderr.
 
 **In a FORK pipeline the release line must be fetched from the TARGET
 project.** The pipeline's `origin` is the fork there, and the fork's
@@ -154,32 +172,20 @@ branch from the target project (as `refs/remotes/target/chart-target` —
 a namespace outside `refs/remotes/origin/*`, so no fork-owned branch of
 the same name can occupy it, #3186),
 never from the fork, and the gate refuses to compare a change with the
-fork's states. A fork pipeline whose target fetch fails answers exit 3
-and says so — the fork's line is not carried under that ref, not judged
-(a merge-result checkout still carries the line: its first parent is the
-target tip, and the gate judges that).
+fork's states. A fork pipeline whose target fetch fails aborts the job
+before any gate runs (exit 3, the cause on stderr — #3319): the fork's
+line is not carried under that ref, not judged. A same-project checkout
+whose target branch is missing (and any direct gate run in that shape)
+reaches the gate's own exit-3 answer instead.
 
-The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
-absolute ceiling on the depth of the JUDGED chain (the counter measures
-the chain the GATE judges — a checkout whose HEAD carries a second
-parent judges the merge result's first parent (the target tip the
-result was built from); otherwise the release line under the ref the
-job fetched the target branch under
-(`refs/remotes/target/chart-target`); and with no release line carried
-under that ref (no target branch named, or the ref absent), the
-measurement falls back to HEAD's first-parent chain — the
-gate's THIRD carrier, the branch under its own name in the target
-project, is the STOP's test, not the budget's measure; the other chains
-a round deepens — a merge-request's source branch below the merge
-result — are not part of the measurement), not a number of commits to
-add. The
-knob must cover the LONGEST release line, and the lines grow (main measured
-1863 first-parent commits, the PRD line 2179, on a FULL fetch): raise it as
-they do — the knob is at 4000. When the bound is out of reach past it, the
-job fails naming the knob — and says plainly that a bound which does
-not lie on this change's line is not a depth problem at all. A round that
-brings NOTHING new is the other stop: the history cannot grow any more,
-and the knob cannot widen a deepening it already clips.
+The fetch plan has ONE owner: `scripts/ci/chart-lint-check.sh` — the job's
+script may not carry a fetch recipe of its own (a test fails when it does).
+That script fetches the target branch whole — in a FORK pipeline, the
+one case the job's checkout cannot make (in the SAME project the
+checkout already carries the line: the merge result's first parent in a
+merged-result checkout, the branch under `origin`'s own name otherwise,
+so nothing is fetched) — and runs the gate once per chart release (the
+umbrella and the identity-assets chart).
 
 A second gate covers the same chart from the schema side:
 `scripts/ci/values-schema-bools-check.py` requires every knob the

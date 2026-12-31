@@ -7832,17 +7832,26 @@ config:docs-mermaid:
   extends: .node_base
   stage: config
   cache:
-    - key: docs-mermaid-npm
+    # Same shape as .npm_download_cache (content-derived key, when: always)
+    # but a SEPARATE key: mermaid/jsdom tarballs must stay out of the
+    # component jobs' shared store — same .npm/ path, different prefix, so
+    # the two caches never share an archive.
+    - key:
+        files:
+          - site/scripts/package-lock.json
+        prefix: docs-mermaid-npm
       paths:
         - .npm/
+      when: always
   script:
     # The manifest + lockfile live in site/scripts/ (site/package.json is
     # reserved for Docsy's first-build pipeline and stays gitignored): the
     # two top-level pins AND every transitive dependency install exactly
-    # as locked. The --cache path matches the declared cache path at the
-    # project root, which .node_base's git clean preserves (-e .npm).
+    # as locked. npm_config_cache (set by .node_base) already points the
+    # store at $CI_PROJECT_DIR/.npm/ — the path the cache block declares,
+    # which the template's git clean preserves (-e .npm).
     - cd ${CI_PROJECT_DIR}/site/scripts
-    - npm ci --cache ${CI_PROJECT_DIR}/.npm
+    - npm ci
     - node --test check-mermaid.test.mjs
     - node check-mermaid.mjs
   rules:

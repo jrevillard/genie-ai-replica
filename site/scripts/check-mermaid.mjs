@@ -23,15 +23,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HERE = new URL('.', import.meta.url).pathname;
+const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 // ------------------------------------------------------------------ arguments
 
-const positionals = [];
-const args = process.argv.slice(2);
-for (let i = 0; i < args.length; i++) positionals.push(args[i]);
-
-const CONTENT = resolve(process.cwd(), positionals[0] ?? join(HERE, '..', 'content', 'en'));
+const CONTENT = resolve(process.cwd(), process.argv[2] ?? join(HERE, '..', 'content', 'en'));
 
 // ------------------------------------------------- mermaid (with jsdom globals)
 

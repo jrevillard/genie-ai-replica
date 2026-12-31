@@ -45,8 +45,10 @@ test: test-umbrella
 # --helm-extra-set-args as ONE quoted string), and has no kube-version
 # knob at all (verified against chart-testing v3.15.0 — both the flags
 # and the kube-version were earlier fabrications). The K8s version pin
-# is the kind NODE IMAGE (kindest/node:v1.33.0), created by CI or by
-# hand BEFORE this target runs.
+# is the kind NODE IMAGE: the chart:crd-validate and chart:install CI
+# jobs derive its tag from ci/kube-version, while THIS target's cluster
+# is created (and deleted) by ct itself on kind's DEFAULT node image —
+# no --image knob exists to point it at the pin.
 #
 # The data-tier disable flags travel HERE, not only in ci/ct.yaml: a
 # --helm-extra-set-args on the command line REPLACES the config value

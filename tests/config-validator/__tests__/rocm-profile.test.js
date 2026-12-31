@@ -177,7 +177,9 @@ function gpuRangeViolations(variables) {
     // Numeric: the whole value must be a number of the declared type.
     // `parseFloat` alone would accept '0.28abc' (it reads 0.28) and
     // '49152.5' for an int knob (it reads 49152.5) - both reach vLLM as a
-    // malformed flag.
+    // malformed flag. An int knob also rejects an integral fractional
+    // spelling like '2048.0': vLLM's argparse type=int rejects it the
+    // same way (a plain Number() would fold 2048.0 to an integer).
     const trimmed = value.trim();
     if (!/^-?\d+(\.\d+)?$/.test(trimmed)) {
       violations.push(`${name}='${value}' is not a valid number`);
@@ -185,8 +187,8 @@ function gpuRangeViolations(variables) {
     }
 
     const numVal = Number(trimmed);
-    if (range.type === 'int' && !Number.isInteger(numVal)) {
-      violations.push(`${name}=${numVal} is not an integer`);
+    if (range.type === 'int' && (!/^-?\d+$/.test(trimmed) || !Number.isInteger(numVal))) {
+      violations.push(`${name}='${value}' is not an integer`);
       continue;
     }
     if (numVal < range.min || numVal > range.max) {
@@ -407,6 +409,15 @@ describe('ROCm (Strix Halo) GPU profile', () => {
     test('a non-integer value for an integer knob is rejected', () => {
       const file = mutatedProfile((content) =>
         content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=49152.5')
+      );
+      expect(gpuRangeViolations(parseGpuProfile(file).variables).join('\n')).toContain('is not an integer');
+    });
+
+    test('an integral fractional spelling for an integer knob is rejected', () => {
+      // '2048.0' folds to an integer under Number(), but vLLM's argparse
+      // type=int rejects the flag the same way it rejects '49152.5'.
+      const file = mutatedProfile((content) =>
+        content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=49152.0')
       );
       expect(gpuRangeViolations(parseGpuProfile(file).variables).join('\n')).toContain('is not an integer');
     });

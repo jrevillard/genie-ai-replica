@@ -410,8 +410,21 @@ describe('Configuration Validation Suite', () => {
           (content) => content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=2048.5'),
           (file) => {
             const result = validateHardwareProfile(file);
-            expect(result.errors.join('\n')).toContain('VLLM_MAX_MODEL_LEN');
-            expect(result.errors.join('\n')).toContain('is not an integer');
+            expect(result.errors.join('\n')).toContain("VLLM_MAX_MODEL_LEN='2048.5' is not an integer");
+          }
+        );
+      });
+
+      test('an integral fractional spelling on an integer knob is rejected (env.t4)', () => {
+        // '2048.0' folds to an integer under Number(), but vLLM's argparse
+        // type=int rejects the flag the same way it rejects '2048.5'.
+        mutatedProfile(
+          T4_FILE,
+          't4',
+          (content) => content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=2048.0'),
+          (file) => {
+            const result = validateHardwareProfile(file);
+            expect(result.errors.join('\n')).toContain("VLLM_MAX_MODEL_LEN='2048.0' is not an integer");
           }
         );
       });

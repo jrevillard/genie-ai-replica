@@ -340,7 +340,7 @@ describe('Configuration Validation Suite', () => {
     });
 
     test('RTX6000 profile values are within valid ranges', () => {
-      const result = validateHardwareProfile(RTX6000_FILE, 'RTX6000 ADA (48GB VRAM)');
+      const result = validateHardwareProfile(RTX6000_FILE, parseGpuProfile(RTX6000_FILE).profileName);
       expect(result.errors).toEqual([]);
     });
 

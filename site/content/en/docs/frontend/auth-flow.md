@@ -149,6 +149,8 @@ If Keycloak reports `session lost` or the iframe times out, `oidc-client-ts` fir
 App.vue emits @logout → dispatch('logout')
          │
          ▼
+```
+
 ```mermaid
 sequenceDiagram
     participant U as User

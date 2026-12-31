@@ -701,6 +701,34 @@ test('rejects a pin claim row that is not "path:line: expected substring"', () =
   assert.match(r.out, /path:line/);
 });
 
+test('attributes pin claim rows to their true line on LF and CRLF front matter', () => {
+  // The report names the page line each failing row sits on. With CRLF
+  // endings a fixed slice past the opening fence keeps a phantom leading
+  // empty line in the front-matter block and lands the attribution one
+  // line too high (#3332) — the exact number is asserted on BOTH endings
+  // so the arithmetic stays pinned.
+  for (const eol of ['\n', '\r\n']) {
+    const root = fixture();
+    write(root, 'docker-compose.yaml', 'services:\n  backend:\n    image: genie-ai-backend:latest\n');
+    write(
+      root,
+      'docs/operate/page.md',
+      `---${eol}title: "Page"${eol}pins:${eol}  - "docker-compose.yaml:99: services"${eol}---${eol}${eol}# Page${eol}`
+    );
+    const r = run(root, { repoRoot: root });
+    assert.equal(r.code, 1, `eol=${JSON.stringify(eol)}: ${r.out}`);
+    // The PIN-CLAIM report names the page line the row sits on: `---` 1,
+    // title 2, `pins:` 3, row 4. The source-path scan names that line too
+    // (a wrong attribution hides the row from pinsRowLines, so the scan
+    // picks it up) — capture the number in the claims section only.
+    const claims = /pin content claim\(?s?\)? failed:[\s\S]*$/.exec(r.out);
+    assert.ok(claims, `no pin-claims section, eol=${JSON.stringify(eol)}: ${r.out}`);
+    const m = /docs\/operate\/page\.md:(\d+)  docker-compose\.yaml:99/.exec(claims[0]);
+    assert.ok(m, `no claim row for the page, eol=${JSON.stringify(eol)}: ${r.out}`);
+    assert.equal(m[1], '4', `eol=${JSON.stringify(eol)}: ${r.out}`);
+  }
+});
+
 test('rejects an anchorless blob link whose file does not exist', () => {
   const root = claimPage(
     'title: "Page"',

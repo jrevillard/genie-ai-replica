@@ -109,7 +109,8 @@ const GPU_RANGES = {
 };
 
 /**
- * Parse a GPU profile file (env.t4 or env.rtx6000).
+ * Parse a GPU profile file (env.t4, env.rtx6000 or env.strixhalo;
+ * an unrecognized suffix yields the 'Unknown' profileName).
  *
  * @param {string} profilePath - Path to the GPU profile file
  * @returns {{ variables: Array<{ name: string, value: string }>, profileName: string }}

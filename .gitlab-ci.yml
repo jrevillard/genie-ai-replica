@@ -6107,9 +6107,8 @@ chart:lint:
     # (one ConfigMap) and carries no tier at all, so the gate refuses it
     # and it can never be in this list. The four image-tag renders DO
     # carry the tier and ride this list through $CHART_TAG_RENDER_PATHS
-    # (one definition shared with the image-tag gate and the two schema
-    # gates — the schema list's comment above carries the coverage
-    # rationale). The branded render is read by the schema gates only: the
+    # (its readers are enumerated at its definition). The branded render
+    # is read by the schema gates only: the
     # branding knob touches the frontend, so the tier shape it carries is
     # the base render's — nothing new for this gate to judge.
     - >-

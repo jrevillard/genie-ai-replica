@@ -378,6 +378,10 @@ workflow:
     max: 2
     when:
       - runner_system_failure
+      # GitLab 19.1 split these out of runner_system_failure; runner_configuration_error
+      # (split out of script_failure) is deliberately NOT retried here
+      - runner_external_dependency_failure
+      - runner_interrupted
       - unknown_failure
   before_script:
     # bash: check-runtime.sh is a bash script — docker:24 ships only sh
@@ -547,6 +551,10 @@ workflow:
     max: 2
     when:
       - runner_system_failure
+      # GitLab 19.1 split these out of runner_system_failure; runner_configuration_error
+      # (split out of script_failure) is deliberately NOT retried here
+      - runner_external_dependency_failure
+      - runner_interrupted
       - unknown_failure
   variables:
     PLAYWRIGHT_BROWSERS_PATH: "$CI_PROJECT_DIR/.cache/ms-playwright"
@@ -6279,11 +6287,16 @@ chart:contract:
     max: 1
     when:
       - runner_system_failure
+      # GitLab 19.1 split these out of runner_system_failure
+      - runner_external_dependency_failure
+      - runner_interrupted
       - stuck_pending_with_matching_runners
       - stuck_pending_no_matching_runners
       - no_updates_running
       - no_updates_canceling
       - script_failure
+      # GitLab 19.1 split this out of script_failure
+      - runner_configuration_error
   interruptible: true
   before_script:
     # python3 + py3-yaml: the config-extraction step below parses the
@@ -6503,11 +6516,16 @@ chart:parity:
     max: 1
     when:
       - runner_system_failure
+      # GitLab 19.1 split these out of runner_system_failure
+      - runner_external_dependency_failure
+      - runner_interrupted
       - stuck_pending_with_matching_runners
       - stuck_pending_no_matching_runners
       - no_updates_running
       - no_updates_canceling
       - script_failure
+      # GitLab 19.1 split this out of script_failure
+      - runner_configuration_error
   interruptible: true
   before_script:
     # The image carries helm, kubectl, curl and bash; only python3 +
@@ -6744,11 +6762,16 @@ chart:crd-validate:
     max: 1
     when:
       - runner_system_failure
+      # GitLab 19.1 split these out of runner_system_failure
+      - runner_external_dependency_failure
+      - runner_interrupted
       - stuck_pending_with_matching_runners
       - stuck_pending_no_matching_runners
       - no_updates_running
       - no_updates_canceling
       - script_failure
+      # GitLab 19.1 split this out of script_failure
+      - runner_configuration_error
   interruptible: true
   before_script:
     - apk add --no-cache bash curl python3 py3-yaml
@@ -6884,11 +6907,16 @@ chart:install:
     max: 1
     when:
       - runner_system_failure
+      # GitLab 19.1 split these out of runner_system_failure
+      - runner_external_dependency_failure
+      - runner_interrupted
       - stuck_pending_with_matching_runners
       - stuck_pending_no_matching_runners
       - no_updates_running
       - no_updates_canceling
       - script_failure
+      # GitLab 19.1 split this out of script_failure
+      - runner_configuration_error
   interruptible: true
   before_script:
     # python3 + py3-yaml: the operator Secrets below are DERIVED from the

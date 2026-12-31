@@ -10,7 +10,7 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-19
 pins:
   - "components/gov-chat-backend/src/host/chat/query-service.js:1777: if (conversation) {"
-  - "docker-compose.yaml:1734: .env template documents the"
+  - "docker-compose.yaml:3522: otel-collector:"
 ---
 
 This page lists the problems operators hit most often, the first place to look,
@@ -312,7 +312,7 @@ docker service logs genieai_vllm-translation-guardrail --since 15m | grep -iE 'e
 
 - **Collector down** alert firing → the OpenTelemetry Collector is not
   running. Restart it (`mode: global`, one per node, see the
-  `otel-collector` service block in `docker-compose.yaml:1734-1791`):
+  `otel-collector` service block in `docker-compose.yaml:3522-3587`):
 
   ```bash
   # Swarm

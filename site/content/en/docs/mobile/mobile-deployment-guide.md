@@ -8,8 +8,8 @@ persona: developer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
 pins:
-  - "docker-compose.yaml:1591: logging: *fluent-logging"
-  - "docker-compose.yaml:1653: 35 questions were dropped"
+  - "docker-compose.yaml:3354: KC_SMTP_PORT=${EMAIL_PORT:-587}"
+  - "docker-compose.yaml:3441: KEYCLOAK_RESET_PASSWORD=${KEYCLOAK_RESET_PASSWORD:-true}"
 ---
 
 ## Overview
@@ -496,7 +496,7 @@ Password reset is a Keycloak built-in feature. The **Forgot Password** link appe
 | `EMAIL_PASSWORD` | (empty) | yes (for SMTP) | SMTP authentication password |
 | `EMAIL_FROM` | (empty) | yes (for SMTP) | Sender email address |
 
-> **Defaults verified at `docker-compose.yaml:1653` (`KEYCLOAK_RESET_PASSWORD=${KEYCLOAK_RESET_PASSWORD:-true}`) and `docker-compose.yaml:1591` (`KC_SMTP_PORT=${EMAIL_PORT:-587}`).**
+> **Defaults verified at `docker-compose.yaml:3441` (`KEYCLOAK_RESET_PASSWORD=${KEYCLOAK_RESET_PASSWORD:-true}`) and `docker-compose.yaml:3354` (`KC_SMTP_PORT=${EMAIL_PORT:-587}`).**
 >
 > **SMTP must be configured** (`EMAIL_*` variables) for password reset emails to work. If SMTP is not set up, Keycloak logs an error but shows no user-facing message — the user submits their email but never receives a reset link.
 

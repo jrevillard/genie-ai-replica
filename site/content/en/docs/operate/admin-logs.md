@@ -13,10 +13,10 @@ pins:
   - "components/shared/lib/logger.js:51: const buildTransports = () => ["
   - "components/shared/lib/melt/victorialogs-client.js:144: VICTORIALOGS_TENANT_ID"
   - "components/shared/lib/melt/victorialogs-client.js:520: _normalizeRows(rawRows) {"
-  - "docker-compose.yaml:580: image: certbot/certbot"
-  - "docker-compose.yaml:592: nginx:"
-  - "docker-compose.yaml:648: Port 8090 is internal only"
-  - "docker-compose.yaml:1834: pause path stays DARK"
+  - "docker-compose.yaml:1066: VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}"
+  - "docker-compose.yaml:2437: VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}"
+  - "docker-compose.yaml:327: ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}"
+  - "docker-compose.yaml:3646: image: victoriametrics/victoria-logs:v1.50.0"
 ---
 
 The **Logs tab** in the admin dashboard (reachable at
@@ -146,7 +146,7 @@ driver to the OTel Collector (the backend logger writes to the console only — 
 not via a direct jsonline POST.
 
 - **VL base URL** — `VICTORIALOGS_URL` (Ansible default `http://victorialogs:9428`).
-- **VL image** — `victoriametrics/victoria-logs:v1.50.0` (`docker-compose.yaml:1834`).
+- **VL image** — `victoriametrics/victoria-logs:v1.50.0` (`docker-compose.yaml:3646`).
   The `1.50+` matters because that release introduced the canonical
   `AccountID` + `ProjectID` tenant headers; older VL builds ignore the
   multi-tenant header.
@@ -189,10 +189,10 @@ controlled separately by `ENABLE_OBSERVABILITY` (see
 | Env var | Default | Purpose |
 |---|---|---|
 | `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`) | Future-proof seam selector. Whitelisted by `tests/config-validator/` so a deployer can override the env file; the runtime constant is the actual current value. Today there is only one backend implementation. |
-| `VICTORIALOGS_URL` | `http://victorialogs:9428` (set by Ansible `env.j2:241`) | VL HTTP base URL. There is **no in-code default** — the `VictoriaLogsClient` constructor must receive `baseURL` (it gets `undefined` if you bypass Ansible and forget to inject this env var). |
+| `VICTORIALOGS_URL` | `http://victorialogs:9428` (set by Ansible `env.j2:725`) | VL HTTP base URL. There is **no in-code default** — the `VictoriaLogsClient` constructor must receive `baseURL` (it gets `undefined` if you bypass Ansible and forget to inject this env var). |
 | `VICTORIALOGS_TENANT_ID` | `0:0` (read by `components/shared/lib/melt/victorialogs-client.js:144`) | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). |
-| `VL_QUERY_TIMEOUT_MS` | `30000` (hardcoded `docker-compose.yaml:580,648`) | axios timeout for VL `query` and `hits` methods. Raise for long scans. Lower for fast-fail dashboards. |
-| `ENABLE_OBSERVABILITY` | `0` (`docker-compose.yaml:592`) | Gate for the OTel SDK self-telemetry. The Logs tab itself stays functional regardless — VL + OTel Collector + LogsService do not depend on this flag. |
+| `VL_QUERY_TIMEOUT_MS` | `30000` (hardcoded `docker-compose.yaml:1066,2437`) | axios timeout for VL `query` and `hits` methods. Raise for long scans. Lower for fast-fail dashboards. |
+| `ENABLE_OBSERVABILITY` | `0` (`docker-compose.yaml:327`) | Gate for the OTel SDK self-telemetry. The Logs tab itself stays functional regardless — VL + OTel Collector + LogsService do not depend on this flag. |
 
 > **Tunables worth knowing** (not env vars, but operator-facing knobs in
 > `components/gov-chat-backend/src/host/admin/logs-service.js`):

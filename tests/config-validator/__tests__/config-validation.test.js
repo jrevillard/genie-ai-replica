@@ -395,16 +395,16 @@ describe('Configuration Validation Suite', () => {
       }
     });
 
-    describe('malformed pins (#3336, #3337)', () => {
-      // Mutated copies keep the source file's name so parseGpuProfile still
-      // resolves the profile name; the tree lives in TEMP (withTree).
-      const mutatedProfile = (sourceFile, mutate, fn) =>
-        withTree(
-          'validate-hardware-',
-          { [path.basename(sourceFile)]: mutate(fs.readFileSync(sourceFile, 'utf8')) },
-          (root) => fn(path.join(root, path.basename(sourceFile)))
-        );
+    // Mutated copies keep the source file's name so parseGpuProfile still
+    // resolves the profile name; the tree lives in TEMP (withTree).
+    const mutatedProfile = (sourceFile, mutate, fn) =>
+      withTree(
+        'validate-hardware-',
+        { [path.basename(sourceFile)]: mutate(fs.readFileSync(sourceFile, 'utf8')) },
+        (root) => fn(path.join(root, path.basename(sourceFile)))
+      );
 
+    describe('malformed pins (#3336, #3337, #3339)', () => {
       test.each([
         [
           'a fractional value on an integer knob is rejected (env.t4)',
@@ -444,12 +444,79 @@ describe('Configuration Validation Suite', () => {
         );
       });
 
+      // The enum branch trims the value like the numeric branch: ' half '
+      // rides a hand-edited profile the same way '= 2048 ' does. The
+      // rejection message keeps quoting the raw value (#3339).
+      test('a padded enum value still validates (env.t4)', () => {
+        mutatedProfile(
+          T4_FILE,
+          (content) => content.replace(/^VLLM_DTYPE=.*$/m, 'VLLM_DTYPE= half '),
+          (file) => {
+            const result = validateHardwareProfile(file);
+            expect(result.errors).toEqual([]);
+          }
+        );
+      });
+
+      test('a padded enum value outside the allowed set is still rejected, quoting the raw value (env.t4)', () => {
+        mutatedProfile(
+          T4_FILE,
+          (content) => content.replace(/^VLLM_DTYPE=.*$/m, 'VLLM_DTYPE= fp32 '),
+          (file) => {
+            const result = validateHardwareProfile(file);
+            expect(result.errors.join('\n')).toContain(
+              // ' fp32' and not ' fp32 ': parseGpuProfile trims the whole
+              // line first, so trailing line whitespace never reaches the
+              // value; the raw parsed value is what the message quotes.
+              "VLLM_DTYPE=' fp32' not in valid values: [half, auto, float16, bfloat16]"
+            );
+          }
+        );
+      });
+
       test('an unrecognized profile suffix throws at parse time (#3337)', () => {
         withTree('validate-hardware-', { 'env.gpu-next': 'VLLM_GPU_UTILIZATION=0.28\n' }, (root) => {
           const file = path.join(root, 'env.gpu-next');
           expect(() => parseGpuProfile(file)).toThrow(/Unrecognized GPU profile suffix/);
           expect(() => validateHardwareProfile(file)).toThrow(/Unrecognized GPU profile suffix/);
         });
+      });
+    });
+
+    describe('consistency-check strict parse (#3340)', () => {
+      // validateProfileConsistency re-reads the raw strings; a value the
+      // range gate refuses must produce a warning here, not pass every
+      // comparison in silence (NaN makes '>' and '<' both false).
+      const t4WithUtilization = (value) =>
+        mutatedProfile(
+          T4_FILE,
+          (content) => content.replace(/^VLLM_GPU_UTILIZATION=.*$/m, `VLLM_GPU_UTILIZATION=${value}`),
+          (file) => validateProfileConsistency(parseGpuProfile(file), parseGpuProfile(RTX6000_FILE)).warnings
+        );
+
+      test('a non-numeric utilization warns instead of comparing as NaN (env.t4)', () => {
+        // parseFloat('half') is NaN and NaN makes every comparison false:
+        // the bare-parseFloat build emitted no warning at all.
+        const warnings = t4WithUtilization('half');
+        expect(warnings.join('\n')).toContain('VLLM_GPU_UTILIZATION');
+        expect(warnings.join('\n')).toContain('is not a valid number');
+      });
+
+      test('a trailing-garbage utilization warns instead of comparing its leading digits (env.t4)', () => {
+        // parseFloat('0.28abc') is 0.28: against RTX6000's 0.55 the
+        // bare-parseFloat build stayed silent; the strict parse warns.
+        const warnings = t4WithUtilization('0.28abc');
+        expect(warnings.join('\n')).toContain('is not a valid number');
+        expect(warnings.join('\n')).not.toContain('should be <= RTX6000');
+      });
+
+      test('a T4 utilization above RTX6000 still fires the conservative warning (env.t4)', () => {
+        // Positive control for the comparison itself: the invalid-number
+        // warnings above must not be the only thing this check can emit.
+        const warnings = t4WithUtilization('0.9');
+        expect(warnings.join('\n')).toContain(
+          'T4 VLLM_GPU_UTILIZATION should be <= RTX6000 (conservative vs aggressive)'
+        );
       });
     });
   });

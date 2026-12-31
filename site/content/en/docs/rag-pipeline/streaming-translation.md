@@ -57,7 +57,7 @@ breaks) to the translator as soon as they are safe to translate:
 ```mermaid
 flowchart TB
     Src["Backend English SSE stream:<br/>#quot;Sentence one. Sentence two.\n\nParagraph two begins.#quot;"]
-    Split["stream-boundary.js commits at \\n\\n"]
+    Split["stream-boundary.js commits at \n\n"]
     U1["#quot;Sentence one. Sentence two.#quot;"]
     U2["#quot;Paragraph two begins.#quot;"]
     Tr1["translateMarkdown"]

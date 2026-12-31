@@ -6277,7 +6277,13 @@ chart:contract:
   resource_group: chart-dind
   retry:
     max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+    when:
+      - runner_system_failure
+      - stuck_pending_with_matching_runners
+      - stuck_pending_no_matching_runners
+      - no_updates_running
+      - no_updates_canceling
+      - script_failure
   interruptible: true
   before_script:
     # python3 + py3-yaml: the config-extraction step below parses the
@@ -6495,7 +6501,13 @@ chart:parity:
   stage: test
   retry:
     max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+    when:
+      - runner_system_failure
+      - stuck_pending_with_matching_runners
+      - stuck_pending_no_matching_runners
+      - no_updates_running
+      - no_updates_canceling
+      - script_failure
   interruptible: true
   before_script:
     # The image carries helm, kubectl, curl and bash; only python3 +
@@ -6730,7 +6742,13 @@ chart:crd-validate:
     KUBECONFIG: /tmp/kubeconfig
   retry:
     max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+    when:
+      - runner_system_failure
+      - stuck_pending_with_matching_runners
+      - stuck_pending_no_matching_runners
+      - no_updates_running
+      - no_updates_canceling
+      - script_failure
   interruptible: true
   before_script:
     - apk add --no-cache bash curl python3 py3-yaml
@@ -6864,7 +6882,13 @@ chart:install:
     KUBECONFIG: /tmp/kubeconfig
   retry:
     max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+    when:
+      - runner_system_failure
+      - stuck_pending_with_matching_runners
+      - stuck_pending_no_matching_runners
+      - no_updates_running
+      - no_updates_canceling
+      - script_failure
   interruptible: true
   before_script:
     # python3 + py3-yaml: the operator Secrets below are DERIVED from the

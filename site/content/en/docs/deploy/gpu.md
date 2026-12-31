@@ -89,7 +89,7 @@ docker stack deploy -c docker-compose.resolved.yaml genieai
 |---|---|---|
 | `VLLM_GPU_UTILIZATION` | `0.4` | env.t4 (overrides compose default 0.55) |
 | `VLLM_MAX_MODEL_LEN` | `2048` | env.t4 (overrides compose default 65536) |
-| `VLLM_MAX_NUM_SEQS` | `64` | env.t4 (overrides compose default 16) |
+| `VLLM_MAX_NUM_SEQS` | `16` | env.t4 (overrides compose default 16 — same value) |
 | `VLLM_DTYPE` | `half` | env.t4 (overrides compose default — but `half` in both) |
 | `VLLM_TRANSLATION_GPU_UTILIZATION` | `0.3` | env.t4 (overrides compose default 0.3 — same value) |
 | `VLLM_TRANSLATION_MAX_MODEL_LEN` | `2048` | env.t4 (overrides compose default 2048 — same value) |
@@ -523,7 +523,7 @@ If you see out-of-memory errors, lower `VLLM_GPU_UTILIZATION` and/or
 | `cudaErrorNoDevice` or "could not select device driver" on `vllm`/`tei` startup | GPU node missing the `gpu=true` label, or the NVIDIA runtime is not registered with Docker | `docker node update --label-add gpu=true $(hostname)` then `docker info \| grep -i runtime` (should list `nvidia`). Redeploy the stack. |
 | vLLM logs show `CUDA out of memory` or `torch.cuda.OutOfMemoryError` | GPU has too little VRAM for the configured model/context | Lower `VLLM_GPU_UTILIZATION` (e.g. `0.4` on T4), `VLLM_MAX_MODEL_LEN` (e.g. `2048`), and/or `VLLM_MAX_NUM_SEQS` (e.g. `16`). Re-source env, redeploy. |
 | Model Too Long error at request time | Retriever returned chunks exceeding the model's context window | Reduce retriever output (e.g. set `RETRIEVER_ARANGO_K=4`, `RETRIEVER_ARANGO_FETCH_K=20` as commented example overrides in the `env` template at lines 172-173) and/or lower `VLLM_MAX_MODEL_LEN=2048` |
-| `vllm` task stays in `Preparing` or `Restarting` for >10 min | Model still downloading from Hugging Face Hub on first run (2–10 min typical) | Check `docker service logs genieai_vllm -f` for download progress. Wait, or pre-pull to the `hf_cache` volume (declared at `docker-compose.yaml:79`, mounted into the vLLM container at `/root/.cache/huggingface` — `docker-compose.yaml:2746`). |
+| `vllm` task stays in `Preparing` or `Restarting` for >10 min | Model still downloading from Hugging Face Hub on first run (2–10 min typical) | Check `docker service logs genieai_vllm -f` for download progress. Wait, or pre-pull into the `hf_cache` named volume (declared at `docker-compose.yaml:79`, mounted into the vLLM container at `/root/.cache/huggingface` — `docker-compose.yaml:2746`; the `./data/huggingface` path named in the compose comments is the TEI cache, not this one). |
 | `docker run --rm --gpus all nvidia/cuda:12.0-base nvidia-smi` reports "could not access GPU" | NVIDIA driver not loaded, or container toolkit not configured | `nvidia-smi` on the host first; then re-install NVIDIA Container Toolkit per [NVIDIA docs](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). |
 
 More diagnostic commands:

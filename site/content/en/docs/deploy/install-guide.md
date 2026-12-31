@@ -415,7 +415,7 @@ defaults.
 | `RERANKING_THRESHOLD` | number | no | `0.75` | Score threshold for the `threshold` / `slice_threshold` strategies only (the other strategies never read it) |
 | `RERANKER_SCORE_CALIBRATION` | enum | no | `none` | Score calibration mode |
 | `RERANKER_SCORE_TEMPERATURE` | number | no | `1.0` | Score temperature for calibration |
-| `VLLM_LLM_MODEL_ID` | string | no | `ibm-granite/granite-4.1-8b` | Model the vLLM container serves. The answering path and ingest discover it from the endpoint when the variable is unset — set it only to pin another name. |
+| `VLLM_LLM_MODEL_ID` | string | no | `ibm-granite/granite-4.1-8b` (the vLLM container's own default — the `env` template leaves it unset) | Model the vLLM container serves. The answering path and ingest discover it from the endpoint when the variable is unset — set it only to pin another name. |
 | `VLLM_TRANSLATION_MODEL_ID` | string | no | `google/gemma-3-4b-it` | Translation LLM model |
 | `VLLM_TRANSLATION_ENDPOINT` | string | no | `http://vllm-translation-guardrail:9031` | Translation endpoint |
 | `TRANSLATION_SERVICE_HOST_IP` | string | no | `vllm-translation-guardrail` | Translation service hostname (backend) |

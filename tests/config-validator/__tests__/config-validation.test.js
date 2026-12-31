@@ -518,6 +518,15 @@ describe('Configuration Validation Suite', () => {
         expect(warnings.join('\n')).toContain('is not a valid number');
         expect(warnings.join('\n')).not.toContain('should be <= RTX6000');
       });
+
+      test('a T4 utilization above RTX6000 still fires the conservative warning (env.t4)', () => {
+        // Positive control for the comparison itself: the invalid-number
+        // warnings above must not be the only thing this check can emit.
+        const warnings = t4WithUtilization('0.9');
+        expect(warnings.join('\n')).toContain(
+          'T4 VLLM_GPU_UTILIZATION should be <= RTX6000 (conservative vs aggressive)'
+        );
+      });
     });
   });
 

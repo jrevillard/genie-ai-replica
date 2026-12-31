@@ -43,9 +43,10 @@ mermaid.initialize({ startOnLoad: false });
 
 // -------------------------------------------------------------- fence scanner
 
-// Fence semantics shared with check-links.mjs: a fence line opens a block
-// when no block is open, and closes it only when bare (no info string) with
-// the same fence character and at least the same length, at ANY indentation.
+// Fence semantics: a fence line opens a block when no block is open, and
+// closes it only when bare (no info string) with the same fence character
+// and at least the same length — at ANY indentation (unlike check-links.mjs,
+// which bounds the indent to CommonMark's top-level 0-3 spaces, #3335).
 // Any-indent is deliberate: a fence at a list item's content column is a
 // real fence per CommonMark even though its raw indent exceeds 3 spaces,
 // and a flat line scan cannot know the list context — so the indent is

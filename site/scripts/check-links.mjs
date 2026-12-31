@@ -157,9 +157,10 @@ function parseFrontMatter(text) {
 // 0-3 spaces of indentation at the top level, and a 4+-space indented line
 // opens an INDENTED CODE BLOCK rendered as literal text — not a fence, not a
 // heading (#3335).  Two flat-regex divergences from goldmark are accepted:
-// a FENCE indented to a list item's content column (4+) is missed, so its
-// content is over-scanned as prose, and a HEADING at such an indent is
-// missed too, so a link to its anchor would be reported broken.  Neither
+// a FENCE indented past 3 spaces — at a list item's content column or as a
+// uniformly indented block — is missed, so its content is over-scanned as
+// prose, and a HEADING at such an indent is missed too, so a link to its
+// anchor would be reported broken.  Neither
 // shape lives in the tree, and both cost a link checker less than the fence
 // over-match they replace.  check-mermaid.mjs keeps any-indent on purpose
 // for the opposite reason — do not copy this bound there.

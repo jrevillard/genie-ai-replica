@@ -18,11 +18,13 @@ ct lint --config charts/ci/ct.yaml \
   --charts charts/genieai-umbrella
 ```
 
-Pinned K8s version: **1.33.0** — the kind node image the cluster is
-created from carries the version as its tag (`kindest/node:v<version>`,
-derived by the CI jobs from `kube-version`), and `kube-version`, the
-file every render names. There is no ct config key and no ct CLI flag
-for the node image (verified against chart-testing v3.15.0 source).
+Pinned K8s version: **1.33.0** — `kube-version`, the file every render
+names. The chart:crd-validate and chart:install clusters boot a kind
+node image carrying the version as its tag (`kindest/node:v<version>`,
+derived by those jobs from `kube-version`); `ct install` creates its
+own cluster on kind's DEFAULT node image. There is no ct config key
+and no ct CLI flag for the node image (verified against chart-testing
+v3.15.0 source).
 
 `kube-version` holds the version the chart is RENDERED against, and it
 is one value for every surface: the pipeline's renders, the CI jobs'

@@ -6745,7 +6745,7 @@ chart:crd-validate:
     # changes no job's verdict — it removes the question.
     - curl -fsSL https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz | tar -xz -C /tmp
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
-    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.33.0/bin/linux/amd64/kubectl
+    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v$(cat charts/ci/kube-version)/bin/linux/amd64/kubectl
     - install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
     - curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
     - install -m 0755 /tmp/kind /usr/local/bin/kind
@@ -6883,7 +6883,7 @@ chart:install:
     # this job is where a divergence would surface.
     - curl -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz | tar -xz -C /tmp
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
-    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.33.0/bin/linux/amd64/kubectl
+    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v$(cat charts/ci/kube-version)/bin/linux/amd64/kubectl
     - install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
     - curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
     - install -m 0755 /tmp/kind /usr/local/bin/kind

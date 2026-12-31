@@ -1,8 +1,10 @@
 # chart-testing config — FLAT kebab-case keys only (upstream config schema).
 # There is NO `kubeVersion` config key and NO --kube-version CLI flag
-# (verified against chart-testing v3.15.0 source): the K8s version is pinned
-# solely by the kind node image the ct cluster is created from, whose tag
-# the CI jobs derive from charts/ci/kube-version (kindest/node:v<version>).
+# (verified against chart-testing v3.15.0 source): chart-testing exposes no
+# knob for the Kubernetes version at all — `ct install` creates its own kind
+# cluster on kind's DEFAULT node image, and the version pin lives in the CI
+# jobs that create clusters with an explicit image
+# (kindest/node:v<version>, derived from charts/ci/kube-version).
 remote: origin
 # Maintainer validation queries the git hosting service over HTTPS to verify
 # accounts; our self-hosted GitLab serves a cert the runner does not trust,

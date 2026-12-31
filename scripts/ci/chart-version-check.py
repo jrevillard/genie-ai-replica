@@ -245,6 +245,17 @@ UNREADABLE = object()
 # landing, against the target branch it names.
 NO_RELEASE_LINE = object()
 
+# The merge-request path's answer when the release line the change is
+# released on is NAMED but not carried: the target branch is named (a real
+# MR pipeline) and the checkout holds it under NEITHER ref — a fork
+# pipeline whose target fetch failed, or a same-project checkout without
+# the branch. #3319 residual 1: a merge-commit HEAD used to answer this
+# shape with the legacy HEAD^2 walk and a HEAD^1 "line" — a verdict over
+# a walk never proven to be the merge result, compared against a
+# non-line. The gate refuses instead: the exit-3 answer, before any span
+# is judged.
+LINE_UNCARRIED = object()
+
 
 def git(*args):
     """(returncode, stdout) for one git invocation.
@@ -875,6 +886,68 @@ def fail_unreadable_release_line(release_line):
     )
 
 
+def uncarried_line_message():
+    """The exit-3 answer's message: the release line is not carried by
+    this checkout, so the chart's version was never compared with the
+    versions the line already spends. ONE home for the wording — the
+    span-verdict path (the release line read as None after the span was
+    judged) and the early refusal (the target tip unreadable on a
+    merge-commit HEAD, #3319) print the same answer.
+
+    WHERE the line comes from depends on the pipeline, and the message
+    names the right one:
+      - a FORK pipeline: the job fetches the target branch from the
+        TARGET project (as TARGET_LINE_REF) before the gate runs,
+        because the checkout's own origin is the fork. A checkout that
+        never carries it is a fetch that failed or never ran.
+      - the SAME project: the checkout carries the line ITSELF (the
+        branch under origin's own name, the merge result's first parent
+        as the last resort) and nothing is fetched — a checkout that
+        does not carry it is a checkout that does not hold the target
+        branch.
+    """
+    name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
+    if not name:
+        # No target branch named: the gate has no line to look up, and
+        # the runner fetched nothing (it fetches by name). The answer
+        # must not claim a fetch that never ran.
+        carrier = (
+            "This pipeline names no target branch, so the gate has no "
+            "line to read."
+        )
+    elif in_target_project():
+        carrier = (
+            "The gate reads it from the checkout's own copy of the "
+            "target branch, under origin's own name."
+        )
+    else:
+        # A fork pipeline that reaches the gate with the line missing is
+        # a DIRECT invocation: the job's runner aborts on a failed fetch
+        # before any gate runs (#3319), so the remedy here is the fetch
+        # itself — the one the job performs before the gate.
+        carrier = (
+            "The gate reads it from the target project's copy — the "
+            f"chart:lint job fetches it as {TARGET_LINE_REF} before the "
+            "gate runs (a failed fetch aborts the job before this gate; "
+            "a direct run must fetch it the same way)."
+        )
+    return (
+        "CANNOT JUDGE: the release line is not carried by this checkout "
+        "— the chart's version was NOT compared with the versions the "
+        "release line already spends.\n"
+        "  The release line is the merge request's target branch. "
+        f"{carrier} "
+        "A checkout that does not carry it cannot be judged here, and "
+        "the job fails.\n"
+        # The machine-readable trailer survives on this answer (#3199):
+        # every exit-3 answer the GATE prints ends in this shape (the
+        # runner's fetch-failure abort exits 3 on stderr alone, before
+        # any gate runs, #3319) — the gate needs the LINE, and it
+        # resolved none.
+        "needs: line\nrelease-line: none"
+    )
+
+
 def manifest_path(chart):
     """The chart's own manifest — the version itself, not content.
 
@@ -1056,7 +1129,10 @@ def chart_commits():
     Returns UNREADABLE when the range's bound lies beyond what the
     checkout carries, or when not even the last
     resort could be read: the gate knows it checked nothing, and it must
-    not answer on a pair the change never made.
+    not answer on a pair the change never made. Returns LINE_UNCARRIED
+    when the release line is NAMED but not carried by the checkout (the
+    merge-commit HEAD shape that used to answer the legacy HEAD^2 walk,
+    #3319): the exit-3 answer, before any span is judged.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
@@ -1102,21 +1178,53 @@ def chart_commits():
         # still guards them — their chart commits riding HEAD^2's line.
         # What
         # escapes there is only a chart change riding SOLELY the merge's
-        # conflict resolution — the walk judges HEAD^2's tree, not the
-        # merge's — and a sibling whose history lacks the diff base is
-        # refused loudly (UNREADABLE), not passed. That residual, and the
-        # legacy HEAD^2 answer a checkout keeps when its target tip
-        # cannot be read, are documented, not solved (#3319). Any other
+        # conflict resolution — solved below: in that shape the branch's
+        # own line starts AT the diff base, and the judged endpoint is
+        # the MERGE tree (#3319). A sibling whose history lacks the diff
+        # base is refused loudly (UNREADABLE), not passed. The legacy
+        # HEAD^2 answer survives ONLY where no target branch is named to
+        # refuse with — the refusal below takes the named shape, and the
+        # unnamed one is pinned by the suite (#3319). Any other
         # shape falls back to HEAD.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head_is_merge = rc == 0 and bool(tip)
         target_tip = target_branch_tip()
+        if head_is_merge and target_tip is None and os.environ.get(
+            "CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        ):
+            # The target branch IS named (a real MR pipeline) and the
+            # checkout carries it under NEITHER ref: in a fork pipeline
+            # the job's fetch failed; in the same project the checkout
+            # does not hold the branch. The legacy answer kept
+            # merged_result=True on the bare HEAD^2 resolution — a walk
+            # never proven to be the merge result (#3317's blind spot is
+            # exactly a source tip that is itself a merge commit) — and
+            # read the release line as HEAD^1, the branch's own
+            # pre-merge tip, not any line (#3318's hole behind it). The
+            # line is simply not carried: refuse before any span is
+            # judged (#3319).
+            return LINE_UNCARRIED
         # HEAD^2 resolving proves HEAD is a merge commit, so HEAD^1 always
         # resolves here; is_ancestor takes the rev directly.
         merged_result = head_is_merge and (
             target_tip is None or is_ancestor("HEAD^1", target_tip)
         )
-        head = tip if merged_result else "HEAD"
+        if merged_result and target_tip is not None and base == resolved("HEAD^1"):
+            # The ancestor test cannot tell a minted merge result from a
+            # branch whose own tip is a merge whose FIRST PARENT is
+            # already on the target line (a sibling merged in as the
+            # branch's only commit). That shape's own line STARTS at the
+            # diff base — HEAD^1 IS the base — and its judged endpoint
+            # must be the MERGE tree, not HEAD^2's: a chart edit riding
+            # solely the merge's conflict resolution is otherwise
+            # invisible in the judged span (the endpoint logic #3152
+            # uses for the empty-listing shape). A real mint satisfies
+            # the equality only when the target brought nothing
+            # post-base — there the merge tree IS the branch's tree, so
+            # the verdict is the same either way.
+            head = "HEAD"
+        else:
+            head = tip if merged_result else "HEAD"
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain
             # reached: the range would carry the shared history between
@@ -1340,6 +1448,13 @@ def main():
             file=sys.stderr,
         )
     change = chart_commits()
+    if change is LINE_UNCARRIED:
+        # The release line is named and not carried (#3319): the answer
+        # is the refusal, not a span verdict — the walk a merge-commit
+        # HEAD used to keep here was never proven to be the merge
+        # result.
+        print(uncarried_line_message())
+        return 3
     if change is UNREADABLE:
         print(
             "FAIL: the chart history this change lives in could not be read — "
@@ -1461,57 +1576,11 @@ def main():
         # the collision check cannot run. Answering PASS here would skip
         # the check entirely: a change that re-takes a spent number would
         # go green. The gate says it could not judge, and the job fails on
-        # that answer.
-        #
-        # WHERE the line comes from depends on the pipeline, and the
-        # message names the right one:
-        #  - a FORK pipeline: the job fetches the target branch from the
-        #    TARGET project (as TARGET_LINE_REF) before the gate runs,
-        #    because the checkout's own origin is the fork. A checkout
-        #    that never carries it is a broken fetch.
-        #  - the SAME project: the checkout carries the line ITSELF (the
-        #    branch under origin's own name, the merge result's first
-        #    parent as the last resort) and nothing is fetched — a
-        #    checkout that does not carry it is a checkout that does not
-        #    hold the target branch.
-        name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
-        if not name:
-            # No target branch named: the gate has no line to look up, and
-            # the runner fetched nothing (it fetches by name). The answer
-            # must not claim a fetch that never ran.
-            carrier = (
-                "This pipeline names no target branch, so the gate has no "
-                "line to read."
-            )
-        elif in_target_project():
-            # A merged-result checkout never reaches this answer: it
-            # carries the line as the merge result's first parent, so the
-            # line is never None there. The shape that reaches it is the
-            # squashed one, and in that shape the carrier is the branch
-            # under origin's own name.
-            carrier = (
-                "The gate reads it from the checkout's own copy of the "
-                "target branch, under origin's own name."
-            )
-        else:
-            carrier = (
-                "The gate reads it from the target project's copy — the job "
-                f"fetches it as {TARGET_LINE_REF} before the gate runs."
-            )
-        print(
-            "CANNOT JUDGE: the release line is not carried by this checkout "
-            "— the chart's version was NOT compared with the versions the "
-            "release line already spends.\n"
-            "  The release line is the merge request's target branch. "
-            f"{carrier} "
-            "A checkout that does not carry it cannot be judged here, and "
-            "the job fails.\n"
-            # The machine-readable trailer survives on this answer (#3199):
-            # it is the only exit-3 answer left, and it keeps the shape
-            # origin/main published — the gate needs the LINE, and it
-            # resolved none.
-            "needs: line\nrelease-line: none"
-        )
+        # that answer. A merged-result checkout never reaches this answer
+        # (it carries the line as the merge result's first parent, or it
+        # was refused earlier): the shape that reaches it is the squashed
+        # one.
+        print(uncarried_line_message())
         return 3
     chain = release_chain(release_line)
     if chain is None:

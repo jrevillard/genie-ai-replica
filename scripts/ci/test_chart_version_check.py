@@ -1014,7 +1014,125 @@ def test_an_mr_of_a_branch_whose_own_tip_is_a_merge_commit_judges_the_branchs_co
     no merge result is minted). The merge result must be identified by its
     first parent lying ON the target branch line, and any other shape
     falls back to HEAD — the branch's own commits."""
-    repo = tmp_path / "branch-tip-merge-commit"
+    repo, fork = _merge_tip_source(tmp_path, "branch-tip-merge-commit",
+                                   with_origin_main=True)
+    code, first, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_merge_commit_tip_with_no_target_refs_keeps_the_legacy_walk(tmp_path):
+    """The RETAINED legacy branch (#3319): a merge-commit HEAD with no
+    readable target tip AND no target branch named — a local run, where
+    no pipeline names the line — keeps the legacy answer verbatim: the
+    walk runs to HEAD^2 without proof that HEAD is a merge result, so a
+    source tip that is itself a merge commit ("merge main into my
+    branch") walks to HEAD^2 = the OLD main tip and the branch's own
+    chart edit rides unjudged (the #3317 blind spot, exit 0). This pin
+    holds that documented verdict while the named-target shape around it
+    is refused: no line is named here to refuse with."""
+    repo, fork = _merge_tip_source(tmp_path, "legacy-unnamed-merge-tip")
+    # No origin refs, no TARGET_LINE_REF, and NO target branch named:
+    # the shape the legacy branch keeps.
+    code, first, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+    })
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_fork_mr_with_a_merge_commit_tip_and_an_unreadable_target_refuses(
+    tmp_path,
+):
+    """#3319 residual 1: a fork MR whose source tip is a merge commit and
+    whose target fetch failed — no TARGET_LINE_REF, no origin/<target> —
+    kept the legacy answer: merged_result=True on the bare HEAD^2
+    resolution, the walk to the OLD main tip, and the release line read
+    as HEAD^1 (the branch's own pre-merge tip, not any line). The
+    branch's own unbumped chart change landed unjudged (exit 0) — the
+    #3317 blind spot with the #3318 hole behind it. The target branch IS
+    named here (a real MR pipeline whose fetch broke), so the line is
+    simply not carried: the gate refuses to answer (exit 3) instead of a
+    verdict over a walk it cannot verify."""
+    repo, fork = _merge_tip_source(tmp_path, "fork-merge-tip-fetch-failed")
+    # The fork pipeline's checkout: origin is the FORK, the target
+    # project's fetch failed, so NEITHER ref names the line — and the
+    # target branch is named.
+    code, first, _ = _run_env(repo, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "target/project",
+        "CI_PROJECT_PATH": "fork/project",
+    })
+    assert code == 3
+    assert first.startswith(
+        "CANNOT JUDGE: the release line is not carried by this checkout"
+    )
+
+
+def test_a_resolution_only_edit_on_a_sibling_merge_is_judged(tmp_path):
+    """#3319 residual 2: the ancestor test cannot distinguish a minted
+    merge result from a branch whose own tip is a merge whose FIRST
+    PARENT is already on the target line — a sibling merged in as the
+    branch's ONLY commit (the squash/rebase checkout: HEAD is the source
+    tip, no merge result is minted). The walk then judges HEAD^2's tree
+    (the sibling's), so a chart edit riding SOLELY the merge's conflict
+    resolution is invisible: the listing has no chart commit, but the
+    span's content is empty too — the #3152 trees-decide endpoint never
+    reads the merge's tree. The endpoint of such a shape is the MERGE
+    tree (HEAD) — the endpoint logic #3152 uses for the empty-listing
+    shape."""
+    source = tmp_path / "sibling-resolution-source"
+    source.mkdir()
+    _init_repo(source)
+    version, value = 1, 0
+    for index in range(2):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-12-{index + 1:02d}T10:00:00 +0000",
+        )
+    fork = _git(source, "rev-parse", "HEAD")
+    # The sibling: no chart commit of its own.
+    _git(source, "checkout", "-q", "-b", "sib")
+    for index in range(2):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"sibling moves on {index}",
+            date=f"2026-12-1{index}T10:00:00 +0000")
+    # main advances post-fork, and the checkout carries the tip under
+    # origin's own name — the line the ancestor test reads.
+    _git(source, "checkout", "-q", "main")
+    version, value = _commit_step(
+        source, OTHER, version, value, "main moves on post-fork",
+        date="2026-12-20T10:00:00 +0000")
+    _git(source, "update-ref", "refs/remotes/origin/main", "main")
+    # The branch: forked at the fork point, its ONLY commit merges the
+    # sibling in, and the merge's resolution carries the chart edit.
+    _git(source, "checkout", "-q", "-b", "change", fork)
+    _git(source, "merge", "--no-ff", "--no-commit", "sib")
+    value += 1
+    _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "merge sib (the resolution moves the chart)")
+    # The squash/rebase checkout: HEAD IS the source tip.
+    code, first, _ = _run_env(source, {
+        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
+    })
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def _merge_tip_source(tmp_path, name, with_origin_main=False):
+    """A repository whose `change` branch tip is a merge commit — the
+    "merge main into my branch" shape: main carries two commits, the
+    fork is captured, the branch adds ONE unbumped chart commit, main
+    moves on post-fork, and the branch merges main in. The tests over
+    this shape differ only in which refs the checkout carries and what
+    the pipeline env names. Returns (repo, fork)."""
+    repo = tmp_path / name
     repo.mkdir()
     _init_repo(repo)
     version, value = 1, 0
@@ -1030,22 +1148,18 @@ def test_an_mr_of_a_branch_whose_own_tip_is_a_merge_commit_judges_the_branchs_co
         "the branch's unbumped chart change",
         date="2026-12-10T10:00:00 +0000",
     )
-    # main moves on AFTER the fork, and the branch merges it in — the tip
-    # becomes a merge commit whose second parent is main's OLD tip.
+    # main moves on AFTER the fork, and the branch merges it in: the tip
+    # becomes a merge commit whose second parent is main's tip.
     _git(repo, "checkout", "-q", "main")
     version, value = _commit_step(
         repo, OTHER, version, value, "main moves on post-fork",
         date="2026-12-09T10:00:00 +0000",
     )
-    _git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    if with_origin_main:
+        _git(repo, "update-ref", "refs/remotes/origin/main", "main")
     _git(repo, "checkout", "-q", "change")
     _git(repo, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
-    code, first, _ = _run_env(repo, {
-        "CI_MERGE_REQUEST_DIFF_BASE_SHA": fork,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-    })
-    assert code == 1
-    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+    return repo, fork
 
 
 def test_a_merge_result_reads_the_release_line_the_job_fetched(tmp_path):
@@ -1817,16 +1931,16 @@ def test_the_runner_reports_the_first_gate_that_fails(tmp_path):
     _git(tmp_path, "clone", "-q", f"file://{source}", str(checkout))
     _git(checkout, "checkout", "-q", "feature")
 
-    # A fork pipeline whose target fetch fails: the release line is not
-    # carried, so the identity release's gate cannot judge (exit 3).
+    # A same-project pipeline whose checkout does not carry the target
+    # branch: the identity release's gate cannot judge the line (exit 3)
+    # while the umbrella's gate answers its own failure (exit 1). No
+    # fetch happens here — a FAILED fetch would abort before any gate
+    # runs (#3319), and this rule is about the GATES' answers.
     proc = _run_check_script(checkout, {
         "CI_MERGE_REQUEST_DIFF_BASE_SHA": target_main,
-        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main",
-        "CI_MERGE_REQUEST_PROJECT_PATH": "target/project",
-        "CI_PROJECT_PATH": "fork/project",
-        "CI_SERVER_URL": f"file://{tmp_path}/no-such-target",
-        "CI_SERVER_HOST": "127.0.0.1:1",
-        "CI_JOB_TOKEN": "token-not-logged",
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "gone",
+        "CI_PROJECT_PATH": "genie-ai/genie-ai",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "genie-ai/genie-ai",
         "CI_COMMIT_SHA": feature_tip,
     })
     assert proc.returncode == 1, (
@@ -2831,11 +2945,13 @@ def test_the_gate_runner_fetches_the_target_branch_whole(tmp_path):
     ), "the runner fetched the commit the checkout already carries"
 
 
-def test_a_failed_target_fetch_is_named(tmp_path):
-    """#3198: every fetch's outcome is recorded. A failed target fetch is
-    a cause no history can mend — the line never arrives — so the script
-    names it, and the gate's own answer (it cannot judge the line) reds
-    the job."""
+def test_a_failed_target_fetch_aborts_before_the_gate(tmp_path):
+    """#3198/#3319: every fetch's outcome is recorded, and a failed
+    target fetch is FATAL: the line never arrives, and no history mends
+    that — the gate would judge (or refuse) over a checkout that does
+    not carry the line it judges over. The script aborts BEFORE invoking
+    the gate — exit 3, the release line is not carried — naming the
+    cause; the gate's own answer never runs."""
     source = tmp_path / "source"
     source.mkdir()
     _init_repo(source)
@@ -2857,13 +2973,14 @@ def test_a_failed_target_fetch_is_named(tmp_path):
         "CI_JOB_TOKEN": "token-not-logged",
         "CI_COMMIT_SHA": feature_tip,
     })
-    # The gate cannot judge the line it cannot read: exit 3, and the job
-    # is red.
+    # The line is not carried and cannot be: exit 3, and the job is red.
     _assert_fetch_failure_reported(
-        proc, "a fetch FAILED during this run",
+        proc, "the release line is not carried by this checkout",
         ["the target branch gone could not be fetched from the target project target"],
         returncode=3,
     )
+    # The abort is BEFORE the gate: no gate verdict ran.
+    assert proc.stdout.strip() == ""
     assert "token-not-logged" not in proc.stderr
     assert "gitlab-ci-token" not in proc.stderr
 

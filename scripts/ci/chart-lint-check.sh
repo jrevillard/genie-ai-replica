@@ -41,7 +41,8 @@
 # Env: CI_* as the runner provides. Exit codes: 0 = both gates passed;
 #      the gate's own exit code otherwise — 1 = a failed verdict or a
 #      history the gate could not read, 3 = the release line is not
-#      carried by this checkout.
+#      carried by this checkout (a failed target fetch aborts here,
+#      before any gate runs; the gate's own exit code otherwise).
 
 set -u
 
@@ -73,9 +74,11 @@ CHART_TARGET_REF="refs/remotes/target/chart-target"
 # pins this list to the gate's.
 CHARTS=(charts/genieai-umbrella charts/genieai-identity-assets)
 
-# What the target fetch failed to bring, when it failed. The gate
-# answers "the release line is not carried by this checkout" (exit 3)
-# when the fetch below did not deliver; the message names the cause.
+# What the target fetch failed to bring, when it failed. A failed fetch
+# is FATAL (#3319): the line never arrives, and no history mends that —
+# the script aborts (exit 3, the release line is not carried) BEFORE the
+# gates run, naming the cause. The gate's own answer never runs over a
+# checkout that does not carry the line it judges over.
 target_fetch_failure=""
 
 # Whether this pipeline runs in the merge request's TARGET project — so
@@ -114,8 +117,8 @@ fetch_target() {
   # job-token allowlist, and it is the FORK's token when the pipeline
   # runs in the fork, so it only works when the target allowlists the
   # fork's project. A private target that refuses both fetches leaves
-  # the line simply not carried, and the gate's own answer (exit 3)
-  # reds the job naming the cause. There is NO origin fallback here:
+  # the line simply not carried: the script aborts before the gates
+  # (exit 3), naming the cause (#3319). There is NO origin fallback here:
   # origin is the FORK in this branch, and a branch of the same name in
   # the fork is a DIFFERENT branch — a successful fallback would put
   # the fork's chain under the target ref, and the gate READS that ref
@@ -144,6 +147,16 @@ fetch_target() {
 
 fetch_target
 
+# A failed target fetch is fatal (#3319): the release line is not
+# carried and no history mends it, so the gates would judge — or refuse
+# — over a checkout that does not carry what they judge over. Abort
+# BEFORE invoking the gate, naming the cause; the gate never runs.
+if [ -n "$target_fetch_failure" ]; then
+  echo "the release line is not carried by this checkout: a fetch FAILED during this run:" >&2
+  echo "    - ${target_fetch_failure}" >&2
+  exit 3
+fi
+
 # The gate is asked once per chart release (CHARTS above) and the job
 # fails on the first answer that is not a pass.
 status=0
@@ -157,10 +170,6 @@ for chart in "${CHARTS[@]}"; do
 done
 
 if [ "$status" -ne 0 ]; then
-  if [ -n "$target_fetch_failure" ]; then
-    echo "warning: a fetch FAILED during this run, and the history it carries may be incomplete:" >&2
-    echo "    - ${target_fetch_failure}" >&2
-  fi
   exit "$status"
 fi
 exit 0

@@ -127,7 +127,7 @@ function parseGpuProfile(profilePath) {
   const profileName = profilePath.endsWith('env.t4')
     ? 'T4 (16GB VRAM)'
     : profilePath.endsWith('env.rtx6000')
-      ? 'RTX6000 ADA (24GB VRAM)'
+      ? 'RTX6000 ADA (48GB VRAM)'
       : profilePath.endsWith('env.strixhalo')
         ? 'STRIX HALO (iGPU unified memory)'
         : 'Unknown';
@@ -183,7 +183,7 @@ function validateHardwareProfile(profilePath, profileName) {
 
 /**
  * Validate T4 uses conservative settings vs RTX6000 aggressive.
- * T4 has 16GB VRAM, RTX6000 has 24GB — so T4 should have lower values.
+ * T4 has 16GB VRAM, RTX6000 has 48GB — so T4 should have lower values.
  *
  * @param {{ variables: Array }} t4 - Parsed T4 profile
  * @param {{ variables: Array }} rtx - Parsed RTX6000 profile

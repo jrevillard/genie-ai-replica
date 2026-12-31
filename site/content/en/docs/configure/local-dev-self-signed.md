@@ -46,7 +46,7 @@ flowchart TD
     H --> I[docker compose exec backend env grep NODE_TLS]
     I --> J{Env var present?}
     J -- no --> K[Set in .env, redeploy]
-    J -- yes --> L[Verify compose:943 (backend) and :2448 (doc-repo) have the var wired]
+    J -- yes --> L["Verify compose:943 (backend), :1174 (okf-server) and :2448 (doc-repo) have the var wired"]
 ```
 
 ## When you need this
@@ -77,7 +77,7 @@ leave the bypass variables off.
 
 | Name | Default | Prod value | Dev value | Applies to |
 |---|---|---|---|---|
-| `NODE_TLS_REJECT_UNAUTHORIZED` | `1` (strict) | `1` | `0` | Node.js services — `gov-chat-backend` (HTTPS fetches to NGINX for OIDC discovery, JWKS, Keycloak token introspection), `document-repository` (same). Honoured by Node's own TLS stack (`node:tls`), which every HTTPS request in these services goes through. |
+| `NODE_TLS_REJECT_UNAUTHORIZED` | `1` (strict) | `1` | `0` | Node.js services — `gov-chat-backend` (HTTPS fetches to NGINX for OIDC discovery, JWKS, Keycloak token introspection), `document-repository` (same), `okf-server` (its HTTPS calls to the model and Keycloak endpoints). Honoured by Node's own TLS stack (`node:tls`), which every HTTPS request in these services goes through. |
 | `MODEL_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when remote GPU uses self-signed | Model-serving clients: `agent-service`, `retrieval-service` and `dataprep-arango-service` (the latter wired at runtime via `configs/ssl/genie_ssl_patch.py`, no volume mount needed). The chart's transitional `OPEA_SSL_SKIP_VERIFY` spelling still works as a fallback until #3144. |
 | `KEYCLOAK_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when Keycloak cert is self-signed | Dataprep's Keycloak service-account token fetch (aiohttp in `genie-ai-overlay/dataprep/keycloak_service_account.py`). Independent of `MODEL_SSL_SKIP_VERIFY`. |
 | `NODE_EXTRA_CA_CERTS` | unset | path to CA chain | path to `nginx.crt` if you choose to trust it | Node.js services — file-based CA trust, used **instead of** `NODE_TLS_REJECT_UNAUTHORIZED=0`. |
@@ -97,6 +97,8 @@ The compose file wires the three GENIE.AI variables explicitly:
 - **Backend**:
   `- NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}`
 - **Document repository**:
+  `- NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}`
+- **okf-server**:
   `- NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}`
 - **Python services** — `MODEL_SSL_SKIP_VERIFY=${MODEL_SSL_SKIP_VERIFY:-}`
   on `agent-service` and `retrieval-service`, and

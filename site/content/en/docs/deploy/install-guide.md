@@ -30,7 +30,7 @@ Helm chart is the migration target and is validated on a laptop
 minikube cluster. A Kubernetes deployment is configured entirely through
 chart values and Secrets — **there is no `.env` file** on that path.
 
-GPU profiles (T4 16 GB / RTX 6000 24 GB / A40 48 GB / H100) layer on top of
+GPU profiles (T4 16 GB / RTX 6000 Ada 48 GB / A40 48 GB / H100) layer on top of
 any of the above via the `env.t4` / `env.rtx6000` overrides — see
 [GPU Deployment](/docs/deploy/gpu/). An **AMD ROCm** host (Strix Halo /
 gfx1151 iGPU) is covered by the same GPU-tier services through the
@@ -108,7 +108,7 @@ The solution will not run reliably without the resources below.
 | Tier | CPU | RAM | GPU | Use case |
 |---|---|---|---|---|
 | Small | 8 vCPU | 16 GB | T4 16 GB (or none for CPU-only) | Dev, MVP, small knowledge base (< 1k chunks) |
-| Medium | 16 vCPU | 32 GB | RTX 6000 24 GB | Production single-node |
+| Medium | 16 vCPU | 32 GB | RTX 6000 Ada 48 GB | Production single-node |
 | Large | 32 vCPU | 64 GB | A40 48 GB / H100 | Multi-node production with high concurrency |
 
 For the GPU-specific layer, see [GPU Deployment](/docs/deploy/gpu/).

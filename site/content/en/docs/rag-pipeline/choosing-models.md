@@ -840,7 +840,7 @@ flowchart TD
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | Main chat model (the shipped default — validated for guided JSON) |
-| `VLLM_MODEL_ID` | (alias of above) | Used by dataprep for labeling & graph |
+| `VLLM_MODEL_ID` | _(empty — filled from `VLLM_LLM_MODEL_ID` when set)_ | Used by dataprep for labeling & graph |
 | `VLLM_ENDPOINT` | `http://vllm:8000` | Main vLLM endpoint |
 | `VLLM_GPU_UTILIZATION` | `0.55` | GPU memory fraction |
 | `VLLM_MAX_MODEL_LEN` | `65536` | Max context window |

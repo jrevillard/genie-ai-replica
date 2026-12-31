@@ -54,11 +54,12 @@ flowchart TD
 The bypass is the right call in these scenarios:
 
 - You ran `docker compose up -d` and nginx emitted a self-signed cert on
-  first boot (`api-gateway-solution/nginx/entrypoint.sh:52-58` — the
-  `generate_self_signed_cert()` function, declared at line 52, fires when
-  `./secrets/ssl/server.crt` is absent, see also the docker-compose volume
-  mount at `docker-compose.yaml:535-536` mapping `./secrets/ssl` to
-  `/etc/nginx/ssl`).
+  first boot (`api-gateway-solution/nginx/entrypoint.sh:52-77` — the
+  `generate_self_signed_cert()` function, declared at line 52, fired when
+  `./secrets/ssl/server.crt` OR `server.key` is absent
+  (`api-gateway-solution/nginx/entrypoint.sh:89-95`), see also the
+  docker-compose volume mount at `docker-compose.yaml:535-536` mapping
+  `./secrets/ssl` to `/etc/nginx/ssl`).
 - The browser blocks the SPA on `NET::ERR_CERT_AUTHORITY_INVALID` and the
   backend logs `unable to verify the first certificate` for every Keycloak
   JWKS fetch.
@@ -77,7 +78,7 @@ leave the bypass variables off.
 
 | Name | Default | Prod value | Dev value | Applies to |
 |---|---|---|---|---|
-| `NODE_TLS_REJECT_UNAUTHORIZED` | `1` (strict) | `1` | `0` | Node.js services — `gov-chat-backend` (HTTPS fetches to NGINX for OIDC discovery, JWKS, Keycloak token introspection), `document-repository` (same), `okf-server` (its HTTPS calls to the model and Keycloak endpoints). Honoured by Node's own TLS stack (`node:tls`), which every HTTPS request in these services goes through. |
+| `NODE_TLS_REJECT_UNAUTHORIZED` | `1` (strict) | `1` | `0` | Node.js services — `gov-chat-backend` (HTTPS fetches to NGINX for OIDC discovery, JWKS, Keycloak token introspection), `document-repository` (same), `okf-server` (its HTTPS calls to NGINX for OIDC discovery and JWKS fetches — `docker-compose.yaml:1174`; its model leg is plain HTTP). Honoured by Node's own TLS stack (`node:tls`), which every HTTPS request in these services goes through. |
 | `MODEL_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when remote GPU uses self-signed | Model-serving clients: `agent-service`, `retrieval-service` and `dataprep-arango-service` (the latter wired at runtime via `configs/ssl/genie_ssl_patch.py`, no volume mount needed). The chart's transitional `OPEA_SSL_SKIP_VERIFY` spelling still works as a fallback until #3144. |
 | `KEYCLOAK_SSL_SKIP_VERIFY` | `0` (verify) | `0` | `1` only when Keycloak cert is self-signed | Dataprep's Keycloak service-account token fetch (aiohttp in `genie-ai-overlay/dataprep/keycloak_service_account.py`). Independent of `MODEL_SSL_SKIP_VERIFY`. |
 | `NODE_EXTRA_CA_CERTS` | unset | path to CA chain | path to `nginx.crt` if you choose to trust it | Node.js services — file-based CA trust, used **instead of** `NODE_TLS_REJECT_UNAUTHORIZED=0`. |

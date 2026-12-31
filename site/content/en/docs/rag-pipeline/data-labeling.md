@@ -68,7 +68,7 @@ Stages 4-6 run inside the dataprep service
 | `CONTEXTUAL_LABEL_RAW` | `true` | Decouple labelling from context: label the raw chunk, embed the contextualised text. |
 | `CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | Generate the per-chunk (or per-doc) context prefix. |
 | `CONTEXTUAL_STRATEGY` | `per_chunk` (compose, env template & code default) | `per_chunk` (Anthropic recipe) or `doc_level` (N× cheaper). Every shipped default is `per_chunk`; set `doc_level` in `.env` to opt in. |
-| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | The labelling LLM — the shipped default supports guided JSON. The labelling service discovers whatever model the endpoint serves; set `VLLM_LLM_MODEL_ID` to pin a name (it reaches the services as their `VLLM_MODEL_ID`). |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` (the served default — discovered at runtime unless pinned) | The labelling LLM — the shipped default supports guided JSON. The labelling service discovers whatever model the endpoint serves; set `VLLM_LLM_MODEL_ID` to pin a name (it reaches the services as their `VLLM_MODEL_ID`). |
 
 ## Document-scope labels (`file_labels`)
 

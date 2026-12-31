@@ -56,16 +56,16 @@ breaks) to the translator as soon as they are safe to translate:
 
 ```mermaid
 flowchart TB
-    Src["Backend English SSE stream:<br/>\"Sentence one. Sentence two.\n\nParagraph two begins.\""]
+    Src["Backend English SSE stream:<br/>#quot;Sentence one. Sentence two.\n\nParagraph two begins.#quot;"]
     Split["stream-boundary.js commits at \\n\\n"]
-    U1["\"Sentence one. Sentence two.\""]
-    U2["\"Paragraph two begins.\""]
+    U1["#quot;Sentence one. Sentence two.#quot;"]
+    U2["#quot;Paragraph two begins.#quot;"]
     Tr1["translateMarkdown"]
     Tr2["translateMarkdown"]
-    O1["\"Frase uno. Frase dos.\""]
-    O2["\"Comienza el párrafo dos.\""]
-    F1["SSE frame:<br/>data: {type:chunk,<br/>content:\"Frase uno. Frase dos.\"}"]
-    F2["SSE frame:<br/>data: {type:chunk,<br/>content:\"Comienza el párrafo dos.\"}"]
+    O1["#quot;Frase uno. Frase dos.#quot;"]
+    O2["#quot;Comienza el párrafo dos.#quot;"]
+    F1["SSE frame:<br/>data: {type:chunk,<br/>content:#quot;Frase uno. Frase dos.#quot;}"]
+    F2["SSE frame:<br/>data: {type:chunk,<br/>content:#quot;Comienza el párrafo dos.#quot;}"]
 
     Src --> Split --> U1
     Split --> U2

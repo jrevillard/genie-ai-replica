@@ -159,6 +159,37 @@ test('models a 4-space indented code block as code, not a fence (CommonMark)', (
   assert.doesNotMatch(r.out, /#real-heading/);
 });
 
+test('models a blockquote fence that stays open across a bare fence line (CommonMark)', () => {
+  // A fence opened inside a blockquote is not closed by a bare fence line:
+  // per CommonMark the closing fence must carry the blockquote prefix too
+  // (goldmark verified: the bare line ends the blockquote and the content
+  // below it is fenced either way — `> ## Phantom` renders as raw code, not
+  // a heading). The checker used to close at the bare line and register the
+  // phantom heading, which made the link below resolve (#3338).
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n> ```js\n> sample\n```\n> ## Phantom\n> ```\n\n[bad](#phantom)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /anchor that does not exist/);
+  assert.match(r.out, /#phantom/);
+});
+
+test('keeps a top-level fence open across a blockquote-prefixed fence line (CommonMark)', () => {
+  // The mirror direction: a `>`-prefixed fence line inside an open top-level
+  // fence is fence content, not a close (goldmark verified), so the prose
+  // below is still fenced and must not be scanned.
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n```\n> [dead](/docs/nowhere/)\n> ```\n[also dead](/docs/nowhere-2/)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
+
 test('accepts a relative Markdown link to a sibling page', () => {
   const root = fixture();
   writeFileSync(join(root, 'docs/operate/other.md'), '---\ntitle: "Other"\n---\n\n# Other\n');

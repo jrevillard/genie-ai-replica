@@ -681,6 +681,8 @@ test('rejects a pin claim whose file does not exist', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /does not exist/);
   assert.ok(r.out.includes('docs/gone.yaml'), r.out);
+  // the claims block delegates to checkSourcePath and keeps its wording
+  assert.match(r.out, /docs\/gone\.yaml:1 — does not exist in the repository tree/);
 });
 
 test('rejects a pin claim attached to a directory', () => {
@@ -688,6 +690,7 @@ test('rejects a pin claim attached to a directory', () => {
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /directory/);
+  assert.match(r.out, /attached to a directory/);
 });
 
 test('rejects a pin claim row that is not "path:line: expected substring"', () => {

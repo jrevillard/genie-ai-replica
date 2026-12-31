@@ -137,10 +137,24 @@ test('parses tilde-fenced mermaid blocks', () => {
 });
 
 test('parses mermaid blocks in a CRLF file', () => {
+  // The block COUNT is asserted: a scanner that silently collects nothing
+  // would also exit 0 here (no blocks to parse = no failures) — the exact
+  // false pass this test guards against.
   const root = fixture();
   write(root, 'docs/operate/page.md', VALID_FLOWCHART.join('\r\n') + '\r\n');
   const r = run(root);
   assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /1 mermaid block/);
+});
+
+test('rejects an unparsable block in a CRLF file and names its fence line', () => {
+  const root = fixture();
+  const body = ['```mermaid', 'flowchart TD', '    A[unclosed --> B', '```', ''].join('\r\n');
+  write(root, 'docs/operate/page.md', body);
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /docs\/operate\/page\.md:1/);
+  assert.match(r.out, /Unclosed node label/);
 });
 
 test('rejects an unclosed mermaid fence', () => {

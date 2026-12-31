@@ -56,9 +56,13 @@ mermaid.initialize({ startOnLoad: false });
 // unbounded, and the accepted cost is that a top-level fence indented 4+
 // spaces (which goldmark renders as literal text) is also collected and
 // validated: a broken sample in that shape false-fails CI, and loud beats
-// silent for this gate. A blockquote-prefixed fence line (`> ````…`) is NOT
-// matched — the flat scan cannot model goldmark's blockquote continuation,
-// and no blockquote fence exists in the tree.
+// silent for this gate. Over-collection also misreports one rarer shape: a
+// top-level indented ```mermaid line followed by a real top-level pair
+// makes the checker call the real pair swallowed ("renders NO diagram")
+// where goldmark does render it — the gate still fails loudly and the
+// report resolves on inspection. A blockquote-prefixed fence line (`> ````…`)
+// is NOT matched — the flat scan cannot model goldmark's blockquote
+// continuation, and no blockquote fence exists in the tree.
 const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 /** Collect the mermaid blocks of one file: `{ code, line }` per block, the
@@ -77,7 +81,11 @@ function collectMermaidBlocks(source) {
   const swallowed = [];
   let open = null; // { char, length, line, collect, hasSwallowed }
   let code = [];
-  const lines = source.split('\n');
+  // Normalize CRLF first: a fence regex anchored on `$` cannot match a
+  // `\r`-terminated line, so an unnormalized CRLF file yields ZERO blocks
+  // and the gate silently skips every diagram in it. `\r\n` → `\n` keeps
+  // the line count (and every reported line number) identical.
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
   for (const [i, text] of lines.entries()) {
     const f = FENCE_LINE.exec(text);
     if (f) {
@@ -98,7 +106,7 @@ function collectMermaidBlocks(source) {
         if (open?.collect) open.hasSwallowed = true;
       }
     }
-    if (open?.collect) code.push(text.replace(/\r$/, ''));
+    if (open?.collect) code.push(text);
   }
   if (open?.collect) blocks.push({ code: code.join('\n'), line: open.line, unclosed: true });
   return { blocks, swallowed };

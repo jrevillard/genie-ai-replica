@@ -258,9 +258,7 @@ Two rules make the answer the same on every map shape:
 {{- $value := trim $raw -}}
 {{- if eq $value "" -}}
 {{- $missing = append $missing . -}}
-{{- else if not (regexMatch "^[0-9]+$" $value) -}}
-{{- $invalid = append $invalid (printf "%s=%s" . $value) -}}
-{{- else if lt (float64 $value) (float64 1) -}}
+{{- else if or (not (regexMatch "^[0-9]+$" $value)) (lt (float64 $value) (float64 1)) -}}
 {{- $invalid = append $invalid (printf "%s=%s" . $value) -}}
 {{- end -}}
 {{- end -}}

@@ -5590,6 +5590,21 @@ chart:lint:
     # test_the_release_line_lists_cannot_drift fails when the two copies
     # drift.
     CHART_RELEASE_LINE_PATTERNS: "*/prd release/*"
+    # The render paths the two SCHEMA gates read: kubeconform's manifest
+    # schema and strict-yaml's duplicate-key check. ONE list, so a render
+    # added for one is added for the other — the two gates judge the same
+    # manifests and a path one of them silently drops leaves that gate
+    # reading nothing.
+    #
+    # Whitespace-separated and referenced UNQUOTED, so the shell
+    # word-splits it into one argument per path (the file's own idiom —
+    # CONTRACT_ENV above). The list holds the RENDERS only: strict-yaml
+    # also reads values.yaml, which it names on its own command line
+    # (kubeconform must not be handed it — it is not a manifest).
+    #
+    # The agent tier's gate below keeps its OWN list — the comment there
+    # says why.
+    CHART_SCHEMA_RENDER_PATHS: "/tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -6035,13 +6050,13 @@ chart:lint:
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version $(cat charts/ci/kube-version) $CHART_SCHEMA_RENDER_PATHS
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml $CHART_SCHEMA_RENDER_PATHS
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -6073,10 +6088,21 @@ chart:lint:
     # is no half-activated posture left to prevent, and no other gate
     # reads one). The check reads every render it is given and asserts the
     # tier's workload + the backend's agent-service routing are present.
-    # Every render of this job carries the tier (it is the default
+    # Every UMBRELLA render of this job carries the tier (it is the default
     # answering path), and the surfaces where the tier's shape differs most
     # are the ones the in-cluster renders exercise — the agent's model-peer
-    # rules only appear there. The gate reads all of them.
+    # rules only appear there.
+    #
+    # ITS OWN LIST, not the schema gates' shared one above: the SCOPE
+    # differs, not the spelling. This gate may only be given a render that
+    # CARRIES the tier — the identity-assets render is a DIFFERENT chart
+    # (one ConfigMap) and carries no tier at all, so the gate refuses it
+    # and it can never be in this list. The four image-tag renders DO
+    # carry the tier and are read here, though the schema gates do not
+    # read them (a CI-COVERAGE decision, not a simplification of the
+    # lists). The branded render is read by the schema gates only: the
+    # branding knob touches the frontend, so the tier shape it carries is
+    # the base render's — nothing new for this gate to judge.
     - >-
       python3 scripts/ci/chart-agent-tier-check.py
       /tmp/rendered.yaml

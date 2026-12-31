@@ -187,6 +187,7 @@ test('rejects a link to the project on the wrong GitLab host', () => {
 
 test('accepts a link to the project on the self-hosted GitLab', () => {
   const root = fixture();
+  write(root, 'x.js', 'x\n');
   writeFileSync(
     join(root, 'docs/operate/page.md'),
     '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/x.js)\n'
@@ -606,4 +607,134 @@ test('checks a line pin on a path written under another component', () => {
   assert.match(r.out, /does not exist/);
   assert.ok(r.out.includes('components/gov-chat-frontend/src/host/removed.js'), r.out);
   assert.ok(r.out.includes('components/gov-chat-frontend/shared/lib/removed.js'), r.out);
+});
+
+test('rejects a rooted comma multi-pin whose second element is past the end', () => {
+  const root = rootedPage('Pins `docker-compose.yaml:5, 11`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('docker-compose.yaml:5, 11'), r.out);
+});
+
+test('rejects a rooted prose range past the end', () => {
+  const root = rootedPage('Range `env:5-11`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('env:5-11'), r.out);
+});
+
+test('rejects a rooted blob link whose #L range is past the end', () => {
+  const link =
+    '[kong](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L5-11)';
+  const root = rootedPage(`${link}\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L5-11'), r.out);
+});
+
+// ---------------------------------------------------------------- pin claims
+//
+// A page may state what a line pin's line must hold: a front-matter
+// `pins:` list of rows `"path:line: expected substring"`, the path written
+// from the repository root. The rows make the page's citation claims
+// machine-checkable — the cited line must still exist, be in range and
+// carry the substring — so a line shift in the pinned file fails the
+// checker instead of silently stranding the citation (#3328: every
+// stale-pin issue to date is exactly that class).
+
+function claimPage(front, body = 'Body.\n') {
+  const root = fixture();
+  write(root, 'docker-compose.yaml', 'services:\n  backend:\n    image: genie-ai-backend:latest\n');
+  write(root, 'docs/README.md', 'docs\n');
+  write(root, 'docs/operate/page.md', `---\n${front}\n---\n\n# Page\n\n${body}`);
+  return root;
+}
+
+test('accepts a pin claim whose line carries the expected content', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:3: genie-ai-backend"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('rejects a pin claim whose line does not carry the expected content', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:3: nginx"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.ok(r.out.includes('docker-compose.yaml:3'), r.out);
+  assert.match(r.out, /nginx/);
+});
+
+test('rejects a pin claim whose line is past the end of the file', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:99: services"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+});
+
+test('rejects a pin claim whose file does not exist', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docs/gone.yaml:1: x"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('docs/gone.yaml'), r.out);
+});
+
+test('rejects a pin claim attached to a directory', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docs:1: x"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /directory/);
+});
+
+test('rejects a pin claim row that is not "path:line: expected substring"', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.match(r.out, /path:line/);
+});
+
+test('rejects an anchorless blob link whose file does not exist', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[gone](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/GONE.md)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('docs/GONE.md'), r.out);
+});
+
+test('rejects an anchorless bare-form blob path whose file does not exist', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '`international-telecommunications-union/genie-ai/-/blob/main/docs/GONE.md`\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('docs/GONE.md'), r.out);
+});
+
+test('accepts an anchorless blob link whose file exists', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[readme](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/README.md)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('reports a pinned blob link once — the pin scan owns it, not the anchorless scan', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[gone](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/GONE.md#L2)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.equal(r.out.match(/GONE\.md/g).length, 1, r.out);
 });

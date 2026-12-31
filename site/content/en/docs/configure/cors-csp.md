@@ -43,7 +43,7 @@ needs its own because it embeds WebSocket traffic):
 | `/api/` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`default.conf.template:205`) |
 | `/api-docs` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`default.conf.template:222`) |
 | `/grafana/` | parameterized via `${NGINX_PUBLIC_DOMAIN}` + `${NGINX_HTTPS_PORT}` | `default-src 'self'; connect-src 'self' wss://${NGINX_PUBLIC_DOMAIN}:${NGINX_HTTPS_PORT} https://${NGINX_PUBLIC_DOMAIN}:${NGINX_HTTPS_PORT}; ...` (`default.conf.template:253`) |
-| `/auth/` | **no CSP header emitted** | Only `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, HSTS, `Referrer-Policy`, `Permissions-Policy` are set (`default.conf.template:126-130`). Keycloak's own UI controls CSP for proxied responses. |
+| `/auth/` | **no CSP header emitted** | Only `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, HSTS, `Referrer-Policy`, `Permissions-Policy` are set (`default.conf.template:126-130`). nginx strips the upstream CSP as well (`conf.d/hide-upstream-headers.inc:17`, inherited from the server-level include at `default.conf.template:54`), so the login surface is served with **no CSP at all** — Keycloak's own policy does not reach the browser. |
 
 All three are required for a production deploy. Leaving any of them empty
 causes either CORS rejections (`CORS_ALLOWED_ORIGINS`), CSP console errors
@@ -147,8 +147,9 @@ CSP_CONNECT_SRC='self' https://genie.example.gov
   (`default.conf.template:253`), **not** from `CSP_CONNECT_SRC` — ensure
   `NGINX_PUBLIC_DOMAIN` and `NGINX_HTTPS_PORT` are set so Grafana's OIDC
   redirect to Keycloak is allowed.
-- The `/auth/` location emits **no CSP header at all** — Keycloak's own UI
-  controls CSP for proxied responses (`default.conf.template:126-130`).
+- The `/auth/` location emits **no CSP header at all**, and nginx strips the
+  upstream one (`conf.d/hide-upstream-headers.inc:17`) — the login surface is
+  served without a CSP (`default.conf.template:126-130`).
 
 ## Verify it worked
 

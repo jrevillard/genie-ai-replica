@@ -99,7 +99,7 @@ docker stack deploy -c docker-compose.resolved.yaml genieai
 TEI image: `ghcr.io/huggingface/text-embeddings-inference:1.9.3` (unified for
 all GPU profiles; not set per-profile).
 
-### RTX 6000 ADA (24 GB VRAM) — production
+### RTX 6000 ADA (48 GB VRAM) — production
 
 For production workloads. Values from `env.rtx6000`:
 
@@ -495,12 +495,12 @@ Approximate model weights (FP16) for the project defaults shipped with the compo
 
 For smaller GPUs, swap in lighter defaults via `.env` (e.g. a 2B/3B chat model and a MiniLM reranker) — the weight column above shows the shipped baselines.
 
-Examples using `env.t4` values:
+Examples using the shipped GPU profiles:
 
 | GPU | Total | Utilization | Available for vLLM |
 |---|---|---|---|
-| T4 (16 GB) | 16 GB | 0.4 | 6.4 GB |
-| RTX 6000 (24 GB) | 24 GB | 0.6 | 14.4 GB |
+| T4 (16 GB, `env.t4`) | 16 GB | 0.4 | 6.4 GB |
+| RTX 6000 Ada (48 GB, `env.rtx6000`) | 48 GB | 0.55 | 26.4 GB |
 
 If you see out-of-memory errors, lower `VLLM_GPU_UTILIZATION` and/or
 `VLLM_MAX_MODEL_LEN`.

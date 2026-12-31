@@ -7817,6 +7817,54 @@ config:docs-links:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# Parse every mermaid block of the documentation site with the real mermaid
+# parser (#3331). Docsy renders ```mermaid fences client-side and nothing in
+# the Hugo build parses a block: an unparsable block renders as an empty
+# diagram area in the reader's browser with no error anywhere, and a
+# ```mermaid fence swallowed by an open code block renders NO diagram at
+# all. check-links.mjs is deliberately Node-builtins-only with no npm
+# install (#1671), so the parser check is its OWN job: the pinned
+# mermaid + jsdom install lives here and the builtins-only contract of
+# config:docs-links stays intact. mermaid itself is required — the
+# standalone @mermaid-js/parser does not cover flowchart/graph, the diagram
+# family every current block uses.
+config:docs-mermaid:
+  extends: .node_base
+  stage: config
+  cache:
+    # Same shape as .npm_download_cache (content-derived key, when: always)
+    # but a SEPARATE key: a lockfile bump on either side must not
+    # invalidate the other side's store, and this job's archive stays
+    # small — a shared tarball would be stale, never wrong, so this is
+    # churn isolation, not a correctness fence.
+    - key:
+        files:
+          - site/scripts/package-lock.json
+        prefix: docs-mermaid-npm
+      paths:
+        - .npm/
+      when: always
+  script:
+    # The manifest + lockfile live in site/scripts/ (site/package.json is
+    # reserved for Docsy's first-build pipeline and stays gitignored): the
+    # two top-level pins AND every transitive dependency install exactly
+    # as locked. npm_config_cache (set by .node_base) already points the
+    # store at $CI_PROJECT_DIR/.npm/ — the path the cache block declares,
+    # which the template's git clean preserves (-e .npm).
+    - cd ${CI_PROJECT_DIR}/site/scripts
+    - npm ci
+    - node --test check-mermaid.test.mjs
+    - node check-mermaid.mjs
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "site/content/**/*"
+        - "site/scripts/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 # The e2e provisioning-block stub-curl harness (#1337): executes the
 # Keycloak provisioning/readiness script item of .e2e_web_base under a
 # scripted stub curl — the guard semantics (retry classes, honest-status

@@ -43,7 +43,7 @@ flowchart LR
     Nginx -->|location /api/| Kong
     Kong -->|api-fallback| Backend["backend :3000<br/>(Express + Helmet + blocker)"]
 
-    Nginx -.adds.-> RespHdr["X-Frame-Options: DENY<br/>HSTS: ... preload<br/>Referrer-Policy: no-referrer-when-downgrade"]
+    Nginx -.adds.-> RespHdr["X-Frame-Options: DENY<br/>(SAMEORIGIN on the Keycloak and Grafana locations)<br/>HSTS: ... preload<br/>Referrer-Policy: no-referrer-when-downgrade"]
     Backend -.adds.-> HelmetHdr["Helmet headers<br/>(stripped by Nginx)"]
     Nginx ==strip==> Stripped[proxy_hide_header<br/>X-Powered-By, CSP,<br/>HSTS, X-Frame-Options]
 ```
@@ -57,11 +57,11 @@ the backend emits internally; for what reaches the browser, read
 | Header | Helmet (backend) | Nginx (gateway — what the browser sees) | Source |
 |---|---|---|---|
 | `X-Content-Type-Options` | `nosniff` | `nosniff` | both agree |
-| `X-Frame-Options` | `SAMEORIGIN` (Helmet default) | `DENY` (per-location) | [`security-headers.inc:7`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc) |
-| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | `max-age=31536000; includeSubDomains; preload` | [`security-headers.inc:11`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc) |
-| `Referrer-Policy` | `no-referrer` (Helmet default) | `no-referrer-when-downgrade` | [`security-headers.inc:14`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc) |
-| `Content-Security-Policy` | from `cspOptions` (see below) | `/` and `@frontend_spa` use `${CSP_CONNECT_SRC}`; `/api/`, `/api/queries/stream`, `/api-docs`, and `/grafana/` define their own CSPs (mostly `connect-src 'self'`) | [`default.conf.template:268`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L268) for `/`, `:185` for `/api/`, `:132` for `/api/queries/stream`, `:210` for `/api-docs`, `:247` for `/grafana/` |
-| `X-Powered-By` | **stripped** by `app.disable('x-powered-by')` | also `proxy_hide_header` | [`src/host/main.js:244`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L244) + [`default.conf.template:44`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L44) |
+| `X-Frame-Options` | `SAMEORIGIN` (Helmet default) | `DENY` by default; `SAMEORIGIN` on `/auth/resources/`, `/auth/` and `/grafana/` | [`security-headers.inc:11`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc#L11) — the default is set at `api-gateway-solution/nginx/conf/default.conf.template:50`, the overrides at [`:99`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L99), [`:127`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L127) and [`:250`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L250) |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | `max-age=31536000; includeSubDomains; preload` | [`security-headers.inc:15`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc#L15) |
+| `Referrer-Policy` | `no-referrer` (Helmet default) | `no-referrer-when-downgrade` | [`security-headers.inc:18`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc#L18) |
+| `Content-Security-Policy` | from `cspOptions` (see below) | `/` and `@frontend_spa` use `${CSP_CONNECT_SRC}`; `/api/`, `/api/queries/stream`, `/api-docs`, and `/grafana/` define their own CSPs (mostly `connect-src 'self'`); `/auth/` gets **none** — a hardening gap, not a covered location (see [CORS, CSP & Public Domain](/docs/configure/cors-csp/)) | [`default.conf.template:264`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L264) for `/`, [`:205`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L205) for `/api/`, [`:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L148) for `/api/queries/stream`, [`:222`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L222) for `/api-docs`, [`:253`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L253) for `/grafana/` |
+| `X-Powered-By` | **stripped** by `app.disable('x-powered-by')` | also `proxy_hide_header` | [`src/host/main.js:244`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L244) + [`hide-upstream-headers.inc:10`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/hide-upstream-headers.inc#L10) |
 
 ## The sensitive-path blocker
 
@@ -109,7 +109,7 @@ What it does **not** block (by design):
 - `/api/health` — not matched by the patterns (`/api/health` starts with `/a`, not `/.`); this is what allows load balancer probes through. The frontend container separately exposes `/health` on its own port (8090) for K8s/Swarm healthchecks; see [Health Checks](/docs/operate/health-checks/).
 
 > **Top-level dotfiles are blocked at Nginx, not the backend.** The
-> stock [`default.conf.template:65-74`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L65)
+> stock [`default.conf.template:66-75`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L66-75)
 > already includes two `deny all; return 404;` regex locations covering
 > `/.env`, `/.git`, `/.svn`, `/.hg`, `/.ssh`, `/.aws`, `/.docker`, and
 > `/BitKeeper/` (negative lookahead `(?\!well-known)` keeps the ACME
@@ -328,7 +328,7 @@ done
 
 # 2. TOP-LEVEL sensitive paths return 404 from Nginx (regex deny, not
 #    the Vue SPA fallback). The stock default.conf.template already
-#    blocks dotfiles at lines 65-74.
+#    blocks dotfiles at lines 66-75.
 curl -sk -o /dev/null -w "%{http_code} %{url_effective}\n" \
   "https://${DOMAIN}/.env"
 # Expect: 404. If this prints 200, an operator has stripped the dotfile
@@ -366,19 +366,20 @@ curl -sk -o /dev/null -w "%{http_code}\n" \
 
 If any check fails, the most likely cause is a misconfigured Kong/Nginx
 that is **stripping** headers (Nginx already strips upstream headers
-deliberately — `proxy_hide_header` in `default.conf.template`) or
+deliberately — `proxy_hide_header` in `api-gateway-solution/nginx/conf/hide-upstream-headers.inc`, included
+by `default.conf.template`) or
 **rewriting** paths.
 
 ## Failure modes and troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `/.env` returns `200 OK` at the gateway | An operator has removed or weakened the `location ~ /\.(?!well-known)` / `location ~ /(BitKeeper|\.git|\.svn|\.hg|CVS)` deny blocks in `default.conf.template` (lines 65-74) | Restore the stock deny blocks: `location ~ /\.(?!well-known) { deny all; return 404; }` and `location ~ /(BitKeeper|\.git|\.svn|\.hg|CVS) { deny all; return 404; }`. Re-test with check #2 above. |
+| `/.env` returns `200 OK` at the gateway | An operator has removed or weakened the `location ~ /\.(?!well-known)` / `location ~ /(BitKeeper\|\.git\|\.svn\|\.hg\|CVS)` deny blocks in `default.conf.template` (lines 66-75) | Restore the stock deny blocks: `location ~ /\.(?!well-known) { deny all; return 404; }` and `location ~ /(BitKeeper\|\.git\|\.svn\|\.hg\|CVS) { deny all; return 404; }`. Re-test with check #2 above. |
 | Scanner gets `200` from `/api/.env` instead of `404` | The Kong `/api` route does not include the path, OR a custom reverse proxy is short-circuiting before Kong | Confirm the route entry in `kong_config.json` has `"paths": ["/api"]` with `"strip_path": false`. Test directly against Kong with curl. |
 | CSP errors in the browser console after deployment | `CSP_CONNECT_SRC` is too restrictive for the deployed UI dependencies | Inspect the browser console `Content Security Policy: ...` directive. Add the missing source to `CSP_CONNECT_SRC` in `.env` (XHR/fetch sources — typically `wss://<gateway-node-fqdn>` and `https://<gateway-node-fqdn>`). |
-| `curl -I` shows Helmet defaults (`X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS without `; preload`) | Nginx is being bypassed (you are hitting the backend port 3000 directly) or a custom reverse proxy is forwarding Helmet headers instead of replacing them | All end-user traffic must go through Nginx (port 80/443 → Kong → backend). Never expose `:3000` outside the overlay network. If running a custom gateway, copy the `proxy_hide_header` and `add_header` block from [`default.conf.template`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template). |
+| `curl -I` shows Helmet defaults (`X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS without `; preload`) | Nginx is being bypassed (you are hitting the backend port 3000 directly) or a custom reverse proxy is forwarding Helmet headers instead of replacing them | All end-user traffic must go through Nginx (port 80/443 → Kong → backend). Never expose `:3000` outside the overlay network. If running a custom gateway, copy the `proxy_hide_header` list from [`api-gateway-solution/nginx/conf/hide-upstream-headers.inc`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/hide-upstream-headers.inc) and the `add_header` list from [`api-gateway-solution/nginx/conf/security-headers.inc`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc), plus the two variables `security-headers.inc` interpolates — `set $permissions_policy` (`api-gateway-solution/nginx/conf/default.conf.template:44`, whose value comes from `NGINX_PERMISSIONS_POLICY`) and `set $frame_options` (`api-gateway-solution/nginx/conf/default.conf.template:50`) — without which nginx refuses to start on the unknown variables. |
 | Helmet is not setting HSTS | The browser is hitting the backend over HTTP, not HTTPS | HSTS only fires on HTTPS — verify Nginx terminates TLS and that the backend is reached via the HTTPS port. HSTS also requires the response status to be a `2xx` or `3xx` (it is not set on `404`). |
-| `X-Powered-By: Express` appears in the response headers | A reverse proxy is re-injecting the header | Disable `proxy_pass_header X-Powered-By` in Nginx or strip it with `proxy_hide_header X-Powered-By;` (this is already in the stock template — line 44). |
+| `X-Powered-By: Express` appears in the response headers | A reverse proxy is re-injecting the header | Disable `proxy_pass_header X-Powered-By` in Nginx or strip it with `proxy_hide_header X-Powered-By;` (this is already in the stock template's `api-gateway-solution/nginx/conf/hide-upstream-headers.inc` include — line 10). |
 | Anonymous request to `/api/files/<id>/download` returns `200` instead of `401` | `authenticateToken` middleware has been removed or `isPublicRoute` lists `/api/files` | Re-check `components/document-repository/src/middlewares/keycloak-auth-middleware.js`: `router.use(authenticateToken)` should be the first middleware on the doc-repo router. The test suite (`__tests__/keycloak-auth-middleware.test.js`) asserts `/api/files` is NOT public. |
 | Direct container access to `http://<node>:3000/Uploads/<file>` returns `200` | Someone published the backend port on a Swarm node without the internal-only constraint | Restore the `internal: true` (or remove the published port) in `docker-compose.yaml`. The `genieai_network` is the only intended network for backend traffic. |
 

@@ -130,7 +130,8 @@ The agent run sends retrieved chunks as context and asks the model to answer the
 ### Configuration
 
 ```bash
-# In your .env file
+# In your .env file — example values for the 7B model above.
+# The shipped defaults are VLLM_GPU_UTILIZATION=0.55 and VLLM_DTYPE=half.
 VLLM_LLM_MODEL_ID=Qwen/Qwen2.5-7B-Instruct
 VLLM_GPU_UTILIZATION=0.6
 VLLM_MAX_MODEL_LEN=65536
@@ -263,7 +264,7 @@ When `ignore_tool_usage=False` (function calling supported), LangChain uses the 
 
 When `ignore_tool_usage=True` (no function calling), LangChain parses raw JSON from the model's text output. Small models return malformed types — dicts, arrays, or nested objects — which crash when added to Python sets.
 
-The OPEA code sets `ignore_tool_usage=True` when using vLLM (line 173 of `arangodb.py`), because vLLM's OpenAI-compatible API does not advertise function calling support in a way LangChain detects. **This means graph extraction relies entirely on the model's ability to return correct raw JSON.**
+The OPEA code sets `ignore_tool_usage=True` when using vLLM (the flag is decided in the vendored `comps.dataprep.src.integrations.arangodb` module, which the image materialises at build time — not in this repository's `genieai_dataprep_arangodb.py`), because vLLM's OpenAI-compatible API does not advertise function calling support in a way LangChain detects. **This means graph extraction relies entirely on the model's ability to return correct raw JSON.**
 
 #### Important: Graph Extraction Shares the Main vLLM
 
@@ -684,7 +685,7 @@ This profile has room for high-quality models across all roles. These GPUs suppo
 | **Qwen 2.5 7B** | ~14 GB | Very Good |
 
 ```bash
-# Enterprise Configuration (Recommended)
+# Enterprise Configuration (Recommended) — example values for the 7B model.
 VLLM_LLM_MODEL_ID=Qwen/Qwen2.5-7B-Instruct
 VLLM_GPU_UTILIZATION=0.6
 VLLM_MAX_MODEL_LEN=65536
@@ -837,12 +838,12 @@ flowchart TD
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | Main chat model (recommended: `ibm-granite/granite-4.1-8b`) |
-| `VLLM_MODEL_ID` | (alias of above) | Used by dataprep for labeling & graph |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` (the vLLM container's own default) | Main chat model (the shipped default — validated for guided JSON) |
+| `VLLM_MODEL_ID` | _(empty — filled from `VLLM_LLM_MODEL_ID` when set)_ | Used by dataprep for labeling & graph |
 | `VLLM_ENDPOINT` | `http://vllm:8000` | Main vLLM endpoint |
-| `VLLM_GPU_UTILIZATION` | `0.6` | GPU memory fraction |
+| `VLLM_GPU_UTILIZATION` | `0.55` | GPU memory fraction |
 | `VLLM_MAX_MODEL_LEN` | `65536` | Max context window |
-| `VLLM_DTYPE` | `auto` | Weight precision (half/auto/bfloat16) |
+| `VLLM_DTYPE` | `half` | Weight precision (half/auto/bfloat16) |
 
 ### Translation (Role 4)
 

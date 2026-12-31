@@ -110,7 +110,8 @@ const GPU_RANGES = {
 
 /**
  * Parse a GPU profile file (env.t4, env.rtx6000 or env.strixhalo;
- * an unrecognized suffix yields the 'Unknown' profileName).
+ * an unrecognized suffix throws at parse time, so a new profile fails
+ * the gate loudly instead of printing 'Unknown:' in every message).
  *
  * @param {string} profilePath - Path to the GPU profile file
  * @returns {{ variables: Array<{ name: string, value: string }>, profileName: string }}
@@ -131,7 +132,13 @@ function parseGpuProfile(profilePath) {
       ? 'RTX6000 ADA (48GB VRAM)'
       : profilePath.endsWith('env.strixhalo')
         ? 'STRIX HALO (iGPU unified memory)'
-        : 'Unknown';
+        : null;
+
+  if (profileName === null) {
+    throw new Error(
+      `Unrecognized GPU profile suffix: ${profilePath} (expected a path ending in env.t4, env.rtx6000 or env.strixhalo)`
+    );
+  }
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -172,10 +179,23 @@ function validateHardwareProfile(profilePath) {
         errors.push(`${profileName}: ${v.name}='${v.value}' not in valid values: [${range.values.join(', ')}]`);
       }
     } else if (range.type === 'float' || range.type === 'int') {
-      const numVal = parseFloat(v.value);
-      if (isNaN(numVal)) {
+      // The whole value must be a number of the declared type.
+      // `parseFloat` alone would accept '0.28abc' (it reads 0.28) and
+      // '49152.5' for an int knob (it reads 49152.5) - both reach vLLM as a
+      // malformed flag. An int knob also rejects an integral fractional
+      // spelling like '2048.0': vLLM's argparse type=int rejects it the
+      // same way (a plain Number() would fold 2048.0 to an integer).
+      const trimmed = v.value.trim();
+      if (!/^-?\d+(\.\d+)?$/.test(trimmed)) {
         errors.push(`${profileName}: ${v.name}='${v.value}' is not a valid number`);
-      } else if (numVal < range.min || numVal > range.max) {
+        continue;
+      }
+      const numVal = Number(trimmed);
+      if (range.type === 'int' && (!/^-?\d+$/.test(trimmed) || !Number.isInteger(numVal))) {
+        errors.push(`${profileName}: ${v.name}='${v.value}' is not an integer`);
+        continue;
+      }
+      if (numVal < range.min || numVal > range.max) {
         errors.push(`${profileName}: ${v.name}=${numVal} out of range [${range.min}, ${range.max}]`);
       }
     }

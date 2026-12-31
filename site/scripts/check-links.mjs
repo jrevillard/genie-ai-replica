@@ -85,9 +85,14 @@ function parseFrontMatter(text) {
   if (!text.startsWith('---')) return fm;
   const end = text.indexOf('\n---', 3);
   if (end === -1) return fm;
-  // slice(4, end): text starts `---\n`, so index 3 is that newline — the
-  // block content begins on the line after it, source line 2.
-  const block = text.slice(4, end);
+  // The block content begins after the opening fence's own line terminator:
+  // index 3 for LF (`---\n`) but index 4 for CRLF (`---\r\n`) — slice past
+  // the ACTUAL terminator, or a CRLF block keeps a phantom leading empty
+  // line and every reported line number lands one too high (#3332).
+  // Parsing tolerates a stray trailing `\r` (the row regexes end in
+  // `\s*$`); only the attribution was wrong.
+  const eol = text.indexOf('\n', 3);
+  const block = text.slice(eol + 1, end);
   let inAliases = false;
   let inPins = false;
   for (const [i, line] of block.split('\n').entries()) {

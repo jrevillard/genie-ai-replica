@@ -1083,8 +1083,39 @@ def chart_commits():
         # commits — without it the target branch's chart commits sit in
         # the same range, and an unrelated bump there launders an
         # unbumped change here.
+        # A HEAD^2 that RESOLVES is not proof of the shape (#3317): a
+        # source branch whose own tip is a merge commit — the "merge main
+        # into my branch" shape — satisfies it too, and the walk then read
+        # the OLD target tip while the branch's own commits went unjudged.
+        # The merge result is identified STRUCTURALLY: its first parent
+        # lies ON the target line — equal to the readable target tip
+        # (freshly minted), or an ancestor of it when the target advanced
+        # after the minting (a merge train's staleness window, where the
+        # job fetches the newer tip). A source branch's own merge-commit
+        # tip falls back to HEAD when its first parent is OFF the line.
+        # A first parent already ON the line without a merge result
+        # satisfies the ancestor test too, and the two walks still judge
+        # the same commit set whenever the diff base is the true merge
+        # base (the first parent is then a common ancestor, so it sits
+        # at or below the base): the sibling merges that satisfy the
+        # detection test are judged — the base-in-history check below
+        # still guards them — their chart commits riding HEAD^2's line.
+        # What
+        # escapes there is only a chart change riding SOLELY the merge's
+        # conflict resolution — the walk judges HEAD^2's tree, not the
+        # merge's — and a sibling whose history lacks the diff base is
+        # refused loudly (UNREADABLE), not passed. That residual, and the
+        # legacy HEAD^2 answer a checkout keeps when its target tip
+        # cannot be read, are documented, not solved (#3319). Any other
+        # shape falls back to HEAD.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
-        merged_result = rc == 0 and bool(tip)
+        head_is_merge = rc == 0 and bool(tip)
+        target_tip = target_branch_tip()
+        # HEAD^2 resolving proves HEAD is a merge commit, so HEAD^1 always
+        # resolves here; is_ancestor takes the rev directly.
+        merged_result = head_is_merge and (
+            target_tip is None or is_ancestor("HEAD^1", target_tip)
+        )
         head = tip if merged_result else "HEAD"
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain
@@ -1135,12 +1166,20 @@ def chart_commits():
         # inside a merge's conflict resolution leaves this listing
         # empty (#3152).
         commits = out.split("\n") if out else None
-        # The line this change is released on: the TARGET branch. In the
-        # merged-result checkout it is the merge result's FIRST parent —
-        # the target tip the result was built from. Without a merge
-        # result (the squashed checkout) it is the ref the job fetched
-        # the target branch under, when this checkout carries it.
-        line = "HEAD^1" if merged_result else target_branch_tip()
+        # The line this change is released on: the TARGET branch, read
+        # from the FRESHEST copy this checkout carries (#3318) — the ref
+        # the job fetched (TARGET_LINE_REF) in a fork pipeline, the branch
+        # under origin's own name in a same-project pipeline (whose
+        # runner fetches the CURRENT tip, ahead of the tip an older merge
+        # result was minted from). target_branch_tip() prefers exactly
+        # that order; it is read ONCE above and reused here. HEAD^1 — the
+        # merge result's first parent, the tip AS OF the minting — is the
+        # last resort, only when no ref names the line: a number the line
+        # spent after the minting is invisible to the collision check
+        # there.
+        line = target_tip
+        if line is None and merged_result:
+            line = "HEAD^1"
         # A merge request lands as ONE tree (the squash): only its end
         # state spends a version number.
         return base, resolved(head), commits, line, [resolved(head)]
@@ -1430,11 +1469,11 @@ def main():
         #    TARGET project (as TARGET_LINE_REF) before the gate runs,
         #    because the checkout's own origin is the fork. A checkout
         #    that never carries it is a broken fetch.
-        #  - the SAME project: the checkout carries the line ITSELF (in a
-        #    merged-result checkout the merge result's first parent, in a
-        #    squashed one the branch under origin's own name) and nothing
-        #    is fetched — a checkout that does not carry it is a checkout
-        #    that does not hold the target branch.
+        #  - the SAME project: the checkout carries the line ITSELF (the
+        #    branch under origin's own name, the merge result's first
+        #    parent as the last resort) and nothing is fetched — a
+        #    checkout that does not carry it is a checkout that does not
+        #    hold the target branch.
         name = os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
         if not name:
             # No target branch named: the gate has no line to look up, and

@@ -165,7 +165,11 @@ test('models a blockquote fence that stays open across a bare fence line (Common
   // (goldmark verified: the bare line ends the blockquote and the content
   // below it is fenced either way — `> ## Phantom` renders as raw code, not
   // a heading). The checker used to close at the bare line and register the
-  // phantom heading, which made the link below resolve (#3338).
+  // phantom heading, which made the link below resolve (#3338).  Goldmark
+  // never renders `[bad](#phantom)` at all (it sits in the fence too), so
+  // the broken-anchor report this test demands is fail-safe — a visible
+  // false positive beats the old silent under-scan, and the accepted
+  // divergence is documented in check-links.mjs.
   const root = fixture();
   writeFileSync(
     join(root, 'docs/operate/page.md'),
@@ -185,6 +189,21 @@ test('keeps a top-level fence open across a blockquote-prefixed fence line (Comm
   writeFileSync(
     join(root, 'docs/operate/page.md'),
     '---\ntitle: "Page"\n---\n\n# Page\n\n```\n> [dead](/docs/nowhere/)\n> ```\n[also dead](/docs/nowhere-2/)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test('does not scan a fence line that stays inside an open fence', () => {
+  // A fence line seen while a fence is open (a nested open attempt, a close
+  // that fails the prefix or info-string test) is literal fence content, not
+  // prose — goldmark renders the info string as part of the code block, never
+  // as a link. The checker used to scan such a line and report the link in
+  // its info-string position (review of this MR).
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n```\n> ```js see [dead](/docs/nowhere/)\n> ```\n[also dead](/docs/nowhere-2/)\n'
   );
   const r = run(root);
   assert.equal(r.code, 0, r.out);

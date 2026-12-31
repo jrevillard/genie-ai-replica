@@ -164,12 +164,15 @@ function parseFrontMatter(text) {
 // a FENCE indented past 3 spaces — at a list item's content column or as a
 // uniformly indented block — is missed, so its content is over-scanned as
 // prose, and a HEADING at such an indent is missed too, so a link to its
-// anchor would be reported broken.  The prefix match adds two more: the
+// anchor would be reported broken.  The prefix match adds three more: the
 // blockquote DEPTH is not tracked, so a `> > ` fence line closes a fence
-// opened at one `> ` where goldmark keeps it open as content, and where a
+// opened at one `> ` where goldmark keeps it open as content; where a
 // blockquote ends at a bare fence line goldmark opens a NEW top-level fence
 // there, so the checker's later `>`-prefixed close sits a fence too early and
-// content after it can be over-scanned as prose.  None of those shapes lives
+// content after it can be over-scanned as prose; and a quoted fence that
+// never receives its prefixed close leaves everything to EOF unscanned,
+// where the old close recovered at the first bare fence line (goldmark too
+// renders an unterminated fence as raw code).  None of those shapes lives
 // in the tree, and they cost a link checker less than the fence over-match
 // they replace.  check-mermaid.mjs keeps any-indent on purpose
 // for the opposite reason — do not copy this bound there.
@@ -194,9 +197,12 @@ function scanLines(source) {
       ) {
         fence = null;
       }
-      lines.push({ text, inFence: false });
-      continue;
     }
+    // A fence line is prose only when no fence is open after it: the closing
+    // fence line (the fence is null now) is syntax, and every fence line seen
+    // while a fence stays open — a nested open attempt, or a close that fails
+    // the prefix, the character-length or the info-string test — is literal
+    // content goldmark never renders as a link.
     lines.push({ text, inFence: fence !== null });
   }
   return lines;

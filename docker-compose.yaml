@@ -2435,9 +2435,9 @@ services:
       - CLAMSCAN_ACTIVE=${CLAMSCAN_ACTIVE:-}
       - VIRUS_SCANNING=${VIRUS_SCANNING:-}
       - VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}
-      # Mirrors the backend block — same operator-override path for
-      # VICTORIALOGS_URL + VICTORIALOGS_TENANT_ID so a staging-VL override
-      # applies to both services that read from the MELT seam.
+      # Mirrors the backend block — delivers VICTORIALOGS_URL +
+      # VICTORIALOGS_TENANT_ID for parity with the backend's operator-override
+      # path; document-repository reads no VictoriaLogs configuration today.
       - VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}
       - VICTORIALOGS_TENANT_ID=${VICTORIALOGS_TENANT_ID:-0:0}
       # OKF publish bundle-ingest body cap (base64-in-JSON, 10× the app's 10mb

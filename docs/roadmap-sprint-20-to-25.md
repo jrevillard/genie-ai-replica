@@ -35,7 +35,7 @@ GENIE.AI uses a layered microservices architecture:
 
 Deployment targets: Docker Compose (single-node dev), Docker Swarm (multi-node production), with Kubernetes as the target for GovStack/SCS deployment.
 
-GPU configurations: NVIDIA T4 (16GB VRAM) and RTX 6000 ADA (24GB VRAM), with heavy contention between LLM, translation, embedding, and reranking services.
+GPU configurations: NVIDIA T4 (16GB VRAM) and RTX 6000 ADA (48GB VRAM), with heavy contention between LLM, translation, embedding, and reranking services.
 
 ---
 
@@ -303,7 +303,7 @@ Implements the strategy defined in issue #596.
 
 **Security**: Update Permissions-Policy and Feature-Policy headers in components/shared/lib/security-headers.js to allow microphone access.
 
-**GPU Budget**: faster-whisper large-v3 int8 requires approximately 1.5GB VRAM. On T4 (16GB), whisper shares GPU with LLM (loaded sequentially, not concurrent). On RTX6000 (24GB), whisper can run concurrently.
+**GPU Budget**: faster-whisper large-v3 int8 requires approximately 1.5GB VRAM. On T4 (16GB), whisper shares GPU with LLM (loaded sequentially, not concurrent). On RTX6000 (48GB), whisper can run concurrently.
 
 **Parent-child relationships**: #605 is parent of #596 (the strategy document).
 

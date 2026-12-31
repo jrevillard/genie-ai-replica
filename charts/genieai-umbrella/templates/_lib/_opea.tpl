@@ -237,8 +237,8 @@ Signature: {{ include "genieai-umbrella.corpusGraphName" . }}
 */}}
 {{- define "genieai-umbrella.corpusGraphName" -}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $dataprep := index ($opea.dataprep | default dict) "arangoGraphName" | default "GRAPH" -}}
-{{- $dataprep | toString -}}
+{{- $graph := index ($opea.dataprep | default dict) "arangoGraphName" | default "GRAPH" -}}
+{{- $graph | toString -}}
 {{- end -}}
 {{/*
 genieai-umbrella.opeaGate — the OPEA tier gate, returns the string

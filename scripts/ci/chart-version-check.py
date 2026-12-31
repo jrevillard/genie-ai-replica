@@ -921,9 +921,15 @@ def uncarried_line_message():
             "target branch, under origin's own name."
         )
     else:
+        # A fork pipeline that reaches the gate with the line missing is
+        # a DIRECT invocation: the job's runner aborts on a failed fetch
+        # before any gate runs (#3319), so the remedy here is the fetch
+        # itself — the one the job performs before the gate.
         carrier = (
-            "The gate reads it from the target project's copy — the job "
-            f"fetches it as {TARGET_LINE_REF} before the gate runs."
+            "The gate reads it from the target project's copy — the "
+            f"chart:lint job fetches it as {TARGET_LINE_REF} before the "
+            "gate runs (a failed fetch aborts the job before this gate; "
+            "a direct run must fetch it the same way)."
         )
     return (
         "CANNOT JUDGE: the release line is not carried by this checkout "
@@ -934,8 +940,9 @@ def uncarried_line_message():
         "A checkout that does not carry it cannot be judged here, and "
         "the job fails.\n"
         # The machine-readable trailer survives on this answer (#3199):
-        # it is the only exit-3 answer left, and it keeps the shape
-        # origin/main published — the gate needs the LINE, and it
+        # every exit-3 answer the GATE prints ends in this shape (the
+        # runner's fetch-failure abort exits 3 on stderr alone, before
+        # any gate runs, #3319) — the gate needs the LINE, and it
         # resolved none.
         "needs: line\nrelease-line: none"
     )

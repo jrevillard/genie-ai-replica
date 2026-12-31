@@ -839,7 +839,7 @@ flowchart TD
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | Main chat model (the shipped default — validated for guided JSON) |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` (the vLLM container's own served name — `docker-compose.yaml:2737`) | Main chat model (the shipped default — validated for guided JSON) |
 | `VLLM_MODEL_ID` | _(empty — filled from `VLLM_LLM_MODEL_ID` when set)_ | Used by dataprep for labeling & graph |
 | `VLLM_ENDPOINT` | `http://vllm:8000` | Main vLLM endpoint |
 | `VLLM_GPU_UTILIZATION` | `0.55` | GPU memory fraction |

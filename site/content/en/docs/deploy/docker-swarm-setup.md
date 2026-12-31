@@ -712,7 +712,7 @@ Key points:
   The answering tier (`agent-service`, `retrieval-service`) is CPU-only —
   it reaches vLLM/TEI over the network, it does not use the GPU. VRAM is shared between the 5 device-attached services;
   use `env.t4` / `env.rtx6000` to manage batch size and model length limits.
-  24 GB+ VRAM recommended.
+  16 GB (T4) / 48 GB (RTX 6000 ADA) VRAM recommended.
 - **AMD ROCm GPU nodes cannot receive devices from a stack deploy:**
   `docker stack deploy` ignores compose `devices:` — the short form is
   silently dropped and the long form is rejected

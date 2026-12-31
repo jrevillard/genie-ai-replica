@@ -651,7 +651,7 @@ flowchart TB
 #### GPU Configuration
 
 - **`env.t4`**: NVIDIA T4 (16GB VRAM) configuration
-- **`env.rtx6000`**: RTX 6000 ADA (24GB VRAM) configuration
+- **`env.rtx6000`**: RTX 6000 ADA (48GB VRAM) configuration
 
 Usage:
 ```bash

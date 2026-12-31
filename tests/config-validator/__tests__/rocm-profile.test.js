@@ -281,7 +281,7 @@ describe('ROCm (Strix Halo) GPU profile', () => {
       // asserts the same aggregate; what it cannot express is which pin
       // drifted, that a required pin is present at all, or that the tier's
       // sum fits the shared budget.
-      const result = validateHardwareProfile(STRIXHALO_FILE, PROFILE_NAME);
+      const result = validateHardwareProfile(STRIXHALO_FILE);
       expect(result.errors).toEqual([]);
       expect(result.warnings.filter((w) => w.includes('Unknown GPU parameter'))).toEqual([]);
     });
@@ -382,7 +382,7 @@ describe('ROCm (Strix Halo) GPU profile', () => {
       const file = mutatedProfile((content) =>
         content.replace(/^VLLM_MAX_MODEL_LEN=.*$/m, 'VLLM_MAX_MODEL_LEN=262144')
       );
-      const result = validateHardwareProfile(file, PROFILE_NAME);
+      const result = validateHardwareProfile(file);
       expect(result.errors.join('\n')).toContain('VLLM_MAX_MODEL_LEN');
       expect(result.errors.join('\n')).toContain('out of range');
       expect(gpuRangeViolations(parseGpuProfile(file).variables).join('\n')).toContain('VLLM_MAX_MODEL_LEN');
@@ -395,7 +395,11 @@ describe('ROCm (Strix Halo) GPU profile', () => {
 
     test('a pin outside the vocabulary is rejected', () => {
       const file = mutatedProfile((content) => `${content}\nVLLM_FUTURE_KNOB=1\n`);
-      const result = validateHardwareProfile(file, PROFILE_NAME);
+      const result = validateHardwareProfile(file);
+      // The label in the message is DERIVED from the profile suffix
+      // (parseGpuProfile), not caller-supplied: a caller can no longer
+      // hand a stale name into the gate output (#3334).
+      expect(result.warnings.join('\n')).toContain(PROFILE_NAME);
       expect(result.warnings.join('\n')).toContain("Unknown GPU parameter 'VLLM_FUTURE_KNOB'");
       expect(gpuRangeViolations(parseGpuProfile(file).variables).join('\n')).toContain('VLLM_FUTURE_KNOB');
     });

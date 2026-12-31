@@ -147,13 +147,15 @@ function parseGpuProfile(profilePath) {
 
 /**
  * Validate GPU profile values fall within valid ranges.
+ * The human-readable profile name is DERIVED from the profile path
+ * (parseGpuProfile), never caller-supplied: a hand-passed label can
+ * drift from the derivation and print a stale figure in gate output (#3334).
  *
  * @param {string} profilePath - Path to the GPU profile file
- * @param {string} profileName - Human-readable profile name
  * @returns {{ errors: string[], warnings: string[], variables: Array }}
  */
-function validateHardwareProfile(profilePath, profileName) {
-  const { variables } = parseGpuProfile(profilePath);
+function validateHardwareProfile(profilePath) {
+  const { variables, profileName } = parseGpuProfile(profilePath);
   const errors = [];
   const warnings = [];
 

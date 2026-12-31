@@ -261,6 +261,14 @@ def _scrubbed_env(env_extra=None):
     return env
 
 
+# The refspecs the merge-result fixtures fetch: the change's branch and
+# the target branch, both WHOLE (no depth bound).
+_CHANGE_AND_MAIN_REFSPECS = [
+    ("+refs/heads/change:refs/remotes/origin/change", None),
+    ("+refs/heads/main:refs/remotes/origin/main", None),
+]
+
+
 def _load_gate_module():
     """The gate as an importable module, for tests that count its git
     invocations (a subprocess cannot be counted from here). The module
@@ -1004,8 +1012,8 @@ def test_an_mr_of_a_branch_whose_own_tip_is_a_merge_commit_judges_the_branchs_co
 
     The checkout here is the branch tip itself (the squash/rebase shape:
     no merge result is minted). The merge result must be identified by its
-    first parent EQUALING the target branch tip, and any other shape falls
-    back to HEAD — the branch's own commits."""
+    first parent lying ON the target branch line, and any other shape
+    falls back to HEAD — the branch's own commits."""
     repo = tmp_path / "branch-tip-merge-commit"
     repo.mkdir()
     _init_repo(repo)
@@ -1017,11 +1025,11 @@ def test_an_mr_of_a_branch_whose_own_tip_is_a_merge_commit_judges_the_branchs_co
         )
     fork = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-b", "change")
-    value += 1
-    _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "the branch's unbumped chart change",
-         date="2026-12-10T10:00:00 +0000")
+    version, value = _commit_step(
+        repo, CHART_NOBUMP, version, value,
+        "the branch's unbumped chart change",
+        date="2026-12-10T10:00:00 +0000",
+    )
     # main moves on AFTER the fork, and the branch merges it in — the tip
     # becomes a merge commit whose second parent is main's OLD tip.
     _git(repo, "checkout", "-q", "main")
@@ -1069,10 +1077,7 @@ def test_a_merge_result_reads_the_release_line_the_job_fetched(tmp_path):
         tmp_path,
         "stale-merge-result-checkout",
         source,
-        [
-            ("+refs/heads/change:refs/remotes/origin/change", None),
-            ("+refs/heads/main:refs/remotes/origin/main", None),
-        ],
+        _CHANGE_AND_MAIN_REFSPECS,
         detach=pre_bump,
     )
     _merge_result_checkout(checkout, "refs/remotes/origin/change")
@@ -1103,22 +1108,16 @@ def test_a_fresh_merge_result_with_the_fetched_line_still_passes_its_own_bump(
     # The branch takes main in BEFORE its own bump, so the merge result
     # (a descendant of main's tip) merges cleanly over it.
     _git(source, "merge", "-q", "--no-ff", "-m", "merge main into change", "main")
-    value += 1
-    _write(source, f"{CHART}/values.yaml", f"a: {value}\n")
-    _write(source, f"{CHART}/Chart.yaml",
-           "name: genieai-umbrella\nversion: 0.2.3\n")
-    _git(source, "add", "-A")
-    _git(source, "commit", "-qm", "the branch's own chart bump",
-         date="2026-12-10T10:00:00 +0000")
+    _, value = _commit_step(
+        source, CHART_BUMP, 2, value, "the branch's own chart bump",
+        date="2026-12-10T10:00:00 +0000",
+    )
     _git(source, "update-ref", "refs/remotes/origin/change", "change")
     checkout = _shallow_checkout(
         tmp_path,
         "fresh-merge-result-fetched-line-checkout",
         source,
-        [
-            ("+refs/heads/change:refs/remotes/origin/change", None),
-            ("+refs/heads/main:refs/remotes/origin/main", None),
-        ],
+        _CHANGE_AND_MAIN_REFSPECS,
         detach="refs/remotes/origin/main",
     )
     _merge_result_checkout(checkout, "refs/remotes/origin/change")
@@ -1232,10 +1231,7 @@ def test_a_same_project_merge_result_reads_the_fresh_target_tip(tmp_path):
         tmp_path,
         "same-project-stale-checkout",
         source,
-        [
-            ("+refs/heads/change:refs/remotes/origin/change", None),
-            ("+refs/heads/main:refs/remotes/origin/main", None),
-        ],
+        _CHANGE_AND_MAIN_REFSPECS,
         detach=minted_tip,
     )
     _merge_result_checkout(checkout, "refs/remotes/origin/change")

@@ -1111,16 +1111,11 @@ def chart_commits():
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head_is_merge = rc == 0 and bool(tip)
         target_tip = target_branch_tip()
-        merged_result = False
-        if head_is_merge:
-            if target_tip is None:
-                merged_result = True
-            else:
-                rc, first = git("rev-parse", "--verify", "HEAD^1")
-                merged_result = (
-                    rc == 0 and bool(first)
-                    and is_ancestor(first.strip(), target_tip)
-                )
+        # HEAD^2 resolving proves HEAD is a merge commit, so HEAD^1 always
+        # resolves here; is_ancestor takes the rev directly.
+        merged_result = head_is_merge and (
+            target_tip is None or is_ancestor("HEAD^1", target_tip)
+        )
         head = tip if merged_result else "HEAD"
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain

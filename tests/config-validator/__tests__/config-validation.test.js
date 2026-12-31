@@ -327,7 +327,7 @@ describe('Configuration Validation Suite', () => {
   // --- AC #4 (extended): GPU profile parameters within valid ranges ---
   describe('AC4: GPU profile parameter validation', () => {
     test('T4 profile values are within valid ranges', () => {
-      const result = validateHardwareProfile(T4_FILE, 'T4 (16GB VRAM)');
+      const result = validateHardwareProfile(T4_FILE);
       expect(result.errors).toEqual([]);
     });
 
@@ -340,7 +340,7 @@ describe('Configuration Validation Suite', () => {
     });
 
     test('RTX6000 profile values are within valid ranges', () => {
-      const result = validateHardwareProfile(RTX6000_FILE, parseGpuProfile(RTX6000_FILE).profileName);
+      const result = validateHardwareProfile(RTX6000_FILE);
       expect(result.errors).toEqual([]);
     });
 
@@ -349,7 +349,7 @@ describe('Configuration Validation Suite', () => {
     });
 
     test('StrixHalo profile values are within valid ranges, no unknown-parameter warnings', () => {
-      const result = validateHardwareProfile(STRIXHALO_FILE, 'STRIX HALO (iGPU unified memory)');
+      const result = validateHardwareProfile(STRIXHALO_FILE);
       expect(result.errors).toEqual([]);
       expect(result.warnings.filter((w) => w.includes('Unknown GPU parameter'))).toEqual([]);
     });
@@ -365,7 +365,7 @@ describe('Configuration Validation Suite', () => {
       const endpoint = parsed.variables.find((v) => v.name === 'EMBEDDING_VLLM_ENDPOINT');
       expect(endpoint).toBeDefined();
       expect(endpoint.value).toBe('http://vllm-embedding:8000');
-      const result = validateHardwareProfile(STRIXHALO_FILE, 'STRIX HALO (iGPU unified memory)');
+      const result = validateHardwareProfile(STRIXHALO_FILE);
       expect(result.warnings.filter((w) => w.includes('Unknown GPU parameter'))).toEqual([]);
       expect(result.errors).toEqual([]);
     });

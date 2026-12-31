@@ -686,7 +686,6 @@ This profile has room for high-quality models across all roles. These GPUs suppo
 
 ```bash
 # Enterprise Configuration (Recommended) — example values for the 7B model.
-# The shipped defaults are VLLM_GPU_UTILIZATION=0.55 and VLLM_DTYPE=half.
 VLLM_LLM_MODEL_ID=Qwen/Qwen2.5-7B-Instruct
 VLLM_GPU_UTILIZATION=0.6
 VLLM_MAX_MODEL_LEN=65536
@@ -839,7 +838,7 @@ flowchart TD
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` (the vLLM container's own served name — `docker-compose.yaml:2737`) | Main chat model (the shipped default — validated for guided JSON) |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` (the vLLM container's own default) | Main chat model (the shipped default — validated for guided JSON) |
 | `VLLM_MODEL_ID` | _(empty — filled from `VLLM_LLM_MODEL_ID` when set)_ | Used by dataprep for labeling & graph |
 | `VLLM_ENDPOINT` | `http://vllm:8000` | Main vLLM endpoint |
 | `VLLM_GPU_UTILIZATION` | `0.55` | GPU memory fraction |

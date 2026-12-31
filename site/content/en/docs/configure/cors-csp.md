@@ -28,9 +28,9 @@ boundary between the SPA and the API gateway.
 
 | Variable | Set in | Where it is consumed | Purpose |
 |---|---|---|---|
-| `NGINX_PUBLIC_DOMAIN` | `.env` | nginx redirects + frontend `Host` header (`default.conf.template:274, 297`), Keycloak `redirect_uri` / `KC_HOSTNAME`, Grafana `GF_SERVER_ROOT_URL`, backend `KEYCLOAK_URL` | Hostname every redirect + OIDC issuer URL is derived from |
+| `NGINX_PUBLIC_DOMAIN` | `.env` | nginx redirects + frontend `Host` header (`api-gateway-solution/nginx/conf/default.conf.template:274, 297`), Keycloak `redirect_uri` / `KC_HOSTNAME`, Grafana `GF_SERVER_ROOT_URL`, backend `KEYCLOAK_URL` | Hostname every redirect + OIDC issuer URL is derived from |
 | `CORS_ALLOWED_ORIGINS` | `.env` | Backend `cors` middleware (`components/gov-chat-backend/src/host/main.js:129`) | Comma-separated allow-list enforced by the backend `cors` middleware (with `/regex/` syntax — see [CORS_ALLOWED_ORIGINS](#cors_allowed_origins)) |
-| `CSP_CONNECT_SRC` | `.env` | nginx `location /` (`default.conf.template:264`), nginx named location `@frontend_spa` (`default.conf.template:288`), backend Helmet `contentSecurityPolicy` (`components/gov-chat-backend/src/host/main.js:107`) | CSP `connect-src` directive emitted by nginx for the frontend HTML responses **and** by the backend Helmet middleware. Must mirror `VUE_APP_CSP_CONNECT_SRC` (frontend dev-server CSP — `components/gov-chat-frontend/vue.config.js:5`) |
+| `CSP_CONNECT_SRC` | `.env` | nginx `location /` (`api-gateway-solution/nginx/conf/default.conf.template:264`), nginx named location `@frontend_spa` (`api-gateway-solution/nginx/conf/default.conf.template:288`), backend Helmet `contentSecurityPolicy` (`components/gov-chat-backend/src/host/main.js:107`) | CSP `connect-src` directive emitted by nginx for the frontend HTML responses **and** by the backend Helmet middleware. Must mirror `VUE_APP_CSP_CONNECT_SRC` (frontend dev-server CSP — `components/gov-chat-frontend/vue.config.js:5`) |
 | `VUE_APP_CSP_CONNECT_SRC` | `.env` | Frontend dev-server CSP (`vue.config.js:5`) and `DefinePlugin` injection (`vue.config.js:63`) | Build-time `connect-src` for the local dev server and the runtime Vue bundle. Same value as `CSP_CONNECT_SRC` (different stage: build-time vs. runtime). |
 
 The other nginx locations each handle CSP **independently of `CSP_CONNECT_SRC`** —
@@ -39,11 +39,11 @@ needs its own because it embeds WebSocket traffic):
 
 | nginx `location` | CSP source | Header value (high-level) |
 |---|---|---|
-| `/api/queries/stream` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`default.conf.template:148`) |
-| `/api/` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`default.conf.template:205`) |
-| `/api-docs` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`default.conf.template:222`) |
-| `/grafana/` | parameterized via `${NGINX_PUBLIC_DOMAIN}` + `${NGINX_HTTPS_PORT}` | `default-src 'self'; connect-src 'self' wss://${NGINX_PUBLIC_DOMAIN}:${NGINX_HTTPS_PORT} https://${NGINX_PUBLIC_DOMAIN}:${NGINX_HTTPS_PORT}; ...` (`default.conf.template:253`) |
-| `/auth/` | **no CSP header emitted** | Only `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, HSTS, `Referrer-Policy`, `Permissions-Policy` are set (`default.conf.template:126-130`). nginx strips the upstream CSP as well (`api-gateway-solution/nginx/conf/hide-upstream-headers.inc:17`, inherited from the server-level include at `default.conf.template:54`), so the login surface is served with **no CSP at all** — Keycloak's own policy does not reach the browser. |
+| `/api/queries/stream` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`api-gateway-solution/nginx/conf/default.conf.template:148`) |
+| `/api/` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`api-gateway-solution/nginx/conf/default.conf.template:205`) |
+| `/api-docs` | hardcoded | `default-src 'none'; connect-src 'self'; ...` (`api-gateway-solution/nginx/conf/default.conf.template:222`) |
+| `/grafana/` | parameterized via `${NGINX_PUBLIC_DOMAIN}` + `${NGINX_HTTPS_PORT}` | `default-src 'self'; connect-src 'self' wss://${NGINX_PUBLIC_DOMAIN}:${NGINX_HTTPS_PORT} https://${NGINX_PUBLIC_DOMAIN}:${NGINX_HTTPS_PORT}; ...` (`api-gateway-solution/nginx/conf/default.conf.template:253`) |
+| `/auth/` | **no CSP header emitted** | Only `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, HSTS, `Referrer-Policy`, `Permissions-Policy` are set (`api-gateway-solution/nginx/conf/default.conf.template:126-130`). nginx strips the upstream CSP as well (`api-gateway-solution/nginx/conf/hide-upstream-headers.inc:17`, inherited from the server-level include at `api-gateway-solution/nginx/conf/default.conf.template:54`), so the login surface is served with **no CSP at all** — Keycloak's own policy does not reach the browser. |
 
 All three are required for a production deploy. Leaving any of them empty
 causes either CORS rejections (`CORS_ALLOWED_ORIGINS`), CSP console errors
@@ -74,8 +74,8 @@ flowchart LR
 
 The fully-qualified origin the SPA is served from. nginx uses it to build
 `Location:` headers on OIDC callbacks and the HTTP→HTTPS redirect
-(`default.conf.template:14`), and to set the upstream `Host` header passed to
-the frontend (`default.conf.template:274, 297`);
+(`api-gateway-solution/nginx/conf/default.conf.template:14`), and to set the upstream `Host` header passed to
+the frontend (`api-gateway-solution/nginx/conf/default.conf.template:274, 297`);
 Keycloak uses it for `redirect_uri` validation (`KC_HOSTNAME` +
 `KEYCLOAK_VALID_REDIRECT_URIS`); Grafana uses it for `GF_SERVER_ROOT_URL`.
 
@@ -116,7 +116,7 @@ CORS_ALLOWED_ORIGINS=https://genie.example.gov,https://admin.genie.example.gov
   significant (`https://genie.example.gov` ≠ `https://genie.example.gov/`).
 - This variable is **separate from nginx's CORS layer** — nginx uses
   `NGINX_PUBLIC_DOMAIN` as the single allowed origin at the TLS termination
-  point (`default.conf.template:144, 199`). They must agree in
+  point (`api-gateway-solution/nginx/conf/default.conf.template:144, 199`). They must agree in
   production, but each is configured and verified independently.
 
 ## `CSP_CONNECT_SRC`
@@ -144,12 +144,12 @@ CSP_CONNECT_SRC='self' https://genie.example.gov
   read from that variable, not `CSP_CONNECT_SRC` directly.
 - The `/grafana/` location emits its own CSP header built from
   `${NGINX_PUBLIC_DOMAIN}` + `${NGINX_HTTPS_PORT}` directly
-  (`default.conf.template:253`), **not** from `CSP_CONNECT_SRC` — ensure
+  (`api-gateway-solution/nginx/conf/default.conf.template:253`), **not** from `CSP_CONNECT_SRC` — ensure
   `NGINX_PUBLIC_DOMAIN` and `NGINX_HTTPS_PORT` are set so Grafana's OIDC
   redirect to Keycloak is allowed.
 - The `/auth/` location emits **no CSP header at all**, and nginx strips the
   upstream one (`api-gateway-solution/nginx/conf/hide-upstream-headers.inc:17`)
-  — the login surface is served without a CSP (`default.conf.template:126-130`).
+  — the login surface is served without a CSP (`api-gateway-solution/nginx/conf/default.conf.template:126-130`).
 
 ## Verify it worked
 
@@ -200,8 +200,8 @@ curl -skI 'https://genie.example.gov/auth/realms/genie/protocol/openid-connect/a
 |---|---|---|
 | Browser console: `Cross-Origin Request Blocked: … 'Access-Control-Allow-Origin' header has a value that is not the requested origin.` | nginx sees a request whose `Origin` doesn't match `NGINX_PUBLIC_DOMAIN` | Add the origin to `CORS_ALLOWED_ORIGINS` (the **backend** layer) **and** confirm `NGINX_PUBLIC_DOMAIN` matches the host the browser actually hits (the **nginx** layer). Both must agree. |
 | Browser console: `Refused to connect to 'https://…' because it violates the following Content Security Policy directive: "connect-src 'self' …"`. | The public domain is missing from `CSP_CONNECT_SRC` (or the wrong one is set) | Set `CSP_CONNECT_SRC='self' https://<NGINX_PUBLIC_DOMAIN>` in `.env`, redeploy the backend **and** the frontend, then restart the affected containers so nginx re-templates the config (`api-gateway-solution/nginx/conf/default.conf.template:264, 288`). |
-| Browser console: `Refused to connect to 'wss://…'` (Grafana only). | `/grafana/` uses its own parameterized CSP that depends on `NGINX_PUBLIC_DOMAIN` + `NGINX_HTTPS_PORT` (`default.conf.template:253`) | Confirm both variables are set; `wss://<NGINX_PUBLIC_DOMAIN>:<NGINX_HTTPS_PORT>` must resolve to the public FQDN on the HTTPS port. |
-| Chat streams the first chunk, then the browser silently stops. | `CSP_CONNECT_SRC` is missing the public domain; the SSE response at `/api/queries/stream` is blocked by the browser (`default.conf.template:148` enforces `connect-src 'self'`) | Same fix as the generic CSP case — include the public origin. |
+| Browser console: `Refused to connect to 'wss://…'` (Grafana only). | `/grafana/` uses its own parameterized CSP that depends on `NGINX_PUBLIC_DOMAIN` + `NGINX_HTTPS_PORT` (`api-gateway-solution/nginx/conf/default.conf.template:253`) | Confirm both variables are set; `wss://<NGINX_PUBLIC_DOMAIN>:<NGINX_HTTPS_PORT>` must resolve to the public FQDN on the HTTPS port. |
+| Chat streams the first chunk, then the browser silently stops. | `CSP_CONNECT_SRC` is missing the public domain; the SSE response at `/api/queries/stream` is blocked by the browser (`api-gateway-solution/nginx/conf/default.conf.template:148` enforces `connect-src 'self'`) | Same fix as the generic CSP case — include the public origin. |
 | First Keycloak login attempt returns `invalid_redirect_uri`. | `NGINX_PUBLIC_DOMAIN` has a trailing slash, or `CORS_ALLOWED_ORIGINS` disagrees with it | Drop the trailing slash from `NGINX_PUBLIC_DOMAIN`; align `CORS_ALLOWED_ORIGINS` with the exact origin (no trailing slash). |
 | `curl` / Postman / server-to-server call works against the backend, but the browser fails. | The backend `cors` middleware allows requests with no `Origin` header (`components/gov-chat-backend/src/host/main.js:135-138`) but rejects unknown origins | This is the expected behaviour — the missing `Origin` is **not** the same as the browser case. Add the browser's origin to `CORS_ALLOWED_ORIGINS`. |
 | OIDC discovery returns `{"issuer":"http://localhost/..."}` in production. | `NGINX_PUBLIC_DOMAIN` was empty at deploy time, so all the issuer derivations (`KC_HOSTNAME`, `KEYCLOAK_URL`, `GF_SERVER_ROOT_URL`, etc.) defaulted to `localhost` | Set `NGINX_PUBLIC_DOMAIN` in `.env` and re-render the templates (Ansible: re-run `deploy.yml`; Compose: `docker compose up -d --force-recreate nginx keycloak`). |

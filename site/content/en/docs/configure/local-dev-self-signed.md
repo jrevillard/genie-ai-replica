@@ -7,6 +7,15 @@ persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-19
 section: "configure"
+pins:
+  - "api-gateway-solution/nginx/entrypoint.sh:52: generate_self_signed_cert() {"
+  - "api-gateway-solution/nginx/entrypoint.sh:89: VOLUME_CERT_PATH"
+  - "docker-compose.yaml:535: source: ./secrets/ssl"
+  - "docker-compose.yaml:943: NODE_TLS_REJECT_UNAUTHORIZED=$"
+  - "docker-compose.yaml:1174: NODE_TLS_REJECT_UNAUTHORIZED=$"
+  - "docker-compose.yaml:2448: NODE_TLS_REJECT_UNAUTHORIZED=$"
+  - "env:1220: Default: 1 (strict, production)"
+  - "env:2253: NODE_TLS_REJECT_UNAUTHORIZED=0"
 ---
 
 When you point a local GENIE.AI stack at a hostname other than `localhost`

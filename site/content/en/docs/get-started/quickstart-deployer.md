@@ -6,6 +6,10 @@ mode: tutorial
 persona: deployer
 owner: docs-stewards
 last_reviewed: 2026-09-19
+pins:
+  - "env:562: query embeds) select when"
+  - "configs/keycloak/genie-realm.yaml:8: verifyEmail: $(env:KEYCLOAK_VERIFY_EMAIL)"
+  - "configs/keycloak/genie-realm.yaml:18: smtpServer:"
 ---
 
 ## Goal

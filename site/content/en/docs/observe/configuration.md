@@ -8,6 +8,11 @@ mode: reference
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-11-17
+pins:
+  - "components/gov-chat-backend/src/host/tracing.js:18: const SERVICE_NAME = 'backend';"
+  - "deploy/ansible/templates/env.j2:232: OKF_INGEST_WORKER_REAP_GRACE_MS={{"
+  - "docker-compose.yaml:243: # ports:"
+  - "docker-compose.yaml:1980: gpu-models profile ONLY"
 ---
 
 The observability stack has **two layers** with different defaults. VictoriaLogs

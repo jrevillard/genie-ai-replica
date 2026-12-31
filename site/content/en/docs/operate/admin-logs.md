@@ -8,6 +8,15 @@ mode: how-to
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-19
+pins:
+  - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
+  - "components/shared/lib/logger.js:51: const buildTransports = () => ["
+  - "components/shared/lib/melt/victorialogs-client.js:144: VICTORIALOGS_TENANT_ID"
+  - "components/shared/lib/melt/victorialogs-client.js:520: _normalizeRows(rawRows) {"
+  - "docker-compose.yaml:580: image: certbot/certbot"
+  - "docker-compose.yaml:592: nginx:"
+  - "docker-compose.yaml:648: Port 8090 is internal only"
+  - "docker-compose.yaml:1834: pause path stays DARK"
 ---
 
 The **Logs tab** in the admin dashboard (reachable at

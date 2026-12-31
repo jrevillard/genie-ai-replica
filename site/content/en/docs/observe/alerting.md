@@ -8,6 +8,8 @@ mode: reference
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
+pins:
+  - "configs/otel/otel-collector-config.yaml:605: num_consumers: 10"
 ---
 
 Alerting is auto-provisioned alongside the dashboards, so a fresh deployment

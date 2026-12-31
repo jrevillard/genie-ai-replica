@@ -8,6 +8,13 @@ mode: explanation
 persona: developer
 owner: "docs-stewards"
 last_reviewed: 2026-12-24
+pins:
+  - "components/gov-chat-backend/src/adapters/keycloak/token-verifier.js:29: return service.verifyToken(token);"
+  - "components/gov-chat-backend/src/host/chat/translation-service.js:45: tighter HTTP deadline"
+  - "components/gov-chat-backend/src/host/main.js:191: const ROUTE_CONFIGS = ["
+  - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
+  - "components/shared/lib/logger.js:51: const buildTransports = () => ["
+  - "components/shared/lib/translation-timeout-knob.js:16: TRANSLATION_TIMEOUT_DEFAULT_MS"
 ---
 
 This document describes how the GENIE.AI components fit together — service

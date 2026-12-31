@@ -7,6 +7,9 @@ audience: developer, accessibility-auditor
 last_reviewed: 2026-09-18
 persona: developer
 owner: "docs-stewards"
+pins:
+  - "components/gov-chat-frontend/src/components/ds/Button.vue:6: tag === 'button' ? disabled : undefined"
+  - "components/gov-chat-frontend/src/components/ds/Modal.vue:4: aria-modal"
 ---
 
 > **For frontend developers wiring new components, and for accessibility

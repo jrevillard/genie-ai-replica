@@ -5605,6 +5605,14 @@ chart:lint:
     # The agent tier's gate below keeps its OWN list — the comment there
     # says why.
     CHART_SCHEMA_RENDER_PATHS: "/tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml"
+    # The four IMAGE-TAG renders (the block below): ONE variable, the
+    # same drift-proofing the schema list has. Its readers: the image-tag
+    # gate (the tag-composition rules), the two SCHEMA gates beside their
+    # list above — a duplicated mapping key or a field the API server
+    # rejects must not be invisible just because only a tag render
+    # carries it — and the agent tier's gate, which appends it to its OWN
+    # list (that list's scope rule stays its own — see there).
+    CHART_TAG_RENDER_PATHS: "/tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -6045,18 +6053,18 @@ chart:lint:
       --set imageTag=main --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=pydantic-ai --set agent.runtime.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
-    - python3 scripts/ci/image-tag-check.py /tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml
+    - python3 scripts/ci/image-tag-check.py $CHART_TAG_RENDER_PATHS
     - >-
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version $(cat charts/ci/kube-version) $CHART_SCHEMA_RENDER_PATHS
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version $(cat charts/ci/kube-version) $CHART_SCHEMA_RENDER_PATHS $CHART_TAG_RENDER_PATHS
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml $CHART_SCHEMA_RENDER_PATHS
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml $CHART_SCHEMA_RENDER_PATHS $CHART_TAG_RENDER_PATHS
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -6098,9 +6106,10 @@ chart:lint:
     # CARRIES the tier — the identity-assets render is a DIFFERENT chart
     # (one ConfigMap) and carries no tier at all, so the gate refuses it
     # and it can never be in this list. The four image-tag renders DO
-    # carry the tier and are read here, though the schema gates do not
-    # read them (a CI-COVERAGE decision, not a simplification of the
-    # lists). The branded render is read by the schema gates only: the
+    # carry the tier and ride this list through $CHART_TAG_RENDER_PATHS
+    # (one definition shared with the image-tag gate and the two schema
+    # gates — the schema list's comment above carries the coverage
+    # rationale). The branded render is read by the schema gates only: the
     # branding knob touches the frontend, so the tier shape it carries is
     # the base render's — nothing new for this gate to judge.
     - >-
@@ -6113,10 +6122,7 @@ chart:lint:
       /tmp/rendered-incluster-granite3.yaml
       /tmp/rendered-okf-incluster.yaml
       /tmp/rendered-opea-only.yaml
-      /tmp/rendered-tag-global.yaml
-      /tmp/rendered-tag-variant.yaml
-      /tmp/rendered-tag-pinned.yaml
-      /tmp/rendered-tag-mutable.yaml
+      $CHART_TAG_RENDER_PATHS
     # The schema types every boolean leaf of values.yaml so a wrongly-typed
     # knob fails with the operator's path instead of "wrong type for value;
     # expected bool". This check keeps the two lists from drifting.
@@ -6777,7 +6783,7 @@ chart:crd-validate:
     # from another project, or from a concurrent manual install run on
     # the other port, is never in the blast radius either.
     - kind delete cluster --name genieai-crd 2>/dev/null || true
-    - kind create cluster --name genieai-crd --config /tmp/kind-config.yaml --image kindest/node:v1.33.0 --wait 5m
+    - kind create cluster --name genieai-crd --config /tmp/kind-config.yaml --image kindest/node:v$(cat charts/ci/kube-version) --wait 5m
     - kind get kubeconfig --name genieai-crd > "$KUBECONFIG"
     - export KUBECONFIG
     # The CRDs only — the operators never need to be Ready, and waiting on
@@ -6939,7 +6945,7 @@ chart:install:
     # Purged only once the daemon address is known to be usable (see the
     # note in chart:crd-validate).
     - kind delete cluster --name genieai-install 2>/dev/null || true
-    - kind create cluster --name genieai-install --config /tmp/kind-config.yaml --image kindest/node:v1.33.0 --wait 5m
+    - kind create cluster --name genieai-install --config /tmp/kind-config.yaml --image kindest/node:v$(cat charts/ci/kube-version) --wait 5m
     # KUBECONFIG first, THEN anything that speaks to the cluster: the
     # variable points at a file nothing creates until this step, and
     # kubectl with a KUBECONFIG naming a missing file falls back to

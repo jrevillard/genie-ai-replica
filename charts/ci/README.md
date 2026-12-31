@@ -34,6 +34,14 @@ ships a newer k8s breaks every render in the pipeline for a reason that
 has nothing to do with the chart. The file holds the range's LOW bound
 (the CI validates against it; the laptop cluster runs the high bound).
 
+The kubeconform gate names the same file for its schema version
+(`-kubernetes-version`), so the manifests are checked against the
+Kubernetes version the chart is RENDERED against. The pin must name a
+version the schema store has PUBLISHED
+(`yannh/kubernetes-json-schema`): the gate runs with
+`-ignore-missing-schemas`, so an unpublished version makes it skip
+every resource instead of failing — a green gate that checked nothing.
+
 ## The GPU node host every CI render names
 
 `https://gpu.ci-render.local:444` — one value, in every job's render

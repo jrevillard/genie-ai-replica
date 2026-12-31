@@ -9,6 +9,14 @@ persona: deployer
 owner: "docs-stewards"
 aliases:
   - /docs/operations/health-checks/
+pins:
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:35: const PUBLIC_PATHS = ["
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:111: if (!token) {"
+  - "components/gov-chat-backend/src/host/http/routers/admin-routes.js:58: router.use(keycloakAuthMiddleware.requireAdmin);"
+  - "components/gov-chat-backend/src/host/http/routers/admin-routes.js:148: router.get('/system-health'"
+  - "components/gov-chat-backend/src/host/main.js:434: app.get('/api/health'"
+  - "components/gov-chat-backend/src/host/main.js:516: registerRoutes(app, services || {});"
+  - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
 ---
 
 > **For operators and load balancers.** GENIE.AI exposes two layered health

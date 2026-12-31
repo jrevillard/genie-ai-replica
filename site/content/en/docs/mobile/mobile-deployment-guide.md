@@ -7,6 +7,9 @@ mode: how-to
 persona: developer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
+pins:
+  - "docker-compose.yaml:1591: logging: *fluent-logging"
+  - "docker-compose.yaml:1653: 35 questions were dropped"
 ---
 
 ## Overview

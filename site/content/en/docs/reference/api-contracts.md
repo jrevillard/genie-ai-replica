@@ -8,6 +8,37 @@ owner: docs-stewards
 last_reviewed: 2026-12-24
 aliases:
   - /docs/backend/api-contracts-backend/
+pins:
+  - "api-gateway-solution/new-config/kong_config.json:560: rate-limiting"
+  - "components/document-repository/src/middlewares/keycloak-auth-middleware.js:192: const authorizeRole = (allowedRoles) => {"
+  - "components/gov-chat-backend/src/host/admin/database-operations-service.js:91: async backupDatabase() {"
+  - "components/gov-chat-backend/src/host/admin/database-operations-service.js:353: async optimizeDatabase() {"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:35: const PUBLIC_PATHS = ["
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:149: if (user.deleted === true) {"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:260: !roles.includes('admin')"
+  - "components/gov-chat-backend/src/host/http/routers/admin-routes.js:57: router.use(keycloakAuthMiddleware.authenticate);"
+  - "components/gov-chat-backend/src/host/http/routers/database-operations-routes.js:8: router.use(keycloakAuthMiddleware.authenticate);"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:24: fileSize: 10 * 1024 * 1024"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:91: 'User not found'"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:285: router.put('/', keycloakAuthMiddleware"
+  - "components/gov-chat-backend/src/host/identity/user-profile-service.js:179: customSettings exists"
+  - "components/gov-chat-backend/src/host/main.js:124: CORS configuration"
+  - "components/shared/lib/metrics-middleware.js:29: ENABLE_METRICS === 'false'"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:113: TOKEN_INVALID"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:142: PROVISIONING_FAILED"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:227: TOKEN_EXPIRED"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:234: TOKEN_INVALID"
+  - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:242: INTERNAL_ERROR"
+  - "components/gov-chat-backend/src/host/http/routers/query-routes.js:373: STREAMING_DISABLED"
+  - "components/gov-chat-backend/src/host/http/routers/query-routes.js:439: STREAM_ERROR"
+  - "components/gov-chat-backend/src/host/main.js:59: 'http', 'routers', '*.js'"
+  - "components/gov-chat-backend/src/host/main.js:199: file: 'chat-history-routes',"
+  - "components/gov-chat-backend/src/host/main.js:275: Block access to sensitive paths"
+  - "components/gov-chat-backend/src/host/main.js:276: app.use((req, res, next) => {"
+  - "components/gov-chat-backend/src/host/main.js:363: bodyParser.json"
+  - "components/gov-chat-backend/src/host/main.js:578: 404 handler"
+  - "components/gov-chat-backend/src/host/main.js:579: app.use((req, res) => {"
+  - "components/gov-chat-backend/src/host/weather/weather-service.js:206: CITY_NOT_FOUND"
 ---
 
 ## Purpose

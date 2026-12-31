@@ -8,6 +8,9 @@ mode: how-to
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-19
+pins:
+  - "components/gov-chat-backend/src/host/chat/query-service.js:1777: if (conversation) {"
+  - "docker-compose.yaml:1734: .env template documents the"
 ---
 
 This page lists the problems operators hit most often, the first place to look,

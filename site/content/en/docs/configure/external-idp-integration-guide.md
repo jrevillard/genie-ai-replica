@@ -9,6 +9,8 @@ mode: how-to
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
+pins:
+  - "components/shared/lib/keycloak-auth-service.js:28: JWKS_CACHE_TTL"
 ---
 
 This guide explains how to connect an external identity provider (Google, Microsoft Entra, generic OIDC, SAML) to GENIE.AI through Keycloak. Once configured, users can sign in via the external IdP without any GENIE.AI code or configuration changes — Keycloak brokers the entire flow and issues a standard OIDC token to GENIE.AI.

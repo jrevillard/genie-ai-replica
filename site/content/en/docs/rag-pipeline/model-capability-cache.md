@@ -9,6 +9,10 @@ persona: developer
 owner: "docs-stewards"
 aliases:
   - /docs/rag/model-capability-cache/
+pins:
+  - "genie-ai-overlay/core/model_cache.py:46: one attempt per window"
+  - "genie-ai-overlay/core/model_cache.py:56: float|None"
+  - "genie-ai-overlay/core/model_cache.py:69: _WARNED_MISSING_MODEL"
 ---
 
 > **For backend developers and operators.** The

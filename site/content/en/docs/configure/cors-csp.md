@@ -7,6 +7,29 @@ persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-19
 section: "configure"
+pins:
+  - "api-gateway-solution/nginx/conf/default.conf.template:126: location /auth/ {"
+  - "api-gateway-solution/nginx/conf/default.conf.template:14: return 301 https://"
+  - "api-gateway-solution/nginx/conf/default.conf.template:144: Access-Control-Allow-Origin"
+  - "api-gateway-solution/nginx/conf/default.conf.template:148: default-src 'none'; script-src 'self'; connect-src 'self'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:199: Access-Control-Allow-Origin"
+  - "api-gateway-solution/nginx/conf/default.conf.template:205: default-src 'none'; script-src 'self'; connect-src 'self'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:222: default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:253: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+  - "api-gateway-solution/nginx/conf/default.conf.template:264: connect-src ${CSP_CONNECT_SRC}"
+  - "api-gateway-solution/nginx/conf/default.conf.template:274: proxy_set_header Host ${NGINX_PUBLIC_DOMAIN};"
+  - "api-gateway-solution/nginx/conf/default.conf.template:288: connect-src ${CSP_CONNECT_SRC}"
+  - "api-gateway-solution/nginx/conf/default.conf.template:297: proxy_set_header Host ${NGINX_PUBLIC_DOMAIN};"
+  - "api-gateway-solution/nginx/conf/default.conf.template:54: include conf.d/hide-upstream-headers.inc;"
+  - "api-gateway-solution/nginx/conf/hide-upstream-headers.inc:17: proxy_hide_header Content-Security-Policy;"
+  - "components/gov-chat-backend/src/host/http/routers/query-routes.js:365: router.post('/stream'"
+  - "components/gov-chat-backend/src/host/main.js:107: const cspOptions = {"
+  - "components/gov-chat-backend/src/host/main.js:129: const corsOptions = {"
+  - "components/gov-chat-backend/src/host/main.js:135: if (!origin) {"
+  - "components/gov-chat-backend/src/host/main.js:146: new RegExp(allowedOrigin.slice(1, -1))"
+  - "components/gov-chat-backend/src/host/main.js:148: } catch (e) {"
+  - "components/gov-chat-frontend/src/services/chatbotService.js:116: function consumeSseStream("
+  - "components/gov-chat-frontend/vue.config.js:5: VUE_APP_CSP_CONNECT_SRC"
 ---
 
 ## Goal

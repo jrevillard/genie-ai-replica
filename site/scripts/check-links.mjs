@@ -153,8 +153,19 @@ function parseFrontMatter(text) {
 // closes with a bare fence of the same character.  A fence line that carries
 // an info string never closes a block, and a fence inside a blockquote still
 // opens a block — both matter for the headings we read below.
-const FENCE_LINE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
-const ATX_HEADING = /^\s*(?:>\s*)*(#{1,6})\s+(.*?)\s*$/;
+// The indent bound is CommonMark's: a fence or ATX heading is recognized at
+// 0-3 spaces of indentation at the top level, and a 4+-space indented line
+// opens an INDENTED CODE BLOCK rendered as literal text — not a fence, not a
+// heading (#3335).  Two flat-regex divergences from goldmark are accepted:
+// a FENCE indented past 3 spaces — at a list item's content column or as a
+// uniformly indented block — is missed, so its content is over-scanned as
+// prose, and a HEADING at such an indent is missed too, so a link to its
+// anchor would be reported broken.  Neither
+// shape lives in the tree, and both cost a link checker less than the fence
+// over-match they replace.  check-mermaid.mjs keeps any-indent on purpose
+// for the opposite reason — do not copy this bound there.
+const FENCE_LINE = /^ {0,3}(?:>\s*)*(`{3,}|~{3,})(.*)$/;
+const ATX_HEADING = /^ {0,3}(?:>\s*)*(#{1,6})\s+(.*?)\s*$/;
 
 /** Split a file into lines, flagging the ones that sit inside a code fence. */
 function scanLines(source) {

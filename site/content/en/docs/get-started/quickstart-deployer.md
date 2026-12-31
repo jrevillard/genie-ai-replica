@@ -36,7 +36,7 @@ to [Docker Swarm Setup](/docs/deploy/docker-swarm-setup/).
   |---|---|---|---|---|
   | Core stack only | **8 vCPU** | **16 GB** | — | ArangoDB + Keycloak + Postgres + Redis + Backend + Frontend + VictoriaLogs + OTel Collector |
   | + OPEA on same host (T4) | 8 vCPU | 16 GB | **T4 16 GB** | Single-GPU, dev/MVP workload |
-  | + OPEA on same host (RTX 6000) | 16 vCPU | 32 GB | **RTX 6000 24 GB** | Production single-node |
+  | + OPEA on same host (RTX 6000) | 16 vCPU | 32 GB | **RTX 6000 48 GB** | Production single-node |
   | + Observability profile | +2 vCPU | **+2 GB RAM, +10 GB disk** | — | Adds VictoriaMetrics, VictoriaTraces, tempo-proxy, Grafana |
 - **NVIDIA Container Toolkit** — required if any `--profile gpu-models`
   service runs on this host.

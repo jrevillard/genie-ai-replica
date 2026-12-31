@@ -81,7 +81,7 @@ const CONFIG = resolve(process.cwd(), optionValue('--config') ?? join(HERE, '..'
 // ---------------------------------------------------------------- front matter
 
 function parseFrontMatter(text) {
-  const fm = { aliases: [], pins: [], pinsLines: [] };
+  const fm = { aliases: [], pins: [] };
   if (!text.startsWith('---')) return fm;
   const end = text.indexOf('\n---', 3);
   if (end === -1) return fm;
@@ -90,9 +90,8 @@ function parseFrontMatter(text) {
   const block = text.slice(4, end);
   let inAliases = false;
   let inPins = false;
-  let lineNo = 1; // incremented to 2 by the first block line
-  for (const line of block.split('\n')) {
-    lineNo += 1;
+  for (const [i, line] of block.split('\n').entries()) {
+    const lineNo = i + 2;
     if (/^aliases:\s*$/.exec(line)) {
       inAliases = true;
       inPins = false;
@@ -115,8 +114,7 @@ function parseFrontMatter(text) {
     if (inPins) {
       const m = /^\s*-\s+(.+?)\s*$/.exec(line);
       if (m) {
-        fm.pins.push(m[1].replace(/^["']|["']$/g, ''));
-        fm.pinsLines.push(lineNo);
+        fm.pins.push({ text: m[1].replace(/^["']|["']$/g, ''), line: lineNo });
         continue;
       }
       if (line.trim() === '') continue;
@@ -324,7 +322,7 @@ for (const file of files) {
 
   // The lines a `pins:` block list occupies. The source-path scans must not
   // read a row as prose — the claims block is the row's one validator.
-  if (fm.pinsLines.length) pinsRowLines.set(file, new Set(fm.pinsLines));
+  if (Array.isArray(fm.pins) && fm.pins.length) pinsRowLines.set(file, new Set(fm.pins.map((p) => p.line)));
 }
 
 // ------------------------------------------------------------------ resolution
@@ -509,8 +507,12 @@ const PROJECT_WEB_PATH = 'international-telecommunications-union/genie-ai';
 const BLOB_LINK_PATH = new RegExp(`^.*${PROJECT_WEB_PATH}/-/blob/[^/]+/`);
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
+// The path families the scoped scan follows, as one regex fragment: the
+// SOURCE_PATH scan and the anchorless scan's skip rule must stay the same
+// list, so both are built from this one copy.
+const SOURCE_PATH_FAMILY_SRC = String.raw`(?:components/gov-chat-backend|components/shared/lib|shared/lib|src/(?:host|domain|adapters|ports))`;
 const SOURCE_PATH = new RegExp(
-  String.raw`((?:components/gov-chat-backend|components/shared/lib|shared/lib|src/(?:host|domain|adapters|ports))/[A-Za-z0-9_./@+~%-]+)(?:(${LINE_PIN.source}))?`,
+  String.raw`(${SOURCE_PATH_FAMILY_SRC}/[A-Za-z0-9_./@+~%-]+)(?:(${LINE_PIN.source}))?`,
   'g'
 );
 const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)(${LINE_PIN.source})`, 'g');
@@ -520,8 +522,7 @@ const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)(${LINE_PIN
 const ANCHORLESS_BLOB = new RegExp(`${PROJECT_WEB_PATH}/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%#-]+)`, 'g');
 // The paths the scoped SOURCE_PATH scan follows; it checks their existence
 // whether they carry a pin or not, so the anchorless scan skips them.
-const SOURCE_PATH_FAMILY =
-  /^(?:components\/gov-chat-backend|components\/shared\/lib|shared\/lib|src\/(?:host|domain|adapters|ports))\//;
+const SOURCE_PATH_FAMILY = new RegExp(String.raw`^${SOURCE_PATH_FAMILY_SRC}/`);
 const statCache = new Map();
 const lineCountCache = new Map();
 
@@ -558,6 +559,14 @@ const fileTextCache = new Map();
 function fileText(file) {
   if (!fileTextCache.has(file)) fileTextCache.set(file, readFileSync(file, 'utf8'));
   return fileTextCache.get(file);
+}
+
+const fileLinesCache = new Map();
+
+/** The file's lines, split once — a pinned file is read line-wise per claim. */
+function fileLines(file) {
+  if (!fileLinesCache.has(file)) fileLinesCache.set(file, fileText(file).split('\n'));
+  return fileLinesCache.get(file);
 }
 
 function lineCount(file) {
@@ -655,9 +664,9 @@ function checkSourcePaths(file, lineNo, text) {
     if (SOURCE_PATH_FAMILY.test(path)) continue;
     if (path.includes('...') || path.includes('node_modules')) continue;
     if (!ROOT_ENTRIES.has(path.split('/')[0])) continue;
-    if (!sourceStat(join(REPO_ROOT, path))) {
-      report(path, 'does not exist in the repository tree');
-    }
+    // With no pin spec the shared entry reports exactly the one claim this
+    // shape makes: the file exists (a directory target is silently fine).
+    checkSourcePath(report, path, join(REPO_ROOT, path), undefined);
   }
 }
 
@@ -859,9 +868,9 @@ const pinClaims = [];
 
 for (const file of files) {
   const fm = pages.get(file).fm;
-  const rows = Array.isArray(fm.pins) ? fm.pins : fm.pins ? [fm.pins] : [];
-  for (const [index, row] of rows.entries()) {
-    const claim = { file: rel(file), line: fm.pinsLines[index] ?? null, path: row, reason: null };
+  const rows = Array.isArray(fm.pins) ? fm.pins : fm.pins ? [{ text: String(fm.pins), line: null }] : [];
+  for (const { text: row, line } of rows) {
+    const claim = { file: rel(file), line: line ?? null, path: row, reason: null };
     const m = PIN_CLAIM_ROW.exec(row);
     if (!m) {
       claim.reason = 'pin claims are a front-matter block list; each row must read "path:line: expected substring"';
@@ -872,17 +881,19 @@ for (const file of files) {
     const lineNo = Number(m[2]);
     const expected = m[3];
     claim.path = `${raw}:${lineNo}`;
+    // Existence and range are the source-path scan's ladder — delegate to it
+    // so the two can never disagree — and add only the content check.
     const full = join(REPO_ROOT, raw);
-    const stat = sourceStat(full);
-    if (!stat) claim.reason = `${raw} does not exist in the repository tree`;
-    else if (stat.isDirectory()) claim.reason = `${raw} is a directory — a claim names a line of a file`;
-    else {
-      const max = lineCount(full);
-      if (lineNo < 1) claim.reason = `line ${lineNo} is before the start of ${raw}`;
-      else if (lineNo > max) claim.reason = `line ${lineNo} is past the end of ${raw} (${max} lines)`;
-      else if (!fileText(full).split('\n')[lineNo - 1].includes(expected))
-        claim.reason = `line ${lineNo} does not contain ${JSON.stringify(expected)} — the pin needs re-checking`;
-    }
+    checkSourcePath(
+      (_path, reason) => {
+        claim.reason = reason;
+      },
+      raw,
+      full,
+      `:${lineNo}`
+    );
+    if (!claim.reason && !fileLines(full)[lineNo - 1].includes(expected))
+      claim.reason = `line ${lineNo} does not contain ${JSON.stringify(expected)} — the pin needs re-checking`;
     if (claim.reason) pinClaims.push(claim);
   }
 }

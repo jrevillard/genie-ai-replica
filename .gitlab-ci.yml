@@ -270,6 +270,39 @@ workflow:
   # be thrown away (the default on_success would).
   when: always
 
+# Shared retry policies, consumed via YAML aliases (the same idiom as
+# .npm_download_cache above). GitLab 19.1 reclassified some failure reasons
+# (docs.gitlab.com/ci/yaml/#retrywhen): runner_external_dependency_failure and
+# runner_interrupted split out of runner_system_failure;
+# runner_configuration_error split out of script_failure. The old reasons stay
+# listed: 19.1+ still emits them for the failures that did not move.
+#
+# Scoping: the chart jobs' lists carried script_failure AND
+# runner_system_failure pre-19.1, so .chart_retry takes all three splits
+# (exact restoration). The e2e bases never carried script_failure, so
+# .e2e_retry deliberately skips runner_configuration_error — retrying
+# deterministic configuration errors would be new behavior, not restoration.
+.e2e_retry: &e2e_retry
+  max: 2
+  when:
+    - runner_system_failure
+    - runner_external_dependency_failure
+    - runner_interrupted
+    - unknown_failure
+
+.chart_retry: &chart_retry
+  max: 1
+  when:
+    - runner_system_failure
+    - runner_external_dependency_failure
+    - runner_interrupted
+    - stuck_pending_with_matching_runners
+    - stuck_pending_no_matching_runners
+    - no_updates_running
+    - no_updates_canceling
+    - script_failure
+    - runner_configuration_error
+
 .node_base:
   # node:22-alpine: Node 20 reached EOL (2026-04-30) and a stale cached
   # node:20 image older than 20.19 ran every node job below ESLint 10's
@@ -374,15 +407,7 @@ workflow:
   allow_failure: false
   # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   timeout: 30m
-  retry:
-    max: 2
-    when:
-      - runner_system_failure
-      # GitLab 19.1 split these out of runner_system_failure; runner_configuration_error
-      # (split out of script_failure) is deliberately NOT retried here
-      - runner_external_dependency_failure
-      - runner_interrupted
-      - unknown_failure
+  retry: *e2e_retry
   before_script:
     # bash: check-runtime.sh is a bash script — docker:24 ships only sh
     # (verified: `command -v bash` empty in the image); without this the
@@ -547,15 +572,7 @@ workflow:
   allow_failure: false
   # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   timeout: 30m
-  retry:
-    max: 2
-    when:
-      - runner_system_failure
-      # GitLab 19.1 split these out of runner_system_failure; runner_configuration_error
-      # (split out of script_failure) is deliberately NOT retried here
-      - runner_external_dependency_failure
-      - runner_interrupted
-      - unknown_failure
+  retry: *e2e_retry
   variables:
     PLAYWRIGHT_BROWSERS_PATH: "$CI_PROJECT_DIR/.cache/ms-playwright"
   cache:
@@ -6283,20 +6300,7 @@ chart:contract:
   # capacity, not daemon mutual exclusion: crd-validate drives its own
   # in-container daemon while this job drives the runner's shared one.
   resource_group: chart-dind
-  retry:
-    max: 1
-    when:
-      - runner_system_failure
-      # GitLab 19.1 split these out of runner_system_failure
-      - runner_external_dependency_failure
-      - runner_interrupted
-      - stuck_pending_with_matching_runners
-      - stuck_pending_no_matching_runners
-      - no_updates_running
-      - no_updates_canceling
-      - script_failure
-      # GitLab 19.1 split this out of script_failure
-      - runner_configuration_error
+  retry: *chart_retry
   interruptible: true
   before_script:
     # python3 + py3-yaml: the config-extraction step below parses the
@@ -6512,20 +6516,7 @@ chart:parity:
   # machine and fails on another.
   image: dtzar/helm-kubectl:4.3.0
   stage: test
-  retry:
-    max: 1
-    when:
-      - runner_system_failure
-      # GitLab 19.1 split these out of runner_system_failure
-      - runner_external_dependency_failure
-      - runner_interrupted
-      - stuck_pending_with_matching_runners
-      - stuck_pending_no_matching_runners
-      - no_updates_running
-      - no_updates_canceling
-      - script_failure
-      # GitLab 19.1 split this out of script_failure
-      - runner_configuration_error
+  retry: *chart_retry
   interruptible: true
   before_script:
     # The image carries helm, kubectl, curl and bash; only python3 +
@@ -6758,20 +6749,7 @@ chart:crd-validate:
   allow_failure: false
   variables:
     KUBECONFIG: /tmp/kubeconfig
-  retry:
-    max: 1
-    when:
-      - runner_system_failure
-      # GitLab 19.1 split these out of runner_system_failure
-      - runner_external_dependency_failure
-      - runner_interrupted
-      - stuck_pending_with_matching_runners
-      - stuck_pending_no_matching_runners
-      - no_updates_running
-      - no_updates_canceling
-      - script_failure
-      # GitLab 19.1 split this out of script_failure
-      - runner_configuration_error
+  retry: *chart_retry
   interruptible: true
   before_script:
     - apk add --no-cache bash curl python3 py3-yaml
@@ -6903,20 +6881,7 @@ chart:install:
   # socket (promote:* pattern). The image is only used as the docker CLI.
   variables:
     KUBECONFIG: /tmp/kubeconfig
-  retry:
-    max: 1
-    when:
-      - runner_system_failure
-      # GitLab 19.1 split these out of runner_system_failure
-      - runner_external_dependency_failure
-      - runner_interrupted
-      - stuck_pending_with_matching_runners
-      - stuck_pending_no_matching_runners
-      - no_updates_running
-      - no_updates_canceling
-      - script_failure
-      # GitLab 19.1 split this out of script_failure
-      - runner_configuration_error
+  retry: *chart_retry
   interruptible: true
   before_script:
     # python3 + py3-yaml: the operator Secrets below are DERIVED from the

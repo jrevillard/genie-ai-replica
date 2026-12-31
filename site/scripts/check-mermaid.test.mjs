@@ -166,16 +166,21 @@ test('collects fences whose info string starts with mermaid', () => {
   assert.match(r.out, /Unclosed node label/);
 });
 
-test('ignores a fence indented into an indented code block', () => {
-  // CommonMark bounds a fence's indentation to 3 spaces: 4+ spaces is an
-  // indented code block that goldmark renders as literal text — no diagram
-  // renders, so an illustrative syntax error in there must not fail CI.
+test('validates a mermaid fence indented in a list item', () => {
+  // A fence at a list item's content column is a real fence per CommonMark
+  // (its RAW indent exceeds 3 spaces because the list marker owns some of
+  // them), and goldmark renders a live diagram there — the guard must
+  // validate it even though a flat line scan cannot know the list context.
+  // The deliberate cost: a top-level fence indented 4+ spaces renders as
+  // literal text yet is also collected, so a deliberately-broken sample in
+  // that shape false-fails CI — loud beats silent for this gate.
   const root = fixture();
   const body = ['1. Step', '', '    ```mermaid', '    flowchart TD', '        A[unclosed --> B', '    ```', ''];
   write(root, 'docs/operate/page.md', body.join('\n'));
   const r = run(root);
-  assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /0 mermaid block/);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /docs\/operate\/page\.md:3/);
+  assert.match(r.out, /Unclosed node label/);
 });
 
 test('reports a swallowed fence once, not twice', () => {

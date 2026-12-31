@@ -47,15 +47,19 @@ mermaid.initialize({ startOnLoad: false });
 
 // -------------------------------------------------------------- fence scanner
 
-// Fence semantics shared with check-links.mjs — a fence line opens a block
+// Fence semantics shared with check-links.mjs: a fence line opens a block
 // when no block is open, and closes it only when bare (no info string) with
-// the same fence character and at least the same length — with two
-// deliberate differences: the indentation is bounded to the 3 spaces
-// CommonMark allows (a deeper fence is an indented code block that goldmark
-// renders as literal text), and a blockquote-prefixed fence line (`> ````…`)
-// is NOT matched — the flat line scan cannot model goldmark's blockquote
-// continuation, and no blockquote fence exists in the tree.
-const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// the same fence character and at least the same length, at ANY indentation.
+// Any-indent is deliberate: a fence at a list item's content column is a
+// real fence per CommonMark even though its raw indent exceeds 3 spaces,
+// and a flat line scan cannot know the list context — so the indent is
+// unbounded, and the accepted cost is that a top-level fence indented 4+
+// spaces (which goldmark renders as literal text) is also collected and
+// validated: a broken sample in that shape false-fails CI, and loud beats
+// silent for this gate. A blockquote-prefixed fence line (`> ````…`) is NOT
+// matched — the flat scan cannot model goldmark's blockquote continuation,
+// and no blockquote fence exists in the tree.
+const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 /** Collect the mermaid blocks of one file: `{ code, line }` per block, the
  *  line of the opening ```mermaid fence. The language is the FIRST token of
@@ -130,8 +134,10 @@ for (const file of files) {
       continue;
     }
     // The swallowed report already owns an outer block whose code contains
-    // a nested ```mermaid fence — parsing it would double-report one
-    // authoring mistake.
+    // a nested ```mermaid fence — parsing that block reports the swallowed
+    // mistake again (possibly with a different message) and buries a
+    // DISTINCT error in the same block until the next run. The gate still
+    // fails and the distinct error is never silent, only deferred.
     if (block.hasSwallowed) continue;
     try {
       await mermaid.parse(block.code);

@@ -263,7 +263,7 @@ When `ignore_tool_usage=False` (function calling supported), LangChain uses the 
 
 When `ignore_tool_usage=True` (no function calling), LangChain parses raw JSON from the model's text output. Small models return malformed types — dicts, arrays, or nested objects — which crash when added to Python sets.
 
-The OPEA code sets `ignore_tool_usage=True` when using vLLM (line 173 of `arangodb.py`), because vLLM's OpenAI-compatible API does not advertise function calling support in a way LangChain detects. **This means graph extraction relies entirely on the model's ability to return correct raw JSON.**
+The OPEA code sets `ignore_tool_usage=True` when using vLLM (the setting lives in the vendored `llm_transformer`, not in this repository), because vLLM's OpenAI-compatible API does not advertise function calling support in a way LangChain detects. **This means graph extraction relies entirely on the model's ability to return correct raw JSON.**
 
 #### Important: Graph Extraction Shares the Main vLLM
 
@@ -837,12 +837,12 @@ flowchart TD
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | Main chat model (recommended: `ibm-granite/granite-4.1-8b`) |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | Main chat model (the shipped default — validated for guided JSON) |
 | `VLLM_MODEL_ID` | (alias of above) | Used by dataprep for labeling & graph |
 | `VLLM_ENDPOINT` | `http://vllm:8000` | Main vLLM endpoint |
-| `VLLM_GPU_UTILIZATION` | `0.6` | GPU memory fraction |
+| `VLLM_GPU_UTILIZATION` | `0.55` | GPU memory fraction |
 | `VLLM_MAX_MODEL_LEN` | `65536` | Max context window |
-| `VLLM_DTYPE` | `auto` | Weight precision (half/auto/bfloat16) |
+| `VLLM_DTYPE` | `half` | Weight precision (half/auto/bfloat16) |
 
 ### Translation (Role 4)
 

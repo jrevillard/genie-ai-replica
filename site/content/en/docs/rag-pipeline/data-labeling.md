@@ -67,8 +67,8 @@ Stages 4-6 run inside the dataprep service
 | `DATAPREP_MAX_CONCURRENT_BATCHES` | 20 | Concurrent in-flight batches — the labelling and context-generation phases each cap their own at this many; the graph phase shares one module-level gate sized by it across every ingest. |
 | `CONTEXTUAL_LABEL_RAW` | `true` | Decouple labelling from context: label the raw chunk, embed the contextualised text. |
 | `CONTEXTUAL_RETRIEVAL_ENABLED` | `true` | Generate the per-chunk (or per-doc) context prefix. |
-| `CONTEXTUAL_STRATEGY` | `doc_level` (docker-compose) / `per_chunk` (env template & code default) | `per_chunk` (Anthropic recipe) or `doc_level` (N× cheaper). docker-compose runtime default is `doc_level`; the env template and the in-code default are `per_chunk`. |
-| `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | The labelling LLM — recommended `ibm-granite/granite-4.1-8b` for guided JSON. The labelling service discovers whatever model the endpoint serves; set `VLLM_LLM_MODEL_ID` to pin a name (it reaches the services as their `VLLM_MODEL_ID`). |
+| `CONTEXTUAL_STRATEGY` | `per_chunk` (compose, env template & code default) | `per_chunk` (Anthropic recipe) or `doc_level` (N× cheaper). Every shipped default is `per_chunk`; set `doc_level` in `.env` to opt in. |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | The labelling LLM — the shipped default supports guided JSON. The labelling service discovers whatever model the endpoint serves; set `VLLM_LLM_MODEL_ID` to pin a name (it reaches the services as their `VLLM_MODEL_ID`). |
 
 ## Document-scope labels (`file_labels`)
 

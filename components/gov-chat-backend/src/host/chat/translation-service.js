@@ -12,6 +12,7 @@ const { UnsupportedLanguageError } = require('../../domain/translation/unsupport
 const { languageForLog } = require('../../domain/translation/language-log');
 const { normalizeRequestedLanguage } = require('../../domain/translation/language-request');
 const { BACKEND_DECISION, decideBackend } = require('../../domain/translation/backend-selection');
+const { TranslationUnavailableError } = require('../../domain/translation/gpu-unavailable');
 const { PORT_MEMBERS: CACHE_CLIENT_MEMBERS } = require('../../ports/cache-client');
 const { PORT_MEMBERS: TRANSLATION_MEMBERS } = require('../../ports/translation');
 
@@ -79,6 +80,18 @@ const AUTO_GPU_READINESS_WINDOW_MS = 30000;
 const AUTO_GPU_RETRY_BACKOFF_START_MS = 2000;
 const AUTO_GPU_RETRY_BACKOFF_MAX_MS = 10000;
 
+// The DEGRADED re-probe (#3296): a configured GPU API that did not answer at
+// boot no longer takes the process down — the service starts degraded,
+// translation refuses with a typed 503, and this loop re-probes in the
+// background until the GPU answers. Code constants, not knobs (the same
+// trade-off reasoning as the readiness window: recovery speed against
+// probe noise, no per-deployment answer an operator could size better).
+// The horizon is unbounded on purpose: an outage that lasts hours must end
+// with the GPU picked up, not with a restart. Every timer is unref'd so the
+// probe never holds the process open at shutdown.
+const DEGRADED_GPU_RETRY_START_MS = 5000;
+const DEGRADED_GPU_RETRY_MAX_MS = 60000;
+
 // A GPU API is "configured" when the deployment named one. Two independent
 // signals say so, and either is enough: a remote GPU node host, or an explicit
 // translation endpoint (a deployment may route through a proxy that sets only
@@ -100,6 +113,16 @@ async function startBackend(backend) {
   return backend;
 }
 
+// A GPU backend that has passed the port check, before any init — the one
+// construction site for both branches that resolve to GPU (the strict branch
+// inits it through startBackend; the degraded branch hands it to the
+// background re-probe, which inits it there).
+function buildGpuBackend() {
+  const gpuBackend = new (adapterDeps().GpuTranslateBackend)();
+  assertPort(gpuBackend, 'translation', TRANSLATION_MEMBERS);
+  return gpuBackend;
+}
+
 /**
  * @class TranslationService
  * @description A proxy service for on-the-fly text translation using pluggable backends (CPU or GPU).
@@ -116,6 +139,15 @@ class TranslationService {
     this.initialized = false;
     this.cacheClient = null; // For Redis client
     this.inFlightTranslations = new Map(); // Track in-progress translations: key = docHash:lang, value = Promise
+    // The degraded state (#3296): a configured GPU API that did not answer at
+    // boot. While true, there is deliberately NO backend (the deployment named
+    // a GPU; nothing else may serve) and ensureReady refuses with the typed
+    // 503 until the background re-probe lands the GPU.
+    this.degraded = false;
+    this._pendingGpuBackend = null;
+    this._gpuProbeTimer = null;
+    this._gpuProbeInFlight = false;
+    this._gpuProbeBackoffMs = DEGRADED_GPU_RETRY_START_MS;
 
     logger.info('[TRANSLATION-SERVICE] Constructor called');
     logger.info(`[TRANSLATION-CONFIG] Backend: ${translationBackend}`);
@@ -168,7 +200,9 @@ class TranslationService {
   /**
    * @method selectBackend
    * @description Selects and initializes the appropriate translation backend based on configuration.
-   * @returns {Promise<CpuTranslateBackend|GpuTranslateBackend>} The selected backend
+   * @returns {Promise<CpuTranslateBackend|GpuTranslateBackend|null>} The selected
+   *   backend — or null on the degraded decision (#3296): no backend exists
+   *   yet, and the background re-probe owns it until the GPU answers.
    */
   async selectBackend() {
     // If backend already selected, return it
@@ -210,6 +244,32 @@ class TranslationService {
         return this.backend;
       }
 
+      if (decision === BACKEND_DECISION.PROBE_GPU_DEGRADED) {
+        // #3296: a configured GPU API with auto (or unset) starts DEGRADED
+        // instead of taking the process down. The backend instance is built
+        // now (the port check runs up front — a wiring defect is a code
+        // defect, not "the GPU did not answer") but init() runs only in the
+        // background probe, so a multi-hour remote outage costs the
+        // translation capability alone and never the boot.
+        //
+        // Deliberately NOT the CPU: the deployment named a GPU API, and
+        // sliding ~6 Gi of local model under its content with nothing in the
+        // output to say so is the failure the strict branch exists to
+        // prevent. Degraded means translation refuses (ensureReady → the
+        // typed 503) until the GPU answers.
+        if (this.degraded || this._pendingGpuBackend) {
+          // Already selected (a direct second call): keep the one loop.
+          return null;
+        }
+        this._pendingGpuBackend = buildGpuBackend();
+        this.degraded = true;
+        this._scheduleGpuReprobe(DEGRADED_GPU_RETRY_START_MS);
+        logger.warn(
+          '[TRANSLATION-SERVICE] Configured GPU API did not answer at boot — starting DEGRADED: translation answers 503 GPU_UNAVAILABLE until it answers; re-probing in the background'
+        );
+        return null;
+      }
+
       if (decision === BACKEND_DECISION.PROBE_GPU_THEN_CPU) {
         // One-shot choice between the two available backends, made once at
         // startup — the same pattern as the dataprep device resolution
@@ -232,8 +292,7 @@ class TranslationService {
         // init is retried, not a fresh model load), and a wiring defect (a
         // connector missing a port member) is refused up front instead of
         // being mistaken for "the GPU did not answer".
-        const gpuBackend = new (adapterDeps().GpuTranslateBackend)();
-        assertPort(gpuBackend, 'translation', TRANSLATION_MEMBERS);
+        const gpuBackend = buildGpuBackend();
         let backoffMs = AUTO_GPU_RETRY_BACKOFF_START_MS;
         let probes = 0;
         for (;;) {
@@ -279,6 +338,66 @@ class TranslationService {
     } catch (error) {
       logger.error(`[TRANSLATION-SERVICE] Backend selection failed: ${error.message}`);
       throw error;
+    }
+  }
+
+  /**
+   * @method _scheduleGpuReprobe
+   * @description Arms one background re-probe attempt of the configured GPU
+   * backend (#3296). The timer is unref'd: the probe must never be the thing
+   * keeping the process alive at shutdown.
+   * @param {number} delayMs - How long to wait before the attempt.
+   * @returns {void}
+   */
+  _scheduleGpuReprobe(delayMs) {
+    if (this._gpuProbeTimer) return; // one armed attempt at a time
+    const timer = setTimeout(() => {
+      this._gpuProbeTimer = null;
+      this._attemptGpuReprobe();
+    }, delayMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    this._gpuProbeTimer = timer;
+  }
+
+  /**
+   * @method _attemptGpuReprobe
+   * @description One background attempt to bring the configured GPU backend
+   * up (#3296). Success installs the backend and ends the degraded period —
+   * traffic flips to the GPU with no restart and no redeploy. Failure
+   * re-arms the loop with doubled backoff (capped). A TypeError stops the
+   * loop loudly: the port check already ran up front in selectBackend, so
+   * what reaches this catch is a programming defect inside init() or a
+   * malformed endpoint URL (a config typo `new URL` refuses) — neither can
+   * heal by retrying, and the remedy is the same either way (fix the config
+   * or the code, restart). The service stays degraded until then.
+   * @returns {Promise<void>}
+   */
+  async _attemptGpuReprobe() {
+    if (!this.degraded || this.backend || this._gpuProbeInFlight) return;
+    this._gpuProbeInFlight = true;
+    try {
+      const gpuBackend = this._pendingGpuBackend;
+      await gpuBackend.init();
+      this.backend = gpuBackend;
+      this.backendType = 'gpu';
+      this._pendingGpuBackend = null;
+      this.degraded = false;
+      logger.info(
+        '[TRANSLATION-SERVICE] Configured GPU API answered — translation backend is now GPU, degraded period over'
+      );
+    } catch (error) {
+      if (error instanceof TypeError) {
+        logger.error(
+          `[TRANSLATION-SERVICE] GPU re-probe hit a programming/config defect (${error.message}) — stopping the re-probe loop; translation stays degraded until the process is restarted`,
+          { stack: error.stack }
+        );
+        return;
+      }
+      logger.warn(`[TRANSLATION-SERVICE] GPU re-probe failed (${error.message}); retrying`);
+      this._scheduleGpuReprobe(this._gpuProbeBackoffMs);
+      this._gpuProbeBackoffMs = Math.min(this._gpuProbeBackoffMs * 2, DEGRADED_GPU_RETRY_MAX_MS);
+    } finally {
+      this._gpuProbeInFlight = false;
     }
   }
 
@@ -337,6 +456,12 @@ class TranslationService {
    */
   ensureReady() {
     if (!this.initialized || !this.backend) {
+      if (this.degraded) {
+        // #3296: the process booted on purpose without its configured GPU
+        // backend. The refusal is the typed 503 the routes answer, not a
+        // generic not-ready fault — the state is expected, not a crash.
+        throw new TranslationUnavailableError();
+      }
       logger.error('[TRANSLATION-SERVICE] Not initialized. Cannot perform translation.');
       throw new Error('[TRANSLATION-SERVICE] Service is not ready.');
     }
@@ -955,17 +1080,35 @@ class TranslationService {
 
   /**
    * @method getBackendInfo
-   * @description Get information about the current backend.
+   * @description Get information about the current backend. The degraded
+   * state is a first-class answer (#3296): a process that booted without
+   * its configured GPU backend reports `type: 'degraded'`, never an absent
+   * read — the health endpoint's projection reads `type`, so the state is
+   * observable there and not only in the logs.
    * @returns {Object} Backend information.
    */
   getBackendInfo() {
+    if (this.degraded) {
+      return {
+        type: 'degraded',
+        initialized: this.initialized,
+        // "A probe is pending" only while one is actually armed or in
+        // flight: a loop stopped on a programming/config defect arms
+        // nothing, and reporting a pending probe there would read as
+        // recovery-in-progress when nothing will ever probe again. The
+        // worker-supervisor fields are omitted, not null-filled — the
+        // health projection's own `?? null` normalization owns that (the
+        // type:'none' branch below trusts the same rule).
+        pendingBackend: this._gpuProbeTimer || this._gpuProbeInFlight ? 'gpu' : null
+      };
+    }
     if (!this.backend) {
       return {
         type: 'none',
         initialized: false
       };
     }
-    return this.backend.getBackendInfo();
+    return { type: this.backendType, initialized: this.initialized, ...this.backend.getBackendInfo() };
   }
 }
 

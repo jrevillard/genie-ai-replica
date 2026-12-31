@@ -34,6 +34,18 @@ class ValidationError extends AppError {
 }
 
 /**
+ * A dependency the process depends on at runtime is not answering (a 503:
+ * the request is fine, the capability is down — try later). The service
+ * that throws it stays up; the class exists so the status code travels
+ * with the refusal the way the 4xx ones do.
+ */
+class UnavailableError extends AppError {
+  constructor(message = 'Service unavailable') {
+    super(message, 503);
+  }
+}
+
+/**
  * An ordinary miss: a 404 the callers answer without an error-grade log.
  * @param {Error|Object} error
  * @returns {Boolean}
@@ -66,4 +78,12 @@ function isClientError(error) {
   );
 }
 
-module.exports = { AppError, NotFoundError, ForbiddenError, ValidationError, isClientError, isNotFound };
+module.exports = {
+  AppError,
+  NotFoundError,
+  ForbiddenError,
+  ValidationError,
+  UnavailableError,
+  isClientError,
+  isNotFound
+};

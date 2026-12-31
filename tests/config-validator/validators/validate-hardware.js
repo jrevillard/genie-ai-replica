@@ -109,6 +109,20 @@ const GPU_RANGES = {
 };
 
 /**
+ * Strict numeric parse for a profile value: the WHOLE trimmed string must
+ * be a number. `parseFloat` alone reads '0.28abc' as 0.28 and yields NaN
+ * for anything non-numeric-leading - and NaN makes every comparison false,
+ * so a malformed pin would pass in silence.
+ *
+ * @param {string} value - the raw profile value
+ * @returns {number|null} the parsed number, or null when not strictly numeric
+ */
+function parseStrictNumber(value) {
+  const trimmed = value.trim();
+  return /^-?\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : null;
+}
+
+/**
  * Parse a GPU profile file (env.t4, env.rtx6000 or env.strixhalo;
  * an unrecognized suffix throws at parse time, so a new profile fails
  * the gate loudly instead of printing 'Unknown:' in every message).
@@ -175,7 +189,9 @@ function validateHardwareProfile(profilePath) {
     }
 
     if (range.type === 'enum') {
-      if (!range.values.includes(v.value)) {
+      // Trim like the numeric branch below: padding around an enum value is
+      // tolerated the same way, and the error still quotes the raw value.
+      if (!range.values.includes(v.value.trim())) {
         errors.push(`${profileName}: ${v.name}='${v.value}' not in valid values: [${range.values.join(', ')}]`);
       }
     } else if (range.type === 'float' || range.type === 'int') {
@@ -186,11 +202,11 @@ function validateHardwareProfile(profilePath) {
       // spelling like '2048.0': vLLM's argparse type=int rejects it the
       // same way (a plain Number() would fold 2048.0 to an integer).
       const trimmed = v.value.trim();
-      if (!/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      const numVal = parseStrictNumber(trimmed);
+      if (numVal === null) {
         errors.push(`${profileName}: ${v.name}='${v.value}' is not a valid number`);
         continue;
       }
-      const numVal = Number(trimmed);
       if (range.type === 'int' && (!/^-?\d+$/.test(trimmed) || !Number.isInteger(numVal))) {
         errors.push(`${profileName}: ${v.name}='${v.value}' is not an integer`);
         continue;
@@ -214,22 +230,34 @@ function validateHardwareProfile(profilePath) {
  */
 function validateProfileConsistency(t4, rtx) {
   const warnings = [];
-  const t4Map = new Map(t4.variables.map((v) => [v.name, parseFloat(v.value)]));
-  const rtxMap = new Map(rtx.variables.map((v) => [v.name, parseFloat(v.value)]));
+  const t4Map = new Map(t4.variables.map((v) => [v.name, v.value]));
+  const rtxMap = new Map(rtx.variables.map((v) => [v.name, v.value]));
+
+  // Values are read with the range gate's strict parse: parseFloat alone
+  // yields NaN for a malformed pin, and NaN makes both `>` and `<` false,
+  // so every comparison would pass in silence. The surface stays
+  // warnings-only.
+  const compareConservative = (name) => {
+    const t4Raw = t4Map.get(name);
+    const rtxRaw = rtxMap.get(name);
+    if (t4Raw === undefined || rtxRaw === undefined) return;
+
+    const t4Val = parseStrictNumber(t4Raw);
+    const rtxVal = parseStrictNumber(rtxRaw);
+    if (t4Val === null || rtxVal === null) {
+      warnings.push(`${name} value is not a valid number (T4='${t4Raw}', RTX6000='${rtxRaw}') - comparison skipped`);
+      return;
+    }
+    if (t4Val > rtxVal) {
+      warnings.push(`T4 ${name} should be <= RTX6000 (conservative vs aggressive)`);
+    }
+  };
 
   // GPU utilization: T4 should be <= RTX6000
-  if (t4Map.has('VLLM_GPU_UTILIZATION') && rtxMap.has('VLLM_GPU_UTILIZATION')) {
-    if (t4Map.get('VLLM_GPU_UTILIZATION') > rtxMap.get('VLLM_GPU_UTILIZATION')) {
-      warnings.push('T4 VLLM_GPU_UTILIZATION should be <= RTX6000 (conservative vs aggressive)');
-    }
-  }
+  compareConservative('VLLM_GPU_UTILIZATION');
 
   // Max model len: T4 should be <= RTX6000
-  if (t4Map.has('VLLM_MAX_MODEL_LEN') && rtxMap.has('VLLM_MAX_MODEL_LEN')) {
-    if (t4Map.get('VLLM_MAX_MODEL_LEN') > rtxMap.get('VLLM_MAX_MODEL_LEN')) {
-      warnings.push('T4 VLLM_MAX_MODEL_LEN should be <= RTX6000 (conservative vs aggressive)');
-    }
-  }
+  compareConservative('VLLM_MAX_MODEL_LEN');
 
   return { warnings };
 }

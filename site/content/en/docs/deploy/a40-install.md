@@ -40,8 +40,8 @@ bring up a single-node GENIE.AI Swarm stack on top of it, in ~30–60 minutes.
 > **Note on A40 sizing:** the A40 ships with 48 GB of VRAM, more than
 > enough for GENIE.AI's compose defaults — no GPU-specific `env.t4` /
 > `env.rtx6000` override is required. The A40 has as much VRAM as the
-> RTX 6000 ADA (48 GB) and more than the T4 (16 GB) targeted by those
-> override files.
+> RTX 6000 ADA and more than the T4 (16 GB) targeted by those override
+> files.
 
 ## Install flow at a glance
 

@@ -201,7 +201,8 @@ function scanLines(source) {
     // A fence line is prose only when no fence is open after it: the closing
     // fence line (the fence is null now) is syntax, and every fence line seen
     // while a fence stays open — a nested open attempt, or a close that fails
-    // the prefix, the character-length or the info-string test — is literal
+    // the prefix, the character, the character-length or the info-string
+    // test — is literal
     // content goldmark never renders as a link.
     lines.push({ text, inFence: fence !== null });
   }

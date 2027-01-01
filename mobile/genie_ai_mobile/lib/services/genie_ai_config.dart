@@ -17,8 +17,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// buttons sharing one — refuse the document. On the web the loader
 /// throws at its load and leaves the app unmounted; here the throw is
 /// the tier ladder's rejection (#3373): the candidate is abandoned
-/// whole and the next tier answers, so a broken deployment
-/// configuration never boots, the way it never boots on the web.
+/// whole and the next tier answers — the broken document never
+/// ADOPTS. The app still mounts (on the bundled copy), so the web's
+/// loud blank page has no twin: the rejection's only evidence is the
+/// tier ladder's log line ([debugPrint], invisible in a release
+/// build) — the gate's verdict is boot integrity, not operator
+/// visibility.
 ///
 /// The flag's VALUE is deliberate JS-truthiness parity (`configTruthy`):
 /// a quoted `"false"` is a non-empty string and hides the card on both

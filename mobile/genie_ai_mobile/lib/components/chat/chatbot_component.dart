@@ -680,6 +680,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           _cachedConfig ??
           (GenieAiConfig.isLoaded
               ? GenieAiConfig.config
+              // The not-adopted fallback reads the bundled asset RAW —
+              // outside the load gate's authority (the gate lives in
+              // GenieAiConfig._adopt, #3383): a bundled asset whose Quick
+              // Help ids break the contract would parse and render here
+              // ungated. The build-time contract tests (the web's
+              // config-quickhelp-contract walk AND this app's
+              // quick_help_config_contract_test) refuse such an asset at
+              // build time, so no shipped bundle carries one.
               : jsonDecode(
                   await rootBundle.loadString(GenieAiConfig.bundledConfigAsset),
                 ));

@@ -176,7 +176,7 @@ need to stop it without waiting for it to finish:
 
 ```bash
 curl -sk -X POST \
-  "https://genieai.example.org/api/files/{file_id}/kill-ingest" \
+  "https://genieai.example.org/api/files/{fileId}/kill-ingest" \
   -H "Authorization: Bearer ${ADMIN_JWT}"
 ```
 

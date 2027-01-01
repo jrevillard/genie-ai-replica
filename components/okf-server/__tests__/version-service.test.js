@@ -271,136 +271,72 @@ describe('versionService.mintVersion — review fixes (2026-08-17)', () => {
     expect(markIngestedSpy).toHaveBeenCalled();
   });
 
-  // THE IN-FLIGHT SIGNAL IS THE CONVERSION LEASE (issue #1731). The record
-  // is MERGE-patched by THREE writers (crawl, documents import, zip import),
-  // so no field-presence heuristic can name the live one — a concurrent
-  // crawl's start patch erases the zip's `concepts_total` marker, and a
-  // dead record keeps a marker alive through the MERGE. The lease
-  // (`conversion_liveness`, #2482) is stamped by EVERY writer (the zip path
-  // included — its import now holds the shared conversion reservation) and
-  // renewed by a heartbeat, so "a live run" is ONE predicate: the record is
-  // non-terminal AND its lease names a holder whose stamp is inside the
-  // freshness window. The freshness bound is TWO-SIDED: a stamp far in the
-  // future (clock skew, a bogus writer) proves no more than a stale one.
+  // THE IN-FLIGHT SIGNAL IS THE RECORD'S STATUS (issue #1731, W-A364 review
+  // F2). The record is MERGE-patched by THREE writers (crawl, documents
+  // import, zip import), so no field-presence heuristic can name the live
+  // one — a concurrent crawl's start patch erases the zip's `concepts_total`
+  // marker, and a dead record keeps a marker alive through the MERGE. The
+  // lease (`conversion_liveness`, #2482) stamps and renews EVERY writer's
+  // liveness, but the stamp is ASYNC (queued behind the per-repo lease write
+  // chain), so a mint racing an import's first moments can read a record
+  // whose lease has not landed — a lease-conditional rule flips the bundle
+  // that import JUST stored. The record's STATUS is the one SYNCHRONOUS
+  // signal every writer leaves behind (the queued write precedes the bundle
+  // store, #1709), so the rule is: a NON-TERMINAL record defers the
+  // reconcile, whatever its lease says; a terminal one (or none) reconciles.
+  // The crashed holder's record is closed by the STRAND SWEEP (every
+  // non-terminal record with an absent or stale lease is reaped — at boot,
+  // on the idle re-sweep, on ANY replica), so the deferral is bounded and
+  // the reconcile cannot be disabled by a frozen marker (the concern the
+  // old 24h age bound answered).
   // The decision is taken on a FRESH record read AFTER the Pending probe —
   // the mint's top-of-run snapshot predates the probe, so a run that starts
   // inside that window was invisible to the old snapshot-based check
   // (#1731 defect 2).
-  test('D1: a Pending zip of an import IN FLIGHT (fresh lease) is not a stale marker — the mint does not reconcile it', async () => {
-    seedRepo({
-      version: 2,
-      conversion: { status: 'adding', concepts_total: 5, started_at: new Date().toISOString() },
-      conversion_liveness: { instance: 'other-replica:1', at: new Date().toISOString() }
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
-    mockDb.query.mockResolvedValueOnce({
-      all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
-    const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
-    expect(result.bundle_version).toBe(3);
-    expect(markIngestedSpy).not.toHaveBeenCalled();
-  });
-
-  // The mint never holds the conversion lease itself, so an OWN-instance
-  // stamp is as live as a foreign one here: it names an import running in
-  // THIS process (the in-process reservation is that run's lock, but the
-  // mint does not read it — the lease is the one signal it shares with the
-  // writers).
-  test('D1: an OWN-instance fresh lease defers the reconcile the same way (the mint holds no lease)', async () => {
-    seedRepo({
-      version: 2,
-      conversion: { status: 'adding', concepts_total: 5, started_at: new Date().toISOString() },
-      conversion_liveness: { instance: 'this-host:1', at: new Date().toISOString() }
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
-    mockDb.query.mockResolvedValueOnce({
-      all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
-    const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
-    expect(result.bundle_version).toBe(3);
-    expect(markIngestedSpy).not.toHaveBeenCalled();
-  });
-
-  // Nothing renews a lease whose holder CRASHED, and the strand sweep
-  // closes the crashed run's record — until then the STALE lease is the
-  // proof the holder is gone, so the reconcile runs (its Pending bundle is
-  // exactly the stale marker the reconcile exists for).
-  test('D1: a non-terminal record whose lease went STALE is a crashed run — the reconcile runs', async () => {
-    seedRepo({
-      version: 2,
-      conversion: { status: 'adding', concepts_total: 5, started_at: new Date().toISOString() },
-      conversion_liveness: {
+  test.each([
+    ['a fresh lease', { instance: 'other-replica:1', at: new Date().toISOString() }],
+    [
+      'a STALE lease (a crashed holder — the strand sweep will close this record)',
+      {
         instance: 'other-replica:1',
         at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
       }
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
-    mockDb.query.mockResolvedValueOnce({
-      all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
-    const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
-    expect(result.bundle_version).toBe(3);
-    expect(markIngestedSpy).toHaveBeenCalled();
-  });
-
-  test('D1: a record with NO lease is not proven alive — the reconcile runs', async () => {
-    seedRepo({ version: 2, conversion: { status: 'adding', concepts_total: 5 } });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
-    mockDb.query.mockResolvedValueOnce({
-      all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
-    const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
-    expect(result.bundle_version).toBe(3);
-    expect(markIngestedSpy).toHaveBeenCalled();
-  });
-
-  test('D1: an UNPARSABLE lease stamp is not proven alive either — the reconcile runs', async () => {
-    // Date.parse(garbage) is NaN; a truthy-NaN slip would silently keep the
-    // skip active forever on a corrupted record.
-    seedRepo({
-      version: 2,
-      conversion: { status: 'adding', concepts_total: 5, started_at: 'not-a-date' },
-      conversion_liveness: { instance: 'other-replica:1', at: 'not-a-date' }
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
-    mockDb.query.mockResolvedValueOnce({
-      all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
-    const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
-    expect(result.bundle_version).toBe(3);
-    expect(markIngestedSpy).toHaveBeenCalled();
-  });
-
-  test('D1: a lease stamp far in the FUTURE proves no more than a stale one — the reconcile runs', async () => {
-    // The bound is two-sided: a clock-skewed or bogus writer must not be able
-    // to hold the reconcile off for the whole skew window.
-    seedRepo({
-      version: 2,
-      conversion: { status: 'adding', concepts_total: 5, started_at: new Date().toISOString() },
-      conversion_liveness: {
+    ],
+    ['no lease at all', undefined],
+    ['an UNPARSABLE lease stamp', { instance: 'x', at: 'not-a-date' }],
+    [
+      'a lease stamp far in the FUTURE',
+      {
         instance: 'other-replica:1',
         at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
       }
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
-    mockDb.query.mockResolvedValueOnce({
-      all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
-    const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
-    expect(result.bundle_version).toBe(3);
-    expect(markIngestedSpy).toHaveBeenCalled();
-  });
+    ]
+  ])(
+    'D1: a Pending zip of an import IN FLIGHT (%s) is not a stale marker — the mint does not reconcile it',
+    async (_label, lease) => {
+      seedRepo({
+        version: 2,
+        conversion: { status: 'adding', concepts_total: 5, started_at: new Date().toISOString() },
+        ...(lease ? { conversion_liveness: lease } : {})
+      });
+      mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
+      mockDb.query.mockResolvedValueOnce({
+        all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
+      });
+      mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
+      const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
+      expect(result.bundle_version).toBe(3);
+      expect(markIngestedSpy).not.toHaveBeenCalled();
+    }
+  );
 
-  // A TERMINAL record never defers, lease or not: the run closed (or the
-  // sweep closed it for a crashed holder), so its Pending bundle is stale
-  // by the record's own account. A fresh lease residue beside a terminal
-  // record is a leftover, not a holder.
+  // A TERMINAL record never defers: the run closed — or the STRAND SWEEP
+  // closed it for a crashed holder (every non-terminal record whose lease is
+  // absent or stale is reaped, at boot, on the idle re-sweep, on ANY
+  // replica) — so the deferral the status rule buys is BOUNDED, and a
+  // Pending bundle under a closed record is stale by the record's own
+  // account. A fresh lease residue beside a terminal record is a leftover,
+  // not a holder.
   test('D1: a TERMINAL record with a fresh lease residue does not defer the reconcile', async () => {
     seedRepo({
       version: 2,
@@ -415,36 +351,6 @@ describe('versionService.mintVersion — review fixes (2026-08-17)', () => {
     const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
     expect(result.bundle_version).toBe(3);
     expect(markIngestedSpy).toHaveBeenCalled();
-  });
-
-  // The deferral trade-off (documented on #1731): ANY live conversion on the
-  // repository defers the reconcile — the lease cannot tell WHICH writer
-  // holds it, only that one does. A crawl running on a repo whose record
-  // carries its fresh lease therefore also defers a reconcile that the old
-  // concepts_total heuristic ran mid-crawl; the bundle is reconciled at the
-  // next mint after the conversion closes. Deferral is bounded (a
-  // conversion runs minutes) and flipping a LIVE import's bundle — the
-  // defect the signal exists to prevent — is not recoverable, so the safe
-  // side is the one the rule picks. A record WITHOUT a lease is never
-  // proven alive, whichever writer wrote it.
-  test.each([
-    ['a live CRAWL record (fresh lease)', { status: 'adding', bytes_done: 10, pages_done: 2 }, true],
-    ['a live crawl record whose lease write never landed', { status: 'adding', bytes_done: 10, pages_done: 2 }, false]
-  ])('D1: %s — defers only when its lease proves the holder alive', async (_label, conversion, leased) => {
-    seedRepo({
-      version: 2,
-      conversion,
-      ...(leased ? { conversion_liveness: { instance: 'other-replica:1', at: new Date().toISOString() } } : {})
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [1] }); // Pending zip present
-    mockDb.query.mockResolvedValueOnce({
-      all: async () => [{ concept_id: 'x', title: 'X', content_hash: 'h', index_status: 'indexed' }]
-    });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // modification ledger: none
-    const result = await versionService.mintVersion(REPO, { trigger: 'manual' });
-    expect(result.bundle_version).toBe(3);
-    if (leased) expect(markIngestedSpy).not.toHaveBeenCalled();
-    else expect(markIngestedSpy).toHaveBeenCalled();
   });
 
   // The decision is read from the record AT RECONCILE TIME, not from the

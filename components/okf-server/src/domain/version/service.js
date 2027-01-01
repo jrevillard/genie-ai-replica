@@ -79,16 +79,12 @@ const ledgerTrunc = (v) => (typeof v === 'string' && v.length > LEDGER_TEXT_CAP 
 /**
  * @param {{store: object, logger: object, withSpan: Function, audit: object,
  *   conceptMeta: object, backingFiles: object, recordOp: Function,
- *   nowIso: Function, fingerprintOf: Function,
- *   runLease: object}} deps — fingerprintOf is the
+ *   nowIso: Function, fingerprintOf: Function}} deps — fingerprintOf is the
  *   fp:2 hasher (the shim's pure static, node:crypto); nowIso the luxon UTC
- *   ISO clock; recordOp the per-process metrics counter; runLease the
- *   shared lease vocabulary (a HOST module — injected, the domain may not
- *   import it, #2482), read here for the conversion lease's freshness
- *   window (the mint's in-flight signal, issue #1731).
+ *   ISO clock; recordOp the per-process metrics counter.
  */
 function createVersionService(deps) {
-  const { store, logger, withSpan, audit, conceptMeta, backingFiles, recordOp, nowIso, fingerprintOf, runLease } = deps;
+  const { store, logger, withSpan, audit, conceptMeta, backingFiles, recordOp, nowIso, fingerprintOf } = deps;
   assertPort(store, 'version-store', PORT_MEMBERS);
 
   /** The fingerprint of the concepts as they stand RIGHT NOW (live meta rows). */
@@ -217,48 +213,42 @@ function createVersionService(deps) {
       // running import. Reconciling it would report a drain that never
       // happened.
       //
-      // THE IN-FLIGHT SIGNAL IS THE CONVERSION LEASE (issue #1731). The
-      // conversion record is MERGE-patched by THREE writers (the crawl, the
-      // documents import, the zip import), so no field-presence heuristic can
-      // name the live one — a concurrent crawl's start patch erases the zip's
-      // `concepts_total` marker while a dead record keeps a marker alive
-      // through the MERGE, and every heuristic wins for one overlap and loses
-      // the other. The lease (`conversion_liveness`, #2482) is stamped by
-      // EVERY writer — the zip path included, which now holds the shared
-      // conversion reservation — and renewed by a heartbeat, so "a live run"
-      // is ONE predicate: the record is non-terminal AND its lease names a
-      // holder whose stamp is inside the shared freshness window. The bound
-      // is TWO-SIDED (absolute distance): a stamp far in the FUTURE (clock
-      // skew, a bogus writer) proves no more than a stale one. The mint holds
-      // no conversion lease of its own, so an OWN-instance stamp is as live
-      // as a foreign one — it names a run in this process.
+      // THE IN-FLIGHT SIGNAL IS THE RECORD'S STATUS (issue #1731, W-A364
+      // review F2). The conversion record is MERGE-patched by THREE writers
+      // (the crawl, the documents import, the zip import), so no
+      // field-presence heuristic can name the live one — a concurrent
+      // crawl's start patch erases the zip's `concepts_total` marker while a
+      // dead record keeps a marker alive through the MERGE, and every
+      // heuristic wins for one overlap and loses the other. The lease
+      // (`conversion_liveness`, #2482) stamps and renews every writer's
+      // liveness — but its stamp is ASYNC (queued behind the per-repo lease
+      // write chain), so a mint racing an import's first moments can read a
+      // fresh record whose lease has not landed, and a lease-conditional
+      // rule would flip the bundle that import JUST stored. The record's
+      // STATUS is the one SYNCHRONOUS signal every writer leaves behind
+      // (the queued write precedes the bundle store, #1709), so the rule is
+      // ONE predicate: a NON-TERMINAL record defers the reconcile, whatever
+      // its lease says; a terminal record (or none) reconciles.
+      //
+      // The deferral is BOUNDED: a crashed holder's record carries an absent
+      // or stale lease, which the STRAND SWEEP reaps (at boot, on the idle
+      // re-sweep, on ANY replica — #2520/#2482) to the ONE failed-record
+      // vocabulary, so the reconcile cannot be disabled by a frozen marker
+      // (the concern the old 24h age bound answered). A live conversion's
+      // own record defers a bundle left Pending by an EARLIER import to the
+      // next mint after the conversion closes — a conversion runs minutes;
+      // flipping a LIVE import's bundle, the defect the signal exists to
+      // prevent, is not recoverable, so the safe side is the one the rule
+      // picks.
       //
       // The decision is read from a FRESH record fetched AFTER the Pending
       // probe — the snapshot at the top of this run predates the probe, so a
       // run that starts inside that window would be invisible to it (issue
-      // #1731, defect 2). Deferral trade-off: the lease cannot tell WHICH
-      // writer holds it, so any live conversion on the repository defers the
-      // reconcile — a bundle left Pending by an EARLIER import flips at the
-      // next mint after the live conversion closes (a conversion runs
-      // minutes; the deferral is bounded), while flipping a LIVE import's
-      // bundle — the defect the signal exists to prevent — is not
-      // recoverable. A record with no lease, a terminal record, and a
-      // non-terminal record whose holder stopped renewing are all NOT live:
-      // the strand sweep closes the crashed holder's record separately.
+      // #1731, defect 2).
       if ((await store.hasPendingBundles(repo_id)).length > 0) {
         const freshRepo = await store.fetchRepoDoc(repo_id);
         const record = freshRepo && freshRepo.conversion;
-        const lease = freshRepo && freshRepo.conversion_liveness;
-        const leaseAtMs = lease ? Date.parse(lease.at) : NaN;
-        const recordLive = !!(
-          record &&
-          record.status != null &&
-          !TERMINAL_STATES.includes(record.status) &&
-          lease &&
-          lease.instance &&
-          Number.isFinite(leaseAtMs) &&
-          Math.abs(Date.parse(nowIso()) - leaseAtMs) < runLease.leaseFreshMs()
-        );
+        const recordLive = !!(record && record.status != null && !TERMINAL_STATES.includes(record.status));
         if (!recordLive) {
           try {
             const res = await backingFiles.markIngested(repo_id);

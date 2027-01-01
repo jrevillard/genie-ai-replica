@@ -1064,11 +1064,7 @@ function versionService() {
       backingFiles: backingFileSvc(),
       recordOp,
       nowIso: () => DateTime.now().toUTC().toISO(),
-      fingerprintOf,
-      // The lease vocabulary (#2482) is a HOST module: the domain may not
-      // import it, so the composition hands it over (injected whole — never
-      // destructured — so a caller's spy lands on the live binding).
-      runLease: require('./http/lib/run-lease')
+      fingerprintOf
     });
     if (svc.fingerprintOf === undefined) svc.fingerprintOf = fingerprintOf;
     if (svc.VersionError === undefined) svc.VersionError = domain.VersionError;

@@ -738,6 +738,116 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     );
   });
 
+  test('W-A364 F1 — a provenance-row failure NEVER skips the durable source record or the per-file stamps', async () => {
+    // The editor panel's row is fail-soft; the DURABLE source_documents[]
+    // entry is fatal-doctrine — an early return between the two left the
+    // crawled corpus invisible to the DUPLICATE_CONTENT and SOURCES-BUSY
+    // gates in both directions (the exact defect #1791 closes, silently).
+    // Force the PROVENANCE-ROW write to fail: the stamp's own UPDATE (the
+    // editor panel's source_document block) — intercepted by shape, thrown
+    // once, everything else flows.
+    const original = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (aql, bind) => {
+      const t = typeof aql === 'string' ? aql : '';
+      if (t.includes('source_document:')) throw new Error('db down for the provenance row');
+      return original(aql, bind);
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' } }
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+    try {
+      await startJob();
+      await waitForTerminal();
+    } finally {
+      mockDb.query.mockImplementation(original);
+    }
+    // the row failed... and the durable record + the per-file stamp happened anyway
+    expect(logger.warn.mock.calls.some((c) => String(c[0]).includes('Source-document stamp failed'))).toBe(true);
+    const upsert = mockDb.query.mock.calls.filter(([t]) => typeof t === 'string' && t.includes('APPEND(kept, @docs)'));
+    expect(upsert).toHaveLength(1);
+    expect(upsert[0][1].docs[0]).toMatchObject({ file_id: 'f1', file_hash: 'HASH-C1' });
+    expect(authedAxios.patch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/files/f1'),
+      expect.objectContaining({ okf_repo_id: 'r1' }),
+      expect.anything()
+    );
+  });
+
+  test('W-A364 F3 — a source with NO content hash is loudly visible (the gate cannot cover it)', async () => {
+    // The gate's fail-closed shape covers an unFETCHABLE source; a hashless
+    // one (a legacy doc-repo file) passes the fetch and would sail through
+    // both directions of the gate in silence — the log line is the one
+    // place the gap shows.
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96 } } // no file_hash
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+    await startJob();
+    await waitForTerminal();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('no content hash'),
+      expect.objectContaining({ repo_id: 'r1', file_id: 'f1' })
+    );
+  });
+
+  test('W-A364 F4 — an unreadable repo doc during the restriction stamp is an ERROR naming the remedy', async () => {
+    // The restriction snapshot rides the okf_restricted stamp; a transient
+    // read failure stamps okf_restricted:false — for a RESTRICTED repository
+    // that is a security-relevant drift, and it must be visible WITH the
+    // repair (the Access panel's re-toggle re-propagates from the live doc).
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+    // The restriction read is a DOCUMENT read (store.fetchRepoDoc), and it
+    // is the repo doc's FIRST document read of the start (the queued write
+    // and the durable upsert are queries; the REPO-GONE guard reads only
+    // inside the runner's flushes). Fail exactly that first read.
+    const handle = mockDb.collection('okf_repositories');
+    const origDoc = handle.document.bind(handle);
+    let docReads = 0;
+    handle.document = async (...a) => {
+      if (docReads++ === 0) throw new Error('db down for the restriction read');
+      return origDoc(...a);
+    };
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+    try {
+      await startJob();
+      await waitForTerminal();
+    } finally {
+      handle.document = origDoc;
+    }
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('okf_restricted stamp'),
+      expect.objectContaining({ repo_id: 'r1' })
+    );
+    expect(logger.error.mock.calls.some((c) => String(c[0]).includes('re-propagates'))).toBe(true);
+  });
+
   test('a source_documents[] write failure is FATAL (SOURCE_STAMP_FAILED) — the repository must own its sources', async () => {
     // The producer's doctrine: the DUPLICATE_CONTENT and SOURCES-BUSY gates
     // read this list; an entry that never landed leaves the content

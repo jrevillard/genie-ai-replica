@@ -692,6 +692,13 @@ function createCrawlConversionService(deps) {
    *   size authority, or null when the provenance row failed (fail-soft)
    */
   async function stampSourceDocument(repoId, { file_id, url, crawl_job_id, fields, file_hash }) {
+    // The editor panel's provenance row is FAIL-SOFT (W-A364 review F1): a
+    // failure costs the panel and the warn — NEVER the durable
+    // source_documents[] record or the per-file stamps below, which an early
+    // return used to skip, leaving the crawled corpus invisible to the
+    // DUPLICATE_CONTENT and SOURCES-BUSY gates in both directions. The size
+    // verdict still returns: the metadata fetch already succeeded, so the
+    // cap/mode-A guards stay armed even with a blank panel.
     try {
       await store.stampSourceRow(repoId, {
         repo_id: repoId,
@@ -703,7 +710,6 @@ function createCrawlConversionService(deps) {
       });
     } catch (err) {
       logger.warn('Source-document stamp failed (non-fatal)', { repo_id: repoId, file_id, error: err.message });
-      return null;
     }
     // THE DURABLE SOURCE RECORD (fatal): the DUPLICATE_CONTENT gate and the
     // SOURCES-BUSY lifecycle gate read this list, so a FAILED write means
@@ -752,16 +758,23 @@ function createCrawlConversionService(deps) {
     // restriction snapshot — the "already in an OKF repo" guard and doc-repo's
     // local serve-path refusal read them. One source file per crawl, so a
     // failure is the whole guard going dark for this repository: ERROR,
-    // never a warn that reads as noise.
+    // never a warn that reads as noise. (W-A364 review F4: an unreadable
+    // repo doc stamps okf_restricted:false — for a RESTRICTED repository
+    // that is a security-relevant drift, so the log line is an ERROR naming
+    // the repair: the Access panel's re-toggle re-propagates from the live
+    // repo doc.)
     let restricted = false;
     try {
       const repoDoc = await store.fetchRepoDoc(repoId);
       restricted = Boolean(repoDoc && repoDoc.acl && repoDoc.acl.restricted);
     } catch (err) {
-      logger.warn('okf_restricted stamp: repo doc unreadable — stamping unrestricted (non-fatal)', {
-        repo_id: repoId,
-        error: err.message
-      });
+      logger.error(
+        'okf_restricted stamp: repo doc unreadable — the restriction snapshot could not be read and ' +
+          'okf_restricted:false is stamped; if this repository is RESTRICTED its source file is unstamped-false ' +
+          'in doc-repo until the Access panel re-toggles the restriction (the toggle re-propagates from the ' +
+          'live repo doc and repairs every stamped source).',
+        { repo_id: repoId, error: err.message }
+      );
     }
     try {
       await sourceHttp.patchFileMeta(file_id, { okf_repo_id: repoId, okf_restricted: restricted });
@@ -1222,7 +1235,20 @@ function createCrawlConversionService(deps) {
       // THE DUPLICATE-CONTENT GATE (issue #1791): a crawl of content another
       // LIVE repository already backs is refused — the same query, the same
       // refusal, both orders now that the crawl stamps the hash into
-      // source_documents[].
+      // source_documents[]. (W-A364 review F3: a source with NO content
+      // hash — a legacy doc-repo file — cannot be covered by the gate in
+      // EITHER direction; the fetch itself succeeded, so the fail-closed
+      // SOURCE_UNVERIFIABLE refusal does not apply and the gap is made
+      // VISIBLE instead of silent.)
+      if (!meta || !meta.file_hash) {
+        logger.error(
+          'crawl source has no content hash in doc-repo — the DUPLICATE_CONTENT gate cannot cover this ' +
+            "corpus in either direction (the durable entry stores file_hash: null, which the gate's " +
+            's.file_hash != null filter can never match). Stamp or re-upload the source in doc-repo so it ' +
+            'carries file_hash.',
+          { repo_id, file_id }
+        );
+      }
       if (meta && meta.file_hash) {
         const dup = await store.fetchDuplicateContentRow(repo_id, [meta.file_hash]);
         if (dup) {

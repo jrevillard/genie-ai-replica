@@ -401,7 +401,9 @@ describe('agentic activation wiring on the BFF container', () => {
     // the flag and its target must never half-wire on one deployment
     // channel).
     const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
-    expect(envJ2).toMatch(/AGENT_SERVICE_URL=\{\{ agent_service_url \| default\('http:\/\/agent-service:8010', true\) \}\}/);
+    expect(envJ2).toMatch(
+      /AGENT_SERVICE_URL=\{\{ agent_service_url \| default\('http:\/\/agent-service:8010', true\) \}\}/
+    );
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     expect(groupVars).toMatch(/^agent_service_url: "http:\/\/agent-service:8010"$/m);
   });

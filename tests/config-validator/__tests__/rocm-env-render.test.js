@@ -467,6 +467,29 @@ describeRender('Empty-string group-var fallback gate — core rows (#3359)', () 
   });
 });
 
+describeRender('Zero-valued group vars stay zero (#3359)', () => {
+  // default(_, true) fires on every falsy value — including the unquoted
+  // YAML integer 0, which is a MEANINGFUL value on these rows (0 disables
+  // the authz budget per the row's own ADR agentic-018 T13 comment, 0.0 is
+  // sampling/tracing off, 0 retries / cool-down / margin are legitimate).
+  // Those rows guard on an explicitly empty value instead of carrying the
+  // flag, and this gate pins that an unquoted 0 reaches the .env as 0.
+  const OBSERVABILITY_ROWS = new Set(['OTEL_TRACES_SAMPLER_RATE', 'KONG_TRACING_SAMPLING_RATE']);
+  test.each([
+    ['okf_authz_rate_limit_max', 'OKF_AUTHZ_RATE_LIMIT_MAX'],
+    ['okf_kick_429_cooldown_ms', 'OKF_KICK_429_COOLDOWN_MS'],
+    ['pii_retries', 'PII_RETRIES'],
+    ['ragas_llm_max_retries', 'RAGAS_LLM_MAX_RETRIES'],
+    ['otel_traces_sampler_rate', 'OTEL_TRACES_SAMPLER_RATE'],
+    ['kong_tracing_sampling_rate', 'KONG_TRACING_SAMPLING_RATE'],
+    ['retriever_route_head_margin', 'RETRIEVER_ROUTE_HEAD_MARGIN']
+  ])('%s=0 (unquoted int) renders %s=0', (key, row) => {
+    const sets = OBSERVABILITY_ROWS.has(row) ? ['enable_observability=1', `${key}=0`] : [`${key}=0`];
+    const text = renderCase('nvidia', 'env', sets);
+    expect(variable(text, row)).toBe('0');
+  });
+});
+
 describeRender('Empty-string group-var fallback gate — composed values (#3359)', () => {
   // The rows whose default is a COMPOSED value (a URL built by
   // concatenation, a registry ref, a chained image tag) fall back on an

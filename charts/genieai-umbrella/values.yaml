@@ -121,6 +121,19 @@ observability:
     retentionPeriod: "30d"
     storageSize: 20Gi
     storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
+    # VictoriaLogs tenant the collector's logs writes carry, as
+    # "account:project" (the AccountID/ProjectID HTTP headers the
+    # otlphttp/victorialogs exporter sends on every write — the same
+    # split the Compose collector consumes as
+    # VICTORIALOGS_TENANT_ID_ACCOUNT_ID/_PROJECT_ID and the Ansible
+    # lane renders in deploy/ansible/templates/env.j2). An empty part
+    # falls back to 0 ("42:" → 42:0), matching the backend client
+    # (`part || '0'`) and env.j2. The READER side is the backend /
+    # document-repository env row VICTORIALOGS_TENANT_ID below
+    # (default "0:0"): overriding this value MUST be paired with the
+    # same override on those env rows, or every collector write lands
+    # in a tenant the admin logs UI never queries.
+    tenantId: "0:0"
     # Extra command-line arguments for the VictoriaLogs binary, rendered
     # onto the VLSingle CR as spec.extraArgs. The operator renders each
     # key as "-<key>=<value>", so the key carries the flag name WITHOUT

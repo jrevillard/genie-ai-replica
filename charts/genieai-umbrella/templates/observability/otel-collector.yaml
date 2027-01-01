@@ -2,6 +2,27 @@
 {{- $obsLogs := $obs.logs | default dict -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $obsTraces := $obs.traces | default dict -}}
+{{- /* VictoriaLogs tenancy: the otlphttp/victorialogs exporter sends the
+       AccountID/ProjectID HTTP headers on every write, split from
+       observability.logs.tenantId ("account:project", default "0:0") —
+       the same split the Compose collector consumes as
+       VICTORIALOGS_TENANT_ID_ACCOUNT_ID/_PROJECT_ID (docker-compose.yaml)
+       and the Ansible lane renders at deploy/ansible/templates/env.j2.
+       An EMPTY part falls back to "0" ("42:" → 42:0), matching the
+       backend client (`part || '0'`, victorialogs-client.js) and env.j2's
+       `default('0', true)` rule. Helm's `index` ERRORS on an out-of-range
+       position, so the project part is guarded by the part count ("42"
+       carries no colon at all). Defined at FILE scope: Helm template
+       variables are block-scoped, and the exporter reads them inside the
+       `$obsLogs.enabled` block further down. The READER side is the
+       backend/doc-repo env row VICTORIALOGS_TENANT_ID (values.yaml,
+       default "0:0"): an operator overriding tenantId here MUST move
+       those rows to the same account:project, or the admin logs UI
+       silently shows nothing. */}}
+{{- $vlTenantParts := splitList ":" (toString ($obsLogs.tenantId | default "0:0")) -}}
+{{- $vlTenantAccount := default "0" (index $vlTenantParts 0) -}}
+{{- $vlTenantProject := "0" -}}
+{{- if gt (len $vlTenantParts) 1 }}{{- $vlTenantProject = default "0" (index $vlTenantParts 1) }}{{- end -}}
 {{- if or $obsLogs.enabled $obsMetrics.enabled $obsTraces.enabled }}
 {{- /*
   OTel Collector gateway — deployment mode. Receives OTLP from
@@ -121,6 +142,14 @@ spec:
         # Base URL only — the exporter appends /v1/logs. VictoriaLogs
         # serves OTLP ingestion under /insert/opentelemetry/v1/logs.
         endpoint: http://vlsingle-victorialogs.{{ .Values.namespace }}.svc.cluster.local:9428/insert/opentelemetry
+        # VictoriaLogs tenancy: every write carries the AccountID/ProjectID
+        # HTTP headers, split from observability.logs.tenantId
+        # ($vlTenant* computed at the top of this file — Helm template
+        # variables are block-scoped, so a variable defined inside the
+        # `if` below would not reach this expression).
+        headers:
+          AccountID: {{ $vlTenantAccount | quote }}
+          ProjectID: {{ $vlTenantProject | quote }}
         sending_queue:
           enabled: true
           num_consumers: 10

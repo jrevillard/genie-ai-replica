@@ -183,9 +183,13 @@ function request(method, path, options = {}) {
   // riding the bare transport (the #1905 lesson, one layer down).
   const retryAllowed = options.edgeResetRetry === true && method === 'POST';
   if (options.edgeResetRetry !== undefined && !retryAllowed) {
+    // String(), not JSON.stringify: the guard exists FOR garbage values,
+    // and a BigInt or a circular object would make the serializer throw
+    // synchronously out of request() — the helper always returns a
+    // promise, even about a bad flag.
     return Promise.reject(
       new Error(
-        `edgeResetRetry is POST-only and literal-true: ${method} with ${JSON.stringify(options.edgeResetRetry)} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
+        `edgeResetRetry is POST-only and literal-true: ${method} with ${String(options.edgeResetRetry)} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
       )
     );
   }

@@ -355,6 +355,9 @@ test.describe('the welcome session closes itself', () => {
 
     expect(caught, 'the verdict is the wrap, not the getter TypeError').toBeInstanceOf(Error);
     expect(caught.message, 'the getter throw did not replace the verdict').not.toContain('the getter refuses');
+    expect(caught.message, 'the unobtainable message is named honestly, never as a literal undefined').toContain(
+      'the body failure has no readable message'
+    );
     expect(caught.message, 'the close failure is named').toContain('the context refused to close');
     expect(caught.cause, 'the hostile object is kept as the cause').toBe(hostile);
     expect(log.closes, 'the close was attempted').toBe(1);

@@ -697,6 +697,17 @@ test('accepts a tel run whose text carries a rooted path and a line pin', () => 
   assert.equal(r.code, 0, r.out);
 });
 
+test('still checks a pin that precedes the scheme in the same run', () => {
+  // The exemption searches only the text BEFORE the match (#3369): a pin
+  // written before a mailto: in the same run is a real pin, and a refactor
+  // to a whole-run search would silently exempt it.
+  const root = rootedPage('Pin env:999999;mailto:x today.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('env:999999'), r.out);
+});
+
 test('still checks a rooted pin outside the mailto run on the same line', () => {
   const root = rootedPage('Mail mailto:x@example.org and pin `env:11`.\n');
   const r = run(root, { repoRoot: root });

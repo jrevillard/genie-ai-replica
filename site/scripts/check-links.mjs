@@ -558,11 +558,16 @@ const LEGACY_PROJECT_HOST = 'opensource.unicc.org';
 const LEGACY_PROJECT_PATH = 'un/itu/genie-ai';
 const LEGACY_ORIGIN = `${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`;
 const WRONG_HOST_PREFIXES = [`http://${LEGACY_ORIGIN}`, `https://${LEGACY_ORIGIN}`];
+// The origins this project lives at, as one regex fragment: the blob-link
+// strip and the anchorless scan must list the same origins, so both are
+// built from this one copy — the way SOURCE_PATH_FAMILY_SRC keeps its own
+// two readers in step.
+const BLOB_ORIGINS_SRC = `${PROJECT_WEB_PATH}|${LEGACY_ORIGIN}`;
 // The path enters the pattern as written: it holds no regex metacharacter, and
 // a rename that adds one must escape it here.  Both origins share the strip;
 // the literal `/-/blob/` that must follow keeps the boundary —
 // `…/genie-ai-wiki/-/blob/…` is another project.
-const BLOB_LINK_PATH = new RegExp(`^.*(?:${PROJECT_WEB_PATH}|${LEGACY_ORIGIN})/-/blob/[^/]+/`);
+const BLOB_LINK_PATH = new RegExp(`^.*(?:${BLOB_ORIGINS_SRC})/-/blob/[^/]+/`);
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
 // GitLab appends a query string to a blob URL when the address bar sits on a
@@ -589,7 +594,7 @@ const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)${QUERY}(${
 // match for a pin, so a pin written after a query string still leaves the
 // link to the pinned scans.
 const ANCHORLESS_BLOB = new RegExp(
-  `(?:${PROJECT_WEB_PATH}|${LEGACY_ORIGIN})/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%-]+)${QUERY}(?:${LINE_PIN.source})?`,
+  `(?:${BLOB_ORIGINS_SRC})/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%-]+)${QUERY}(?:${LINE_PIN.source})?`,
   'g'
 );
 // The paths the scoped SOURCE_PATH scan follows; it checks their existence
@@ -631,7 +636,8 @@ function insideForeignUrl(text, at) {
   if (scheme && scheme.index <= before) {
     return !runNamesOrigin(run, PROJECT_WEB_PATH) && !runNamesOrigin(run, LEGACY_ORIGIN);
   }
-  return NON_DOCUMENT_SCHEMES.some((s) => run.slice(0, before).toLowerCase().includes(s));
+  const prefix = run.slice(0, before).toLowerCase();
+  return NON_DOCUMENT_SCHEMES.some((s) => prefix.includes(s));
 }
 
 /** True when an origin occurs in the run and ends at a path boundary. */

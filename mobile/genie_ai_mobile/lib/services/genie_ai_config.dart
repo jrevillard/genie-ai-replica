@@ -228,15 +228,18 @@ class GenieAiConfig {
   static Future<void> load() async {
     if (_loaded) return;
     try {
+      // ONE verdict for the whole decision (the watchdog can flip the
+      // flag between the fetch gate and the log line below).
+      final online = ConnectivityService().isOnline;
       final Map<String, dynamic>? stored = await _lastKnownConfigOrNull();
-      final Map<String, dynamic>? served =
-          (ConnectivityService().isOnline || stored == null)
+      final Map<String, dynamic>? served = (online || stored == null)
           ? await _runtimeConfigOrNull()
           : null;
-      if (served == null && stored != null && !ConnectivityService().isOnline) {
+      if (served == null && stored != null && !online) {
         debugPrint(
           '[CONFIG] Offline — skipping the runtime config fetch '
-          '(the persisted copy answers)',
+          '(the persisted copy answers when it can, the bundled copy '
+          'otherwise)',
         );
       }
 
@@ -270,9 +273,7 @@ class GenieAiConfig {
                 as Map<String, dynamic>,
           );
         } catch (e) {
-          debugPrint(
-            '[CONFIG] The bundled copy is not adoptable either: $e',
-          );
+          debugPrint('[CONFIG] The bundled copy is not adoptable either: $e');
         }
       }
       if (adopted == null) return;

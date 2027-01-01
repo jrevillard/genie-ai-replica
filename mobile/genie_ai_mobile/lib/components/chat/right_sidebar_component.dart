@@ -796,8 +796,10 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
   ///
   /// A resolution that ANSWERED also grafts the repo id onto the row, so
   /// the shared open path (`openOkfCitation`) reuses it instead of running
-  /// a second resolve for the same concept. A FAILED resolution grafts
-  /// nothing — the open path's own resolve is its fresh attempt.
+  /// a second resolve for the same concept. A resolution that fails at the
+  /// resolve leg grafts nothing (the open path's own resolve is its fresh
+  /// attempt); a fetchCard failure leaves the graft in place — harmless,
+  /// the requested set holds the resolved key.
   Future<void> _resolveOriginSources(
     Map<String, dynamic> doc,
     OkfConceptRef conceptRef,
@@ -854,7 +856,9 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
     if (!mounted) return;
     // A failure caches the empty list under the row's OWN identity key —
     // the same key the lookup reads — so the next render hits the cache
-    // (absent rows, no refire) whether or not the row carried a repo.
+    // (absent rows, no refire). One sub-case reads elsewhere: a fetchCard
+    // failure after the graft finds the row's identity already shifted to
+    // the resolved key, whose refire the requested set holds instead.
     setState(() => _originSourcesByConcept[conceptRef.openKey] = sources);
   }
 

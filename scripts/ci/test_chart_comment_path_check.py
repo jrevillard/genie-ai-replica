@@ -427,8 +427,10 @@ def test_a_moved_census_fails_every_count_pin():
     counts = {}
     for pointer, _, _ in occurrences:
         counts[pointer] = counts.get(pointer, 0) + 1
-    unique = next(pointer for pointer, count in counts.items() if count == 1)
-    repeated = next(pointer for pointer, count in counts.items() if count > 1)
+    unique = next((p for p, count in counts.items() if count == 1), None)
+    assert unique is not None, "the census must hold a pointer seen once"
+    repeated = next((p for p, count in counts.items() if count > 1), None)
+    assert repeated is not None, "the census must hold a pointer seen twice"
 
     without_unique = [
         item for item in occurrences if item[0] != unique
@@ -446,11 +448,20 @@ def test_a_moved_census_fails_every_count_pin():
     failures = module.census_failures(without_one, files)
     assert any("pointer occurrences extracted (pinned:" in f for f in failures)
 
-    dropped_file = next(iter(files))
+    dropped_file = sorted(files)[0]
     without_file = [
         item for item in occurrences if item[1] != dropped_file
     ]
     failures = module.census_failures(without_file, files - {dropped_file})
+    assert any("files carry a pointer (pinned:" in f for f in failures)
+
+    # The census GREW past its pin: that fails too. A pin that only
+    # notices a shrinking census lets the tree drift past it silently.
+    synthetic = "charts/genieai-umbrella/synthetic.yaml"
+    bigger = occurrences + [("scripts/ci/synthetic.py", synthetic, 1)]
+    failures = module.census_failures(bigger, files | {synthetic})
+    assert any("pointers extracted (pinned:" in f for f in failures)
+    assert any("pointer occurrences extracted (pinned:" in f for f in failures)
     assert any("files carry a pointer (pinned:" in f for f in failures)
 
 

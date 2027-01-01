@@ -40,9 +40,11 @@ are the TRACKED ones - the ones the checkout's INDEX holds, which is the
 state the next commit will carry. A developer box carries build artifacts
 (``node_modules``, the vendored chart dependencies, a coverage directory)
 that a CI checkout does not, and a filesystem read would make the same
-commit pass on one and fail on the other. The tracked set is the same
-everywhere, so the verdict is the same everywhere. A tree that is not a
-git checkout (the self-test's fixtures) falls back to a filesystem walk.
+commit pass on one and fail on the other. On a CLEAN checkout the tracked
+set is the same everywhere, so the verdict is the same everywhere; a box
+with staged work carries the state it is about to commit, which is what
+the index holds. A tree that is not a git checkout (the self-test's
+fixtures) falls back to a filesystem walk.
 
 THE CENSUS IS PINNED (the ansible-flags / check-smoke-routes.sh doctrine):
 the pointer counts and the pointer-bearing file count of the SHIPPED tree
@@ -54,7 +56,7 @@ fails the run until the pins are updated consciously. The census describes
 the shipped tree, so it is checked against the shipped tree: a run over
 another tree (the self-test's fixtures) is judged on the RESOLUTION only,
 and says so. Two branches that each add a pointer pin the same next
-number, so the second merge leaves the line one pointer short of its pin:
+number, so the second merge leaves the line one pointer OVER its pin:
 loud, and the pin moves in the merge commit.
 
 KNOWN BLIND SPOTS: a YAML block scalar (a description block) is literal
@@ -64,8 +66,8 @@ read. An absolute path is a path inside the image or the container, not a
 repo-relative one, and is not read. A path whose first segment is not a
 top-level entry of the repo is not read: a path inside a container or a
 package is not a claim about this repo, but a CHART-INTERNAL path
-("templates/services/backend.yaml") is one - 16 such tokens ship, and
-#3366 tracks the gap.
+("templates/services/backend.yaml") is one - 29 such tokens (43
+occurrences) ship, and #3366 tracks the gap.
 
 Usage:
     python3 scripts/ci/chart-comment-path-check.py [--root DIR]
@@ -454,7 +456,7 @@ def collect_pointers(root, repo_paths=None):
     chart_dir = Path(root) / CHART_DIR
     if not chart_dir.is_dir():
         raise FileNotFoundError(f"no {CHART_DIR}/ tree under {root}")
-    tracked = (repo_paths or _repo_paths(root))[0]
+    tracked, _directories = repo_paths or _repo_paths(root)
     top_level = _top_level_entries(tracked)
     occurrences = []
     files = set()
@@ -489,17 +491,20 @@ def collect_pointers(root, repo_paths=None):
     return occurrences, files
 
 
-def resolution_failures(root, occurrences, repo_paths=None):
-    """The pointers that name a path this repo does not have."""
+def resolution_failures(root, occurrences, repo_paths):
+    """The pointers that name a path this repo does not have.
+
+    `repo_paths` is the set the collection saw: the same one, so the two
+    cannot judge the repo differently."""
     failures = []
-    tracked, directories = repo_paths or _repo_paths(root)
+    tracked, directories = repo_paths
     for pointer, relative, label in occurrences:
         if pointer in EXTERNAL_REFERENCES:
             continue
         if pointer not in tracked and pointer not in directories:
             failures.append(
                 f"FAIL: {relative}:{label}: comment names {pointer}, which "
-                f"does not exist in this repo (not a tracked path)"
+                f"does not exist in this repo, and is not a tracked path"
             )
     return failures
 

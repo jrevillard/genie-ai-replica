@@ -585,6 +585,33 @@ class ChatHistoryService {
   }
 
   /**
+   * Purge every chat-history row of ONE user (the reset-data server half,
+   * #1473): conversations, messages, folders and the user's queries (the
+   * Q&A records carrying the feedback), in one transaction. The store owns
+   * the AQL; this method owns the logging. Analytics rows are out of scope:
+   * derived data, not chat history.
+   * @param {String} userKey - Caller's ArangoDB user key
+   * @param {String|null} issSub - Caller's iss_sub (the queries leg's owner
+   *   filter; null skips that leg instead of matching ownerless queries)
+   * @returns {Promise<Object>} The store's per-kind removal counts
+   */
+  async purgeChatData(userKey, issSub) {
+    try {
+      logger.info('ChatHistoryService.purge_chat_data_start', { userKey });
+      const purged = await this.conversationStore.purgeUserChatGraph({ userKey, issSub });
+      logger.info('ChatHistoryService.purge_chat_data_completed', { userKey, ...purged });
+      return purged;
+    } catch (error) {
+      logger.error('ChatHistoryService.purge_chat_data_failed', {
+        userKey,
+        error: error.message,
+        stack: error.stack
+      });
+      throw error;
+    }
+  }
+
+  /**
    * Find messages related to a specific query, enforcing ownership.
    * @param {String} queryId - Query ID
    * @param {String} userId - Caller userId (iss_sub) for ownership validation

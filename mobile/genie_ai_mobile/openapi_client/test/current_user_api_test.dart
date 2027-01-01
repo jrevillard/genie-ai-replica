@@ -55,7 +55,7 @@ void main() {
 
     // Reset user profile data
     //
-    // Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date.
+    // Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date. Also purges the user's server-side chat history (conversations, messages, folders, queries and their feedback).
     //
     //Future<ApiMeResetDataPost200Response> apiMeResetDataPost() async
     test('test apiMeResetDataPost', () async {

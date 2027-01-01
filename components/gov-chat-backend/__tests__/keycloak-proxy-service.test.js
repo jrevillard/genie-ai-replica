@@ -186,6 +186,36 @@ describe('keycloak-proxy-service', () => {
     });
   });
 
+  describe('deleteUser on a vanished record (#1484)', () => {
+    it('still cleans up the orphaned uploads before answering the typed 404', async () => {
+      // Record hard-deleted mid-session: the typed 404 used to short-circuit
+      // the whole erasure, leaving Uploads/<userKey>/ behind with no path
+      // that would ever remove it. The 404 survives — the route maps it —
+      // but the orphaned uploads get one best-effort cleanup first.
+      const { NotFoundError } = require('../src/domain/errors');
+      const db = { query: jest.fn().mockResolvedValue({ next: jest.fn().mockResolvedValue(undefined) }) };
+      dbService.getConnection.mockResolvedValue(Promise.resolve(db));
+      const userProfileService = require('../src/host/identity/user-profile-service');
+
+      const rejection = keycloakProxyService.deleteUser('orphan-key');
+      await expect(rejection).rejects.toBeInstanceOf(NotFoundError);
+      await expect(rejection).rejects.toMatchObject({ statusCode: 404 });
+      expect(userProfileService.deleteUserFiles).toHaveBeenCalledWith('orphan-key');
+    });
+
+    it('still answers the typed 404 when the orphan cleanup fails (warn-only cleanup)', async () => {
+      const { NotFoundError } = require('../src/domain/errors');
+      const db = { query: jest.fn().mockResolvedValue({ next: jest.fn().mockResolvedValue(undefined) }) };
+      dbService.getConnection.mockResolvedValue(Promise.resolve(db));
+      const userProfileService = require('../src/host/identity/user-profile-service');
+      userProfileService.deleteUserFiles.mockRejectedValueOnce(new Error('EACCES: permission denied'));
+
+      const rejection = keycloakProxyService.deleteUser('orphan-key');
+      await expect(rejection).rejects.toBeInstanceOf(NotFoundError);
+      await expect(rejection).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
   describe('getServiceAccountToken', () => {
     it('should obtain a token via client credentials grant', async () => {
       keycloakProxyService._clearTokenCache();

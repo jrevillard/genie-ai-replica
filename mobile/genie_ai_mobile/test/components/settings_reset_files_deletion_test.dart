@@ -82,6 +82,24 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('shows a warning SnackBar when chatDeletionFailed is true', (
+    tester,
+  ) async {
+    // #1473: the reset purges the server-side chat history too; a purge
+    // failure rides the same warn-and-report contract as the files flag.
+    await driveResetFlow(
+      tester,
+      MockCurrentUserApi(resetBody: {'filesDeletionFailed': false, 'chatDeletionFailed': true}),
+    );
+
+    final warningText = I18nService().translate(
+      'settings.userDataResetChatFailed',
+    );
+    expect(find.widgetWithText(SnackBar, warningText), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await unmount(tester);
+  });
+
   testWidgets('shows no notification when the flag is absent (older backend)', (
     tester,
   ) async {

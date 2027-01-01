@@ -324,7 +324,10 @@ ArangoDB document).
 
 **`POST /api/me/reset-data`** — clears profile fields but **preserves**
 `email`, `createdAt`, and Keycloak credentials so JIT provisioning can
-re-bootstrap the user on the next login. This is the right endpoint for a
+re-bootstrap the user on the next login. It also purges the user's
+server-side chat history (conversations, messages, folders, queries and
+their feedback) in the same request (#1473) — usage analytics rows are
+derived data and stay. This is the right endpoint for a
 "reset my chat history but keep my account" UX; for full erasure, use
 `/delete`.
 

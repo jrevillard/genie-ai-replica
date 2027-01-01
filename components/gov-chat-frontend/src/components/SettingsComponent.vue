@@ -536,6 +536,13 @@ export default {
               'Your profile data has been reset, but some stored files could not be removed. Please contact an administrator.'
             )
           );
+        } else if (response && response.chatDeletionFailed === true) {
+          notificationService.warning(
+            this.translate(
+              'settings.userDataResetChatFailed',
+              'Your profile data has been reset, but some chat history could not be deleted. Please contact an administrator.'
+            )
+          );
         } else {
           notificationService.success(
             this.translate('settings.userDataReset', 'Your profile data has been successfully reset.')
@@ -592,9 +599,21 @@ export default {
     async deleteAccount() {
       try {
         this.isLoading = true;
+        // ONLY the deletion call sits inside this catch: once it resolves,
+        // the account is gone and retry advice can only produce a 404
+        // (#1486). The logout step cannot reject — the auth store's logout
+        // action catches its own errors and always clears local state — so
+        // every error reaching this catch is a failed DELETION, and the
+        // message below stays truthful.
         const response = await userService.deleteAccount();
         // Surface before the logout redirect: the notification must still be
-        // visible while the account is gone, the files may not be.
+        // visible while the account is gone, the files may not be. Known
+        // trade-off (#1486): the logout is a full-page Keycloak signout
+        // redirect, so this toast dies with the SPA and the landing surface
+        // is the Keycloak-hosted login page — there is no in-app screen
+        // left for a sessionStorage hand-off to render on. The brief toast
+        // is the documented behaviour; the mobile client shows its warning
+        // after the logout on its own login screen.
         if (response && response.filesDeletionFailed === true) {
           notificationService.warning(
             this.translate(

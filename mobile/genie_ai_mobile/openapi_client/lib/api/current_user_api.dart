@@ -215,7 +215,7 @@ class CurrentUserApi {
 
   /// Reset user profile data
   ///
-  /// Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date.
+  /// Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date. Also purges the user's server-side chat history (conversations, messages, folders, queries and their feedback).
   ///
   /// Note: This method returns the HTTP [Response].
   Future<Response> apiMeResetDataPostWithHttpInfo() async {
@@ -245,7 +245,7 @@ class CurrentUserApi {
 
   /// Reset user profile data
   ///
-  /// Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date.
+  /// Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date. Also purges the user's server-side chat history (conversations, messages, folders, queries and their feedback).
   Future<ApiMeResetDataPost200Response?> apiMeResetDataPost() async {
     final response = await apiMeResetDataPostWithHttpInfo();
     if (response.statusCode >= HttpStatus.badRequest) {

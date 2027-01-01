@@ -562,6 +562,8 @@ const Map<String, dynamic> esLocale = {
     "userDataReset": "Tus datos de perfil han sido restablecidos.",
     "userDataResetFilesFailed":
         "Tus datos de perfil han sido restablecidos, pero no se pudieron eliminar algunos archivos almacenados. Contacta a un administrador.",
+    "userDataResetChatFailed":
+        "Tus datos de perfil han sido restablecidos, pero no se pudo eliminar parte del historial de chat. Contacta a un administrador.",
     "accountDeletedFilesFailed":
         "Su cuenta ha sido eliminada, pero algunos archivos almacenados no pudieron eliminarse. Por favor, contacte a un administrador.",
     "failedToResetUserData": "Error al restablecer datos. Inténtalo más tarde.",

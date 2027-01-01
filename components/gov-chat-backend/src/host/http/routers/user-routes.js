@@ -7,6 +7,7 @@ const { logger } = require('../../../../shared-lib');
 const { respondInternalError } = require('../internal-error');
 const { isBuiltinRole } = require('../../../domain/user/keycloak-roles');
 const keycloakProxyService = require('../../identity/keycloak-proxy-service');
+const chatHistoryService = require('../../chat/history/chat-history-service');
 const { JIT_FORWARD_FIELDS } = require('../../../domain/user/jit-fields');
 
 /**
@@ -113,7 +114,7 @@ module.exports = (userService) => {
    * "/api/me/reset-data":
    *   post:
    *     summary: Reset user profile data
-   *     description: Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date.
+   *     description: Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date. Also purges the user's server-side chat history (conversations, messages, folders, queries and their feedback).
    *     tags: [Current User]
    *     security:
    *       - KeycloakOAuth2: ['openid']
@@ -137,6 +138,9 @@ module.exports = (userService) => {
    *                 filesDeletionFailed:
    *                   type: boolean
    *                   description: True when the uploaded files could not be removed after the reset committed — files may remain on disk.
+   *                 chatDeletionFailed:
+   *                   type: boolean
+   *                   description: True when the server-side chat history could not be purged after the reset committed — chat data may remain.
    *       401:
    *         description: Authentication required
    *       404:
@@ -153,10 +157,23 @@ module.exports = (userService) => {
       const result = await userService.resetUserData(userKey);
       logger.info(`[RESET DATA] User profile data reset successfully for user ${userId}`);
 
+      // The chat purge runs after the profile reset committed (#1473) — the
+      // dialog copy promises "profile data and chat history". Same
+      // warn-and-report shape as the files cleanup: a purge failure after a
+      // committed reset must not answer 500, it surfaces through the flag.
+      let chatDeletionFailed = false;
+      try {
+        await chatHistoryService.purgeChatData(userKey, userId);
+      } catch (chatError) {
+        chatDeletionFailed = true;
+        logger.warn(`[RESET DATA] Chat history purge failed after reset for user ${userId}: ${chatError.message}`);
+      }
+
       res.json({
         success: true,
         message: 'User profile data has been reset successfully',
-        ...result
+        ...result,
+        chatDeletionFailed
       });
     } catch (error) {
       // Typed AppErrors carry their own status and a client-facing message;

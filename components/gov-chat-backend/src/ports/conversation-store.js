@@ -131,6 +131,15 @@
 //   Removes, in one transaction, the conversation's messages and message-query
 //   edges, its ownership, category and folder edges, its file mappings and
 //   the document itself. Returns the number of messages removed.
+// @property ({userKey: string, issSub: string|null}) => Promise<{conversations: number, messages: number, folders: number, queries: number, edges: number}>} purgeUserChatGraph
+//   Removes, in one transaction, every chat-history row the user owns: the
+//   conversations their userConversations edge names (with their messages,
+//   message-query, category and file-mapping rows), the queries their
+//   iss_sub owns (the Q&A records carrying the feedback), the folders their
+//   userFolders edge names, and every edge anchored on either side. Returns
+//   the per-kind removal counts (edges lumped together). A null issSub
+//   skips the queries leg instead of matching ownerless queries. Analytics
+//   rows are out of scope: derived data, not chat history.
 // @property {(conversationId: string, messageId: string) => Promise<number>} deleteMessageGraph
 //   Removes, in one transaction, ONE message of the conversation: the
 //   message-query edges pointing at it, its reference-document rows, the
@@ -201,7 +210,8 @@ const PORT_MEMBERS = Object.freeze([
   'updateConversationFields',
   'replaceConversationCategory',
   'deleteConversationGraph',
-  'deleteMessageGraph'
+  'deleteMessageGraph',
+  'purgeUserChatGraph'
 ]);
 
 module.exports = { PORT_MEMBERS };

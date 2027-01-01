@@ -842,8 +842,7 @@ function checkSourcePaths(file, lineNo, text) {
     if (!labelPin) continue;
     const label = parsePins(labelPin[0]);
     const anchor = parsePins(`#L${m[2]}`);
-    const same =
-      label.length === anchor.length && label.every(([s, e], i) => anchor[i][0] === s && anchor[i][1] === e);
+    const same = label.length === anchor.length && label.every(([s, e], i) => anchor[i][0] === s && anchor[i][1] === e);
     if (!same) {
       anchorMismatches.push({
         file: relFile,
@@ -1183,9 +1182,7 @@ if (sourcePathProblems.length) {
 }
 
 if (anchorMismatches.length) {
-  console.error(
-    `check-links: ${anchorMismatches.length} prose blob anchor(s) disagree with their link label:\n`
-  );
+  console.error(`check-links: ${anchorMismatches.length} prose blob anchor(s) disagree with their link label:\n`);
   for (const a of anchorMismatches) {
     console.error(`  ${a.file}:${a.line}  [${a.label}] — ${a.reason}`);
   }

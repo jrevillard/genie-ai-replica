@@ -18,7 +18,7 @@ const Ajv = require('ajv');
 
 const CONFIG_DIR = path.join(__dirname, '..', '..', 'public', 'config');
 
-// The mobile app bundles its own copy of the same document under
+// The mobile app bundles its own dialect of the document under
 // assets/config/ — on the mobile the schema block is inert metadata the
 // app never compiles (#3386), but it is a shipped runtime configuration
 // all the same and is bound by the same agreement: it must satisfy the
@@ -54,7 +54,9 @@ describe('runtime config self-validation', () => {
     expect(files.length).toBeGreaterThanOrEqual(7);
   });
 
-  it.each(configs)('%s satisfies the schema it declares', (config) => {
+  // Rows of [name, config] pairs: the '%s' placeholder must receive the
+  // name string, so a failure names the document that broke.
+  it.each(configs.map((config) => [config.name, config]))('%s satisfies the schema it declares', (_name, config) => {
     const doc = JSON.parse(fs.readFileSync(config.path, 'utf8'));
 
     let validate;

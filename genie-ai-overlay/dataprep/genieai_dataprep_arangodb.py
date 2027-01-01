@@ -2836,9 +2836,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             # No ``verify`` here: python-arango >= 8 pings the connection's own
             # database when verify is set — /_db/_system/_api/database/current —
             # an endpoint a scoped service user (dataprep) cannot read, so the
-            # ping 401s and boot dies before any real work. The has_database()
-            # call below exercises the connection against the user-scoped
-            # database listing, so a dead server still surfaces immediately.
+            # ping 401s and boot dies before any real work. The listing call
+            # below (databases_accessible_to_user) exercises the connection
+            # against the user-scoped database list, so a dead server still
+            # surfaces immediately.
             sys_db = self.client.db(
                 name="_system",
                 username=os.getenv("ARANGO_USERNAME", os.getenv("ARANGO_USER", "root")),
@@ -2854,10 +2855,9 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             if db_name not in sys_db.databases_accessible_to_user():
                 sys_db.create_database(db_name)
 
-            # verify is safe on THIS handle: python-arango >= 8 pings the
-            # connection's own database, and the service user has read access
-            # to its target database (and only there — never point ARANGO_DB
-            # at _system with a scoped user).
+            # verify is safe here — the ping targets this database, which the
+            # service user can read (never point ARANGO_DB at _system with a
+            # scoped user).
             self.db = self.client.db(
                 name=db_name,
                 username=os.getenv("ARANGO_USERNAME", os.getenv("ARANGO_USER", "root")),

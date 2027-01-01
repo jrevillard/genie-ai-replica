@@ -68,10 +68,11 @@ from pathlib import Path
 # The repo root: this script lives at <root>/scripts/ci/.
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
-# The chart tree the gate walks. Every YAML/TPL file under it is read.
+# The chart tree the gate walks. Every file under it that can carry a
+# comment is read.
 CHART_DIR = "charts"
 
-# The file kinds a chart comment can live in.
+# The file kinds whose comments the gate reads.
 YAML_SUFFIXES = (".yaml", ".yml", ".tpl")
 
 # --- pinned census (the SHIPPED tree) ----------------------------------------

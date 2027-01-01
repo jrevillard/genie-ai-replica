@@ -193,6 +193,44 @@ describe('SettingsComponent — resetUserData notification', () => {
     expect(enMessages.settings.userDataResetFilesFailed).toBe(warning);
   });
 
+  // #1473: the reset now purges the server-side chat history too; a purge
+  // failure rides the same warn-and-report contract as filesDeletionFailed.
+  test('shows a warning instead of success when chatDeletionFailed is true', async () => {
+    const wrapper = await buildWrapper();
+    mockResetUserData.mockResolvedValue({ filesDeletionFailed: false, chatDeletionFailed: true });
+
+    await resetViaModal(wrapper);
+
+    expect(mockNotificationWarning).toHaveBeenCalledWith(
+      'Your profile data has been reset, but some chat history could not be deleted. Please contact an administrator.'
+    );
+    expect(mockNotificationSuccess).not.toHaveBeenCalled();
+    expect(mockI18nT).toHaveBeenCalledWith('settings.userDataResetChatFailed');
+    expect(enMessages.settings.userDataResetChatFailed).toBe(
+      'Your profile data has been reset, but some chat history could not be deleted. Please contact an administrator.'
+    );
+  });
+
+  // The two flags are independent post-commit steps and can fail together;
+  // an else-if chain would report only the first and stay silent about the
+  // other — a false deletion claim. Both warnings must fire, and the
+  // success message must not.
+  test('shows both warnings when filesDeletionFailed and chatDeletionFailed are both true', async () => {
+    const wrapper = await buildWrapper();
+    mockResetUserData.mockResolvedValue({ filesDeletionFailed: true, chatDeletionFailed: true });
+
+    await resetViaModal(wrapper);
+
+    expect(mockNotificationWarning).toHaveBeenCalledTimes(2);
+    expect(mockNotificationWarning).toHaveBeenCalledWith(
+      'Your profile data has been reset, but some stored files could not be removed. Please contact an administrator.'
+    );
+    expect(mockNotificationWarning).toHaveBeenCalledWith(
+      'Your profile data has been reset, but some chat history could not be deleted. Please contact an administrator.'
+    );
+    expect(mockNotificationSuccess).not.toHaveBeenCalled();
+  });
+
   test('keeps the error path untouched when the request fails', async () => {
     const wrapper = await buildWrapper();
     mockResetUserData.mockRejectedValue(new Error('boom'));

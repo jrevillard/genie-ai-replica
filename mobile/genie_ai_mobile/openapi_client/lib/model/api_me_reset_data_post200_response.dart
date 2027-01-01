@@ -18,6 +18,7 @@ class ApiMeResetDataPost200Response {
     this.userKey,
     this.fieldsPreserved,
     this.filesDeletionFailed,
+    this.chatDeletionFailed,
   });
 
   ///
@@ -62,13 +63,23 @@ class ApiMeResetDataPost200Response {
   ///
   bool? filesDeletionFailed;
 
+  /// True when the server-side chat history could not be purged after the reset committed — chat data may remain.
+  ///
+  /// Please note: This property should have been non-nullable! Since the specification file
+  /// does not include a default value (using the "default:" property), however, the generated
+  /// source code must fall back to having a nullable type.
+  /// Consider adding a "default:" property in the specification file to hide this note.
+  ///
+  bool? chatDeletionFailed;
+
   @override
   bool operator ==(Object other) => identical(this, other) || other is ApiMeResetDataPost200Response &&
     other.success == success &&
     other.message == message &&
     other.userKey == userKey &&
     other.fieldsPreserved == fieldsPreserved &&
-    other.filesDeletionFailed == filesDeletionFailed;
+    other.filesDeletionFailed == filesDeletionFailed &&
+    other.chatDeletionFailed == chatDeletionFailed;
 
   @override
   int get hashCode =>
@@ -77,10 +88,11 @@ class ApiMeResetDataPost200Response {
     (message == null ? 0 : message!.hashCode) +
     (userKey == null ? 0 : userKey!.hashCode) +
     (fieldsPreserved == null ? 0 : fieldsPreserved!.hashCode) +
-    (filesDeletionFailed == null ? 0 : filesDeletionFailed!.hashCode);
+    (filesDeletionFailed == null ? 0 : filesDeletionFailed!.hashCode) +
+    (chatDeletionFailed == null ? 0 : chatDeletionFailed!.hashCode);
 
   @override
-  String toString() => 'ApiMeResetDataPost200Response[success=$success, message=$message, userKey=$userKey, fieldsPreserved=$fieldsPreserved, filesDeletionFailed=$filesDeletionFailed]';
+  String toString() => 'ApiMeResetDataPost200Response[success=$success, message=$message, userKey=$userKey, fieldsPreserved=$fieldsPreserved, filesDeletionFailed=$filesDeletionFailed, chatDeletionFailed=$chatDeletionFailed]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
@@ -109,6 +121,11 @@ class ApiMeResetDataPost200Response {
     } else {
       json[r'filesDeletionFailed'] = null;
     }
+    if (this.chatDeletionFailed != null) {
+      json[r'chatDeletionFailed'] = this.chatDeletionFailed;
+    } else {
+      json[r'chatDeletionFailed'] = null;
+    }
     return json;
   }
 
@@ -132,6 +149,7 @@ class ApiMeResetDataPost200Response {
         userKey: mapValueOfType<String>(json, r'userKey'),
         fieldsPreserved: mapValueOfType<int>(json, r'fieldsPreserved'),
         filesDeletionFailed: mapValueOfType<bool>(json, r'filesDeletionFailed'),
+        chatDeletionFailed: mapValueOfType<bool>(json, r'chatDeletionFailed'),
       );
     }
     return null;

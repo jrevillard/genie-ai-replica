@@ -553,6 +553,8 @@ const Map<String, dynamic> arLocale = {
     "userDataReset": "تم إعادة تعيين بيانات ملفك الشخصي بنجاح.",
     "userDataResetFilesFailed":
         "تم إعادة تعيين بيانات ملفك الشخصي، لكن تعذّر إزالة بعض الملفات المخزنة. يرجى الاتصال بالمسؤول.",
+    "userDataResetChatFailed":
+        "تمت إعادة تعيين بيانات ملفك الشخصي، ولكن تعذر حذف جزء من سجل المحادثات. يرجى الاتصال بالمسؤول.",
     "accountDeletedFilesFailed":
         "تم حذف حسابك، لكن تعذّر إزالة بعض الملفات المخزنة. يرجى الاتصال بالمسؤول.",
     "failedToResetUserData":

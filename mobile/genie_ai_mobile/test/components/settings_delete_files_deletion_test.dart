@@ -123,6 +123,27 @@ void main() {
   });
 
   testWidgets(
+    'a post-commit logout failure never shows the failure SnackBar (#1486)',
+    (tester) async {
+      // The deletion committed (200): a logout step that rejects is logged
+      // and the flow still reaches the login screen — it must NOT surface
+      // as "failed to delete your account", advice that can only produce a
+      // 404 on retry.
+      final api = MockCurrentUserApi(deleteBody: {'success': true});
+      await driveDeleteFlowWithThrowingLogout(tester, api);
+
+      final failureText = I18nService().translate(
+        'settings.accountDeletionFailed',
+      );
+      expect(find.widgetWithText(SnackBar, failureText), findsNothing);
+      // The flow completed: the login screen the success path pushes is
+      // rendered.
+      expect(find.text('login'), findsOneWidget);
+      await unmount(tester);
+    },
+  );
+
+  testWidgets(
     'shows no warning when the flag is explicitly false (clean deletion)',
     (tester) async {
       await driveDeleteFlow(
@@ -150,4 +171,50 @@ class _NoopAuthNotifier extends AuthNotifier {
 
   @override
   Future<void> logout() async {}
+}
+
+/// Same drive as [driveDeleteFlow], but the post-commit logout step rejects
+/// (the residual throw path: a token-storage read failing mid-logout,
+/// #1486). The flow must still reach the login screen.
+Future<void> driveDeleteFlowWithThrowingLogout(
+  WidgetTester tester,
+  MockCurrentUserApi api,
+) async {
+  setupLightTokens();
+  I18nService().changeLanguage('en');
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        currentUserApiProvider.overrideWithValue(api),
+        authProvider.overrideWith(() => _ThrowingLogoutAuthNotifier()),
+      ],
+      child: testApp(
+        SettingsComponent(
+          user: {'name': 'Test User', 'email': 'test@example.test'},
+        ),
+        routes: {'/login': (_) => const Scaffold(body: Text('login'))},
+      ),
+    ),
+  );
+  await pumpFrames(tester);
+
+  final deleteTile = find.byKey(const Key('settings_delete_account_button'));
+  await tester.ensureVisible(deleteTile);
+  await pumpFrames(tester);
+  await tester.tap(deleteTile);
+  await pumpFrames(tester);
+
+  await tester.tap(find.byKey(const Key('settings_delete_confirm_button')));
+  await pumpFrames(tester);
+}
+
+class _ThrowingLogoutAuthNotifier extends AuthNotifier {
+  @override
+  AuthState build() => const AuthState.authenticated(userId: 'user-1');
+
+  @override
+  Future<void> logout() async {
+    throw StateError('token storage read failed');
+  }
 }

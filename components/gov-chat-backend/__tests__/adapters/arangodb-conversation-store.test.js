@@ -1276,6 +1276,126 @@ describe('adapters/arangodb conversation-store', () => {
     }
   });
 
+  it('purges the user chat graph in one transaction', async () => {
+    const db = fakeDb();
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    let active = false;
+    trx.step.mockImplementation(async (fn) => {
+      active = true;
+      try {
+        return await fn();
+      } finally {
+        active = false;
+      }
+    });
+    db.query.mockImplementation((template) => {
+      // Every write runs while its step is active.
+      expect(active).toBe(true);
+      // The read step answers the ownership sets; the removal step answers
+      // one counts row.
+      const row = template.query.includes('RETURN { convIds')
+        ? { convIds: [], folderIds: [], convKeys: [], msgIds: [], queryIds: [] }
+        : { conversations: 3, messages: 3, folders: 3, queries: 3, edges: 18 };
+      return Promise.resolve({ next: jest.fn().mockResolvedValue(row) });
+    });
+
+    const purged = await createConversationStore({ getDb: () => db }).purgeUserChatGraph({
+      userKey: 'u1',
+      issSub: 'iss:v1'
+    });
+
+    expect(purged).toEqual({
+      conversations: 3,
+      messages: 3,
+      folders: 3,
+      queries: 3,
+      edges: 18
+    });
+    expect(trx.commit).toHaveBeenCalled();
+
+    // The transaction's write set covers every chat-history collection the
+    // purge touches.
+    expect(db.beginTransaction.mock.calls[0][0].write).toEqual(
+      expect.arrayContaining([
+        'messages',
+        'queryMessages',
+        'queries',
+        'userConversations',
+        'conversationCategories',
+        'conversations',
+        'conversationFiles',
+        'folderConversations',
+        'folders',
+        'userFolders'
+      ])
+    );
+
+    const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    for (const fragment of [
+      'REMOVE doc IN messages',
+      'REMOVE q IN queries',
+      'REMOVE edge IN queryMessages',
+      'REMOVE edge IN conversationCategories',
+      'REMOVE doc IN conversationFiles',
+      'REMOVE edge IN folderConversations',
+      'REMOVE edge IN userConversations',
+      'REMOVE edge IN userFolders',
+      'REMOVE c IN conversations',
+      'REMOVE f IN folders'
+    ]) {
+      expect(texts).toContain(fragment);
+    }
+
+    // Two round trips only: the ownership-set read and ONE removal query —
+    // the transaction's write locks on ten collections are held across
+    // every round trip, so each extra step queues concurrent chat writes.
+    expect(db.query.mock.calls.length).toBe(2);
+
+    // The ownership anchors are bound values, never inlined: the user edges
+    // read the users/<key> id, the queries leg the caller's iss_sub.
+    const readTemplate = db.query.mock.calls
+      .map(([template]) => template)
+      .find((template) => template.query.includes('RETURN { convIds'));
+    const bindValues = Object.values(readTemplate.bindVars);
+    expect(bindValues).toContain('users/u1');
+    expect(bindValues).toContain('iss:v1');
+
+    // Both ownership legs filter on edge.role == 'owner' (#2441) — a shared
+    // (viewer/editor) edge gives access, not ownership, so a reset must
+    // never destroy a conversation or folder another user created and
+    // shared. FOUR occurrences: the two id-set reads in the read template
+    // and the two ownership-edge removals in the removal template — the
+    // shared predicate is the same fragment helper at all four sites.
+    const ownerOccurrences =
+      db.query.mock.calls
+        .map(([template]) => template.query)
+        .join('\n')
+        .split("edge.role == 'owner'").length - 1;
+    expect(ownerOccurrences).toBe(4);
+  });
+
+  it('skips the queries leg when the caller carries no iss_sub', async () => {
+    const db = fakeDb();
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    trx.step.mockImplementation(async (fn) => fn());
+    db.query.mockImplementation((template) => {
+      const row = template.query.includes('RETURN { convIds')
+        ? { convIds: [], folderIds: [], convKeys: [], msgIds: [], queryIds: [] }
+        : { conversations: 0, messages: 0, folders: 0, queries: 0, edges: 0 };
+      return Promise.resolve({ next: jest.fn().mockResolvedValue(row) });
+    });
+
+    await createConversationStore({ getDb: () => db }).purgeUserChatGraph({ userKey: 'u1', issSub: null });
+
+    // A null issSub must never produce a `userId == null` filter: that would
+    // match every ownerless (partial) query document, not this caller's.
+    const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    expect(texts).not.toContain('q.userId');
+    expect(texts).toContain('LET queryIds = []');
+  });
+
   it('reads a query document by key, or by its bare id', async () => {
     const db = fakeDb();
     const queries = { document: jest.fn().mockResolvedValue({ _key: 'q1', text: 't' }) };

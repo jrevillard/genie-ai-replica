@@ -82,6 +82,64 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('shows a warning SnackBar when chatDeletionFailed is true', (
+    tester,
+  ) async {
+    // #1473: the reset purges the server-side chat history too; a purge
+    // failure rides the same warn-and-report contract as the files flag.
+    await driveResetFlow(
+      tester,
+      MockCurrentUserApi(
+        resetBody: {'filesDeletionFailed': false, 'chatDeletionFailed': true},
+      ),
+    );
+
+    final warningText = I18nService().translate(
+      'settings.userDataResetChatFailed',
+    );
+    expect(find.widgetWithText(SnackBar, warningText), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets(
+    'shows both warnings when filesDeletionFailed and chatDeletionFailed are both true',
+    (tester) async {
+      // The two flags are independent post-commit steps and can fail
+      // together; an else-if chain would report only the first. The
+      // ScaffoldMessenger queues the two SnackBars, so the second becomes
+      // visible after the first's duration — the longer frame budget lets
+      // it surface.
+      await driveResetFlow(
+        tester,
+        MockCurrentUserApi(
+          resetBody: {'filesDeletionFailed': true, 'chatDeletionFailed': true},
+        ),
+      );
+
+      final filesText = I18nService().translate(
+        'settings.userDataResetFilesFailed',
+      );
+      final chatText = I18nService().translate(
+        'settings.userDataResetChatFailed',
+      );
+      expect(find.widgetWithText(SnackBar, filesText), findsOneWidget);
+      // The queued SnackBar becomes visible after the first one's 4 s
+      // duration plus animations: wait for it with a hard bound (250 ms
+      // pumps, 10 s ceiling) instead of a fixed sleep past it.
+      bool chatShown = false;
+      for (var i = 0; i < 40 && !chatShown; i++) {
+        await tester.pump(const Duration(milliseconds: 250));
+        chatShown = find
+            .widgetWithText(SnackBar, chatText)
+            .evaluate()
+            .isNotEmpty;
+      }
+      expect(chatShown, isTrue);
+      await unmount(tester);
+    },
+  );
+
   testWidgets('shows no notification when the flag is absent (older backend)', (
     tester,
   ) async {

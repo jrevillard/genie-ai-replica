@@ -566,6 +566,8 @@ const Map<String, dynamic> deLocale = {
     "userDataReset": "Deine Profildaten wurden erfolgreich zurückgesetzt.",
     "userDataResetFilesFailed":
         "Deine Profildaten wurden zurückgesetzt, aber einige gespeicherte Dateien konnten nicht entfernt werden. Bitte kontaktiere einen Administrator.",
+    "userDataResetChatFailed":
+        "Ihre Profildaten wurden zurückgesetzt, aber ein Teil des Chatverlaufs konnte nicht gelöscht werden. Bitte kontaktieren Sie einen Administrator.",
     "accountDeletedFilesFailed":
         "Ihr Konto wurde gelöscht, aber einige gespeicherte Dateien konnten nicht entfernt werden. Bitte kontaktieren Sie einen Administrator.",
     "failedToResetUserData":

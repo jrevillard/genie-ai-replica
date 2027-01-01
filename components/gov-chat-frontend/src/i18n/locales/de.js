@@ -1019,6 +1019,8 @@ export default {
     userDataReset: 'Ihre Profildaten wurden erfolgreich zurückgesetzt.',
     userDataResetFilesFailed:
       'Ihre Profildaten wurden zurückgesetzt, aber einige gespeicherte Dateien konnten nicht entfernt werden. Bitte kontaktieren Sie einen Administrator.',
+    userDataResetChatFailed:
+      'Ihre Profildaten wurden zurückgesetzt, aber ein Teil des Chatverlaufs konnte nicht gelöscht werden. Bitte kontaktieren Sie einen Administrator.',
     failedToResetUserData: 'Fehler beim Zurücksetzen Ihrer Profildaten. Bitte versuchen Sie es später erneut.',
     unableToLoadUser: 'Benutzerinformationen konnten nicht geladen werden. Bitte versuchen Sie es erneut.',
     retry: 'Wiederholen',

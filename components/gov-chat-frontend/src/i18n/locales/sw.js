@@ -1012,6 +1012,8 @@ export default {
     userDataReset: 'Data yako ya wasifu imewekwa upya kwa mafanikio.',
     userDataResetFilesFailed:
       'Data yako ya wasifu imewekwa upya, lakini baadhi ya faili zilizohifadhiwa hazikuweza kufutwa. Tafadhali wasiliana na msimamizi.',
+    userDataResetChatFailed:
+      'Data yako ya wasifu imewekwa upya, lakini baadhi ya historia ya mazungumzo haikufutwa. Tafadhali wasiliana na msimamizi.',
     failedToResetUserData: 'Imeshindwa kuweka upya data yako ya wasifu. Tafadhali jaribu tena.',
     unableToLoadUser: 'Imeshindwa kupakia taarifa za mtumiaji. Tafadhali jaribu tena.',
     retry: 'Jaribu tena',

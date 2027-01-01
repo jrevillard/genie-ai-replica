@@ -562,6 +562,8 @@ const Map<String, dynamic> ptLocale = {
     "userDataReset": "Seus dados de perfil foram redefinidos com sucesso.",
     "userDataResetFilesFailed":
         "Seus dados de perfil foram redefinidos, mas alguns arquivos armazenados não puderam ser removidos. Entre em contato com um administrador.",
+    "userDataResetChatFailed":
+        "Os seus dados de perfil foram redefinidos, mas não foi possível eliminar parte do histórico de conversas. Contacte um administrador.",
     "accountDeletedFilesFailed":
         "Sua conta foi excluída, mas alguns arquivos armazenados não puderam ser removidos. Por favor, entre em contato com um administrador.",
     "failedToResetUserData":

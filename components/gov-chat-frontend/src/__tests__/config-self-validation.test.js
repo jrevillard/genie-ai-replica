@@ -54,10 +54,14 @@ describe('runtime config self-validation', () => {
     expect(files.length).toBeGreaterThanOrEqual(7);
   });
 
-  // Rows of [name, config] pairs: the '%s' placeholder must receive the
-  // name string, so a failure names the document that broke.
-  it.each(configs.map((config) => [config.name, config]))('%s satisfies the schema it declares', (_name, config) => {
-    const doc = JSON.parse(fs.readFileSync(config.path, 'utf8'));
+  it('finds the mobile bundled copy', () => {
+    // A moved or renamed mobile file must fail as a named assertion,
+    // not as a raw ENOENT stack inside the walk below.
+    expect(fs.existsSync(MOBILE_CONFIG_PATH)).toBe(true);
+  });
+
+  it.each(configs)('$name satisfies the schema it declares', ({ path }) => {
+    const doc = JSON.parse(fs.readFileSync(path, 'utf8'));
 
     let validate;
     expect(() => {

@@ -176,32 +176,20 @@ describe('Quick Help button contract across every shipped configuration', () => 
     expect(schemaWithoutEnum).toEqual([]);
   });
 
-  // The title contract (#3384): the runtime title gate owns the
-  // failure. A schema-carrying configuration with a valid id and a
-  // missing title used to be refused at boot by the document's own
-  // schema (`title` in the buttons' `required`) while the runtime gate
-  // renders a per-card broken card with its caption — the module's own
-  // rule — and the mobile (which parses ungated) degrades the same
-  // way. The schema no longer requires `title`: a title-less button
-  // boots and renders broken, on both platforms.
-  it.each(SOURCES.map((source) => [source.label, source]))(
-    '%s: the button schema no longer requires a title',
-    (_label, source) => {
-      for (const name of shippedFiles(source)) {
-        const cfg = readJson(path.join(source.dir, name));
-        const items = buttonsItemsOf(cfg);
-        expect(Array.isArray(items?.required)).toBe(true);
-        expect(items.required).not.toContain('title');
-      }
-    }
-  );
-
-  // The loader verdict, on the WEB source only: those are the files the
-  // web's loader fetches and compiles (the document is its own schema,
-  // so the mutation validates against itself). The mobile document
+  // The title contract (#3384), ONE test at the strongest boundary —
+  // the web loader compiling the document against its own schema. A
+  // schema-carrying configuration with a valid id and a missing title
+  // used to be refused at boot by the document's own schema (`title` in
+  // the buttons' `required`) while the runtime gate renders a per-card
+  // broken card with its caption — the module's own rule — and the
+  // mobile (which parses ungated) degrades the same way. The schema no
+  // longer requires `title`: a title-less button boots and renders
+  // broken, on both platforms. On the WEB source only: those are the
+  // files the web's loader fetches and compiles. The mobile document
   // carries its own dialect the web never serves — its bundled file's
-  // schema block is inert metadata the mobile never compiles — so the
-  // schema-verdict assertion would test nothing there.
+  // schema block is inert metadata the mobile never compiles (#3386) —
+  // so a structural pin over both sources would duplicate this verdict
+  // on the web and guard nothing on the mobile.
   it('web: a title-less button still validates — the runtime gate owns the failure', () => {
     const source = webSource();
     expect(source).toBeTruthy();

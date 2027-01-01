@@ -667,6 +667,72 @@ test('still checks a backend path inside a bare legacy-instance URL — the froz
   assert.match(r.out, /past the end/);
 });
 
+// #3369 shape 1: a non-:// scheme run (`mailto:`) is not a URL, and its text
+// is an address, never a repository path — the pin scans must skip the whole
+// run, while a pin outside it on the same line stays checked.
+test('accepts a mailto run whose text carries a rooted path and a line pin', () => {
+  const root = rootedPage('Contact mailto:docs/env?ref_type=heads#L999999 today.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('accepts a mailto run whose text carries a backend source path', () => {
+  const root = sourcePage('Write to mailto:components/gov-chat-backend/src/host/main.js:999999 today.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('still checks a rooted pin outside the mailto run on the same line', () => {
+  const root = rootedPage('Mail mailto:x@example.org and pin `env:11`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('env:11'), r.out);
+});
+
+// #3369 shape 2: a legacy-instance blob URL is this project's tree for the
+// pin scans too — the strip beside the gitlab.com one — so a stale pin or a
+// missing file there is reported and the citation is repointed at gitlab.com.
+test('rejects a past-the-end line pin on a bare legacy-instance blob URL', () => {
+  const root = rootedPage('Pin https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/env#L999999 in prose.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('env#L999999'), r.out);
+});
+
+test('accepts a valid line pin on a bare legacy-instance blob URL', () => {
+  const root = rootedPage('Pin https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/env#L5 in prose.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('rejects an anchorless legacy-instance blob link whose file does not exist', () => {
+  const root = claimPage(
+    'title: "Page"',
+    'See https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/docs/GONE.md in prose.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('docs/GONE.md'), r.out);
+});
+
+test('accepts an anchorless legacy-instance blob link whose file exists', () => {
+  const root = claimPage(
+    'title: "Page"',
+    'See https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/docs/README.md in prose.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('leaves a legacy-instance sibling project blob URL alone', () => {
+  const root = rootedPage('Wiki https://opensource.unicc.org/un/itu/genie-ai-wiki/-/blob/main/env#L999999.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
 test('ignores source placeholders and paths inside fenced code blocks', () => {
   const root = sourcePage(
     'Create `components/gov-chat-backend/src/host/ghost/<name>-routes.js`, `components/gov-chat-backend/src/host/ghost/<area>/foo.js`, `components/gov-chat-backend/src/host/ghost/<name>_routes.js`, `components/gov-chat-backend/src/host/ghost/{area}/foo.js`, `components/gov-chat-backend/src/host/.../foo.js`, `components/gov-chat-backend/src/host/ghostdir/...` and `components/gov-chat-backend/src/host/ghost/foo.js…`.\n\n```\ncomponents/gov-chat-backend/src/host/ghost/example-only.js\n```\n'

@@ -36,7 +36,8 @@ documentation. A pointer names a FILE: either a path with an extension,
 or a path the repo tracks without one (``charts/ci/kube-version``).
 
 THE REPO IS READ FROM GIT, NOT FROM THE FILESYSTEM: the paths that exist
-are the TRACKED ones. A developer box carries build artifacts
+are the TRACKED ones - the ones the checkout's INDEX holds, which is the
+state the next commit will carry. A developer box carries build artifacts
 (``node_modules``, the vendored chart dependencies, a coverage directory)
 that a CI checkout does not, and a filesystem read would make the same
 commit pass on one and fail on the other. The tracked set is the same
@@ -52,15 +53,19 @@ run, never a pass. Adding or removing a pointer changes the numbers and
 fails the run until the pins are updated consciously. The census describes
 the shipped tree, so it is checked against the shipped tree: a run over
 another tree (the self-test's fixtures) is judged on the RESOLUTION only,
-and says so.
+and says so. Two branches that each add a pointer pin the same next
+number, so the second merge leaves the line one pointer short of its pin:
+loud, and the pin moves in the merge commit.
 
 KNOWN BLIND SPOTS: a YAML block scalar (a description block) is literal
 content, not a comment, and is not read - a Helm comment inside one is
 not read either. A path inside a URL is another host's path and is not
 read. An absolute path is a path inside the image or the container, not a
 repo-relative one, and is not read. A path whose first segment is not a
-top-level entry of the repo is not read: the claim it makes is about
-something else.
+top-level entry of the repo is not read: a path inside a container or a
+package is not a claim about this repo, but a CHART-INTERNAL path
+("templates/services/backend.yaml") is one - 16 such tokens ship, and
+#3366 tracks the gap.
 
 Usage:
     python3 scripts/ci/chart-comment-path-check.py [--root DIR]
@@ -436,7 +441,7 @@ def _json_comments(text, relative):
     return found
 
 
-def collect_pointers(root):
+def collect_pointers(root, repo_paths=None):
     """The pointers of the chart tree under `root`.
 
     Returns (occurrences, files) where an occurrence is
@@ -449,7 +454,7 @@ def collect_pointers(root):
     chart_dir = Path(root) / CHART_DIR
     if not chart_dir.is_dir():
         raise FileNotFoundError(f"no {CHART_DIR}/ tree under {root}")
-    tracked = _repo_paths(root)[0]
+    tracked = (repo_paths or _repo_paths(root))[0]
     top_level = _top_level_entries(tracked)
     occurrences = []
     files = set()
@@ -484,17 +489,17 @@ def collect_pointers(root):
     return occurrences, files
 
 
-def resolution_failures(root, occurrences):
+def resolution_failures(root, occurrences, repo_paths=None):
     """The pointers that name a path this repo does not have."""
     failures = []
-    tracked, directories = _repo_paths(root)
+    tracked, directories = repo_paths or _repo_paths(root)
     for pointer, relative, label in occurrences:
         if pointer in EXTERNAL_REFERENCES:
             continue
         if pointer not in tracked and pointer not in directories:
             failures.append(
                 f"FAIL: {relative}:{label}: comment names {pointer}, which "
-                f"does not exist in this repo"
+                f"does not exist in this repo (not a tracked path)"
             )
     return failures
 
@@ -563,11 +568,12 @@ def main(argv):
         print(f"FAIL: {root} is not a directory", file=sys.stderr)
         return 2
     try:
-        occurrences, files = collect_pointers(root)
+        repo_paths = _repo_paths(root)
+        occurrences, files = collect_pointers(root, repo_paths)
     except (FileNotFoundError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
-    failures = resolution_failures(root, occurrences)
+    failures = resolution_failures(root, occurrences, repo_paths)
     # The census describes the SHIPPED tree: a run over another tree (the
     # self-test's fixtures) is judged on the resolution only.
     shipped = root == REPO_ROOT.resolve()

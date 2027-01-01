@@ -276,6 +276,31 @@ def test_a_parent_relative_link_resolves_against_its_own_file(tmp_path):
     assert "docs/charts/absent.md" in proc.stderr
 
 
+def test_a_parent_relative_link_that_resolves_to_a_live_file_passes(tmp_path):
+    """The resolution lands on the file the link names, not on a path that
+    merely looks like one."""
+    root = _tree(tmp_path, "", top_level=("scripts", "docs"))
+    (root / "docs/charts").mkdir(parents=True, exist_ok=True)
+    (root / "docs/charts/present.md").write_text("x\n", encoding="utf-8")
+    (root / "charts/README.md").write_text(
+        "see [the status](../docs/charts/present.md)\n", encoding="utf-8"
+    )
+    assert "docs/charts/present.md" in _pointers(root)
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_a_parent_relative_link_that_climbs_out_of_the_repo_is_dropped(tmp_path):
+    """A path that climbs above the repo root names something outside the
+    repo: it cannot be resolved here, and it is not a pointer."""
+    root = _tree(tmp_path, "", top_level=("scripts", "docs", "etc"))
+    (root / "charts/README.md").write_text(
+        "see [the host](../../etc/config.json)\n", encoding="utf-8"
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_a_json_comment_field_is_a_pointer(tmp_path):
     """JSON's own comment convention is the "$comment" key."""
     root = _tree(tmp_path, "")
@@ -378,9 +403,9 @@ def test_a_narrowed_extraction_fails_the_census():
     in must fail, even when the counts could still balance."""
     module = _load_module()
     occurrences, files = module.collect_pointers(REPO_ROOT)
-    # Drop the dataprep bools pointer: the census still counts 31 pointers
-    # only if the removal is compensated, so assert the presence pin
-    # catches it on its own.
+    # Drop the dataprep bools pointer: the counts could still balance if
+    # another pointer took its place, so the presence pin is what catches
+    # the narrowing on its own.
     filtered = [
         item
         for item in occurrences
@@ -390,6 +415,43 @@ def test_a_narrowed_extraction_fails_the_census():
     assert any(
         "values-schema-bools-check.py" in failure for failure in failures
     )
+
+
+def test_a_moved_census_fails_every_count_pin():
+    """The three count pins are the mechanism the census doctrine names,
+    and each of them must fail when the census moves: deleting any of the
+    three checks leaves this test red."""
+    module = _load_module()
+    occurrences, files = module.collect_pointers(REPO_ROOT)
+
+    counts = {}
+    for pointer, _, _ in occurrences:
+        counts[pointer] = counts.get(pointer, 0) + 1
+    unique = next(pointer for pointer, count in counts.items() if count == 1)
+    repeated = next(pointer for pointer, count in counts.items() if count > 1)
+
+    without_unique = [
+        item for item in occurrences if item[0] != unique
+    ]
+    failures = module.census_failures(without_unique, files)
+    assert any("pointers extracted (pinned:" in f for f in failures)
+
+    without_one = []
+    dropped = False
+    for item in occurrences:
+        if not dropped and item[0] == repeated:
+            dropped = True
+            continue
+        without_one.append(item)
+    failures = module.census_failures(without_one, files)
+    assert any("pointer occurrences extracted (pinned:" in f for f in failures)
+
+    dropped_file = next(iter(files))
+    without_file = [
+        item for item in occurrences if item[1] != dropped_file
+    ]
+    failures = module.census_failures(without_file, files - {dropped_file})
+    assert any("files carry a pointer (pinned:" in f for f in failures)
 
 
 def test_a_vacuous_run_fails_the_census():

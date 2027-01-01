@@ -666,7 +666,7 @@ Validate data residency by running a complete authentication cycle with external
 ```bash
 # 1. Block all outbound traffic from Docker except internal subnet
 #    Replace 172.17.0.0/16 with your Docker network if it differs (e.g., 10.0.0.0/8)
-sudo iptables -I DOCKER-USER -o eth0 -d ! 172.17.0.0/16 -j DROP
+sudo iptables -I DOCKER-USER -o eth0 ! -d 172.17.0.0/16 -j DROP
 
 # 2. Verify stack is still running
 docker compose ps
@@ -679,7 +679,7 @@ docker compose ps
 #    - Log out
 
 # 4. Remove the iptables rule (restore connectivity)
-sudo iptables -D DOCKER-USER -o eth0 -d ! 172.17.0.0/16 -j DROP
+sudo iptables -D DOCKER-USER -o eth0 ! -d 172.17.0.0/16 -j DROP
 ```
 
 #### Method B: Physical Disconnect (universal)

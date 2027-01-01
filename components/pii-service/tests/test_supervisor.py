@@ -7,8 +7,9 @@ so a kernel OOM kill and the supervisor's own pong-timeout SIGKILL are
 indistinguishable in one read — the gap that left the historical post-scan
 worker deaths "individually unattributed" (#1060). supervisor.py wraps
 `Multiprocess.keep_subprocess_alive` to report exit code / signal, the cgroup
-`oom_kill` counter delta around the death window, and the elapsed time since
-the slot first held a process. These tests pin that attribution contract:
+`oom_kill` counter delta over the window that ended with the death, and the
+elapsed time since the slot first held a process. These tests pin that
+attribution contract:
 
   1. classify_exit maps every exitcode class to a human cause.
   2. The cgroup readers: v2 primary, v1 fallback, unlimited/absent => no
@@ -17,6 +18,11 @@ the slot first held a process. These tests pin that attribution contract:
      and elapsed time, and stamps fresh start times for respawned slots —
      while the stock method still runs unchanged (respawn behaviour is
      uvicorn's, not ours).
+  4. The OOM baseline PREDATES the kill: the counter already includes a
+     genuine OOM by the time the death is visible, so the delta is taken
+     against the previous tick's snapshot — a baseline read after the death
+     would report 0 for every real OOM (the misattribution #1728 exists to
+     end).
 
 The uvicorn Process object is faked: the wrapper reads only `is_alive()`,
 `pid` and `process.exitcode`.
@@ -50,8 +56,8 @@ def test_classify_exit(exitcode, expected):
 
 
 def test_classify_exit_unknown_signal():
-    # 32 is not a signal in Python's Linux signal set (SIGRTMIN-1), so the
-    # number has no name — the unnamed branch, not a real-time signal name.
+    # 32 is glibc's internal SIGCANCEL — real in the kernel, but not in
+    # Python's public signal.Signals — so the number has no name here.
     assert "unnamed" in supervisor.classify_exit(-32)
 
 
@@ -79,7 +85,15 @@ def test_memory_limit_v1_fallback(tmp_path):
 
 
 def test_memory_limit_v1_unlimited_is_none(tmp_path):
-    # v1 encodes unlimited as the ~9.2e18 sentinel.
+    # v1 encodes unlimited as the page-aligned sentinel just under 2**63 —
+    # the exact value a real unlimited host reports (9223372036854771712).
+    v1 = tmp_path / "limit_in_bytes"
+    v1.write_text(f"{2**63 - 4096}\n")
+    assert supervisor.read_cgroup_memory_limit("/nonexistent", str(v1)) is None
+
+
+def test_memory_limit_v1_sentinel_boundary_is_none(tmp_path):
+    # Anything at or beyond 2**62 is the sentinel, never a real limit.
     v1 = tmp_path / "limit_in_bytes"
     v1.write_text(f"{2**62}\n")
     assert supervisor.read_cgroup_memory_limit("/nonexistent", str(v1)) is None
@@ -135,7 +149,7 @@ class FakeSupervisorProcess:
         self._alive = alive
         self.process = FakeRawProcess(exitcode)
 
-    def is_alive(self):
+    def is_alive(self, timeout=5.0):
         return self._alive
 
 
@@ -163,7 +177,11 @@ def patch_original(monkeypatch):
 
 @pytest.fixture()
 def oom_counter(monkeypatch):
-    """read_oom_kill_count returning queued values (before-read, after-read)."""
+    """read_oom_kill_count returning queued values, one per read.
+
+    A dying tick reads twice (the death's current reading, then the
+    end-of-tick snapshot); a quiet tick reads once (the snapshot only).
+    """
 
     def _queue(values):
         queue = list(values)
@@ -172,13 +190,24 @@ def oom_counter(monkeypatch):
     return _queue
 
 
-def test_wrapper_reports_dead_child_exit_status(caplog, patch_original, oom_counter):
+@pytest.fixture()
+def install_baseline(monkeypatch):
+    """Pin the module-level install-time OOM baseline (the no-snapshot fallback)."""
+
+    def _set(value):
+        monkeypatch.setattr(supervisor, "_oom_baseline", value)
+
+    return _set
+
+
+def test_wrapper_reports_dead_child_exit_status(caplog, patch_original, oom_counter, install_baseline):
     def respawn_dead_slot(mp):
         # What the stock method does: replace the dead slot with a new process.
         mp.processes[0] = FakeSupervisorProcess(12, alive=True)
 
     calls = patch_original(respawn_dead_slot)
-    oom_counter([3, 3])  # OOM counter did not move across the death window
+    install_baseline(3)
+    oom_counter([3, 3])  # death reading, end-of-tick snapshot: counter did not move
     started = time.monotonic() - 100
     mp = FakeMultiprocess(
         [
@@ -192,7 +221,7 @@ def test_wrapper_reports_dead_child_exit_status(caplog, patch_original, oom_coun
 
     assert calls == [mp]  # the stock method still ran
     assert "Child" not in caplog.text  # the stock line is uvicorn's, not ours
-    assert "pii child death: pid=10 exitcode=-9 cause=SIGKILL (signal 9) oom_delta=0" in caplog.text
+    assert "pii child death: pid=10 exitcode=-9 cause=SIGKILL (signal 9) oom_delta(window)=0" in caplog.text
     assert "elapsed_s=" in caplog.text
     # The dead slot's start stamp is dropped; the respawned slots are stamped fresh.
     assert 10 not in mp._pii_start_times
@@ -200,19 +229,58 @@ def test_wrapper_reports_dead_child_exit_status(caplog, patch_original, oom_coun
     assert 12 in mp._pii_start_times
 
 
-def test_wrapper_flags_kernel_oom_when_counter_moves(caplog, patch_original, oom_counter):
+def test_wrapper_flags_kernel_oom_against_previous_tick_snapshot(caplog, patch_original, oom_counter):
     patch_original(lambda mp: None)
-    oom_counter([3, 5])  # +2 kernel oom_kill events across the death window
+    # Previous tick's snapshot: 3. This tick's readings: the kill already
+    # counted (5). Delta +2 against the baseline that PREDATES the kill.
     mp = FakeMultiprocess([FakeSupervisorProcess(20, alive=False, exitcode=-9)])
+    mp._pii_oom_snapshot = 3
+    oom_counter([5, 5])
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
         supervisor.instrumented_keep_subprocess_alive(mp)
 
-    assert "oom_delta=+2" in caplog.text
+    assert "oom_delta(window)=+2" in caplog.text
     assert "cause=SIGKILL (signal 9)" in caplog.text
 
 
-def test_wrapper_reports_app_crash_exit_code(caplog, patch_original, oom_counter):
+def test_wrapper_reports_genuine_oom_that_the_current_reading_already_counts(caplog, patch_original, oom_counter):
+    """The #1728 regression pin: a baseline read AT death time would see the
+    kill already counted and report 0 — hiding every genuine OOM behind the
+    supervisor's own SIGKILL signature."""
     patch_original(lambda mp: None)
+    mp = FakeMultiprocess([FakeSupervisorProcess(21, alive=False, exitcode=-9)])
+    mp._pii_oom_snapshot = 6  # stored before the kernel killed the worker
+    oom_counter([7, 7])  # the current reading already includes the kill
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        supervisor.instrumented_keep_subprocess_alive(mp)
+
+    assert "oom_delta(window)=+1" in caplog.text
+
+
+def test_wrapper_uses_install_baseline_before_any_snapshot(caplog, patch_original, oom_counter, install_baseline):
+    patch_original(lambda mp: None)
+    install_baseline(10)
+    oom_counter([13, 13])
+    mp = FakeMultiprocess([FakeSupervisorProcess(22, alive=False, exitcode=-9)])
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        supervisor.instrumented_keep_subprocess_alive(mp)
+
+    assert "oom_delta(window)=+3" in caplog.text
+    assert mp._pii_oom_snapshot == 13  # the tick-end snapshot took over
+
+
+def test_wrapper_snapshots_counter_on_a_quiet_tick(patch_original, oom_counter):
+    patch_original(lambda mp: None)
+    oom_counter([7])
+    mp = FakeMultiprocess([FakeSupervisorProcess(40, alive=True)])
+    supervisor.instrumented_keep_subprocess_alive(mp)
+
+    assert mp._pii_oom_snapshot == 7  # unconditional end-of-tick snapshot
+
+
+def test_wrapper_reports_app_crash_exit_code(caplog, patch_original, oom_counter, install_baseline):
+    patch_original(lambda mp: None)
+    install_baseline(0)
     oom_counter([0, 0])
     mp = FakeMultiprocess([FakeSupervisorProcess(30, alive=False, exitcode=1)])
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
@@ -223,6 +291,7 @@ def test_wrapper_reports_app_crash_exit_code(caplog, patch_original, oom_counter
 
 def test_wrapper_silent_when_nothing_died(caplog, patch_original, oom_counter):
     patch_original(lambda mp: None)
+    oom_counter([9])
     mp = FakeMultiprocess([FakeSupervisorProcess(40, alive=True)])
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
         supervisor.instrumented_keep_subprocess_alive(mp)
@@ -231,8 +300,9 @@ def test_wrapper_silent_when_nothing_died(caplog, patch_original, oom_counter):
     assert 40 in mp._pii_start_times  # the live child is stamped for later
 
 
-def test_wrapper_without_start_stamp_reports_unknown_elapsed(caplog, patch_original, oom_counter):
+def test_wrapper_without_start_stamp_reports_unknown_elapsed(caplog, patch_original, oom_counter, install_baseline):
     patch_original(lambda mp: None)
+    install_baseline(0)
     oom_counter([0, 0])
     mp = FakeMultiprocess([FakeSupervisorProcess(50, alive=False, exitcode=-9)])
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
@@ -241,13 +311,14 @@ def test_wrapper_without_start_stamp_reports_unknown_elapsed(caplog, patch_origi
     assert "elapsed_s=unknown" in caplog.text
 
 
-def test_wrapper_lazy_initializes_start_times(caplog, patch_original, oom_counter):
+def test_wrapper_lazy_initializes_start_times(caplog, patch_original, oom_counter, install_baseline):
     # The stock Multiprocess instance never carries _pii_start_times — the
     # wrapper must attach it on first use (caught by the live smoke run).
     def respawn_dead_slot(mp):
         mp.processes[0] = FakeSupervisorProcess(61, alive=True)
 
     patch_original(respawn_dead_slot)
+    install_baseline(0)
     oom_counter([0, 0])
     mp = FakeMultiprocess([FakeSupervisorProcess(60, alive=False, exitcode=-9)])
     del mp._pii_start_times

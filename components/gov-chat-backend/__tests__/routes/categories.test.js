@@ -303,29 +303,23 @@ describe('POST /api/service-categories (AC15)', () => {
 // ============================================================
 describe('DELETE /api/service-categories/:categoryId (AC16)', () => {
   it('should return 200 when category exists', async () => {
-    serviceCategoryService.categoryExists.mockResolvedValue(true);
     serviceCategoryService.deleteCategory.mockResolvedValue({});
 
     const response = await authDelete('/api/service-categories/cat-1');
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ message: 'Category cat-1 deleted successfully' });
-    expect(serviceCategoryService.categoryExists).toHaveBeenCalledWith('cat-1');
     expect(serviceCategoryService.deleteCategory).toHaveBeenCalledWith('cat-1');
-    // Verify categoryExists is called before deleteCategory
-    const existsOrder = serviceCategoryService.categoryExists.mock.invocationCallOrder[0];
-    const deleteOrder = serviceCategoryService.deleteCategory.mock.invocationCallOrder[0];
-    expect(existsOrder).toBeLessThan(deleteOrder);
   });
 
   it('should return 404 when category not found', async () => {
-    serviceCategoryService.categoryExists.mockResolvedValue(false);
+    serviceCategoryService.deleteCategory.mockRejectedValue(new NotFoundError('Category nonexistent not found'));
 
     const response = await authDelete('/api/service-categories/nonexistent');
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({ message: 'Category nonexistent not found' });
-    expect(serviceCategoryService.deleteCategory).not.toHaveBeenCalled();
+    expect(serviceCategoryService.deleteCategory).toHaveBeenCalledWith('nonexistent');
   });
 });
 
@@ -503,9 +497,6 @@ describe('error-path status contract', () => {
     ['DELETE', '/api/service-categories/cat-1', 'deleteCategory']
   ])('%s %s renders a typed status instead of a flat 500', async (method, path, methodName) => {
     serviceCategoryService[methodName].mockRejectedValue(new AppError('gone wrong', 503));
-    if (methodName === 'deleteCategory') {
-      serviceCategoryService.categoryExists.mockResolvedValue(true);
-    }
 
     const response = await request(app)[method.toLowerCase()](path).set('Authorization', `Bearer ${validToken}`);
 
@@ -566,9 +557,6 @@ describe('expected 404 logging contract', () => {
     ['PUT', '/api/service-categories/services/svc-1', 'updateServiceWithTranslations', 'Service svc-1 not found'],
     ['GET', '/api/service-categories/cat-1/translations', 'getCategoryTranslations', 'Category cat-1 not found']
   ])('%s %s: a typed client error is one warn line, never an error line', async (method, path, methodName, subject) => {
-    if (methodName === 'deleteCategory') {
-      serviceCategoryService.categoryExists.mockResolvedValue(true);
-    }
     serviceCategoryService[methodName].mockRejectedValue(new NotFoundError(subject));
 
     const response = await request(app)[method.toLowerCase()](path).set('Authorization', `Bearer ${validToken}`);

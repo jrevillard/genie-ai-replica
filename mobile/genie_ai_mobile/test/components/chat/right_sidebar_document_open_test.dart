@@ -21,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/right_sidebar_component.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
 import 'package:genie_ai_mobile/services/auth/auth_interceptor.dart';
+import 'package:genie_ai_mobile/services/auth/token_storage.dart';
 import 'package:genie_ai_mobile/services/i18n_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:openapi/api.dart';
@@ -30,6 +31,7 @@ import '../../okf/helpers/browser_fakes.dart';
 /// Records the requests it is handed and answers a canned PDF body.
 class FakeRepositoryClient extends http.BaseClient {
   final List<Uri> requested = [];
+  final List<String?> authorizationHeaders = [];
   int status = 200;
   Uint8List body = Uint8List.fromList(utf8.encode('%PDF-1.4 fake'));
   String contentType = 'application/pdf';
@@ -41,6 +43,7 @@ class FakeRepositoryClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requested.add(request.url);
+    authorizationHeaders.add(request.headers['Authorization']);
     final thrown = throwOnSend;
     if (thrown != null) throw thrown;
     return http.StreamedResponse(
@@ -65,10 +68,27 @@ void main() {
     addTearDown(container.dispose);
   });
 
+  /// The sidebar under test rides the REAL AuthInterceptor over the fake
+  /// transport — the suite's contract ("the authenticated client") proves
+  /// the whole chain: the storage's token injected as the Authorization
+  /// header, the fetch shape, the notice ladder.
   Future<void> pumpSidebar(
     WidgetTester tester, {
     List<Map> documents = const [],
   }) async {
+    final storage = InMemoryTokenStorage()
+      ..saveTokens(
+        accessToken: 'test-token',
+        idToken: '',
+        refreshToken: 'r',
+        accessTokenExpiration: DateTime.now().add(const Duration(hours: 1)),
+      );
+    final interceptor = AuthInterceptor(
+      tokenStorage: storage,
+      onRefreshToken: () async {},
+      inner: client,
+    );
+    addTearDown(interceptor.close);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -77,7 +97,7 @@ void main() {
           home: Scaffold(
             body: RightSidebarComponent(
               relatedDocuments: documents,
-              httpClient: client,
+              httpClient: interceptor,
             ),
           ),
         ),
@@ -124,6 +144,14 @@ void main() {
       reason:
           'The raw ?access_token= URL param is the bearer-leak the issue '
           'retires — the token rides the Authorization header.',
+    );
+    expect(
+      client.authorizationHeaders.single,
+      startsWith('Bearer '),
+      reason:
+          'The contract named "authenticated client" must actually prove '
+          'the Authorization header rides the fetch (a plain http.Client '
+          'would keep this suite green while the real app 401s).',
     );
   });
 
@@ -289,5 +317,123 @@ void main() {
     // assertion with the key string on both sides.
     expect(tr('auth.sessionExpired'), isNot('auth.sessionExpired'));
     expect(find.text(tr('auth.sessionExpired')), findsOneWidget);
+  });
+
+  testWidgets(
+    'two repositories serving the same concept slug resolve their OWN '
+    'origin rows',
+    (tester) async {
+      // The session caches key the OkfConceptRef identity (repo included):
+      // the same concept id can live in two repositories, and a
+      // concept-id-only key would render one repo's rows under the other's
+      // card — and tap through to the other repo's file.
+      fake.repoByConcept['svc'] = 'repo-a';
+      fake.cardsByRepo['repo-a'] = {
+        'svc': ConceptCard(
+          repoId: 'repo-a',
+          conceptId: 'svc',
+          title: 'A',
+          sources: [
+            ConceptCardSource(
+              kind: 'file',
+              fileId: 'fa-1',
+              fileName: 'origin-a.pdf',
+            ),
+          ],
+        ),
+      };
+      fake.cardsByRepo['repo-b'] = {
+        'svc': ConceptCard(
+          repoId: 'repo-b',
+          conceptId: 'svc',
+          title: 'B',
+          sources: [
+            ConceptCardSource(
+              kind: 'file',
+              fileId: 'fb-1',
+              fileName: 'origin-b.pdf',
+            ),
+          ],
+        ),
+      };
+      final docA = {
+        'source': 'okf-concept',
+        'concept_id': 'svc',
+        'document_name': 'Card A',
+      };
+      final docB = {
+        'source': 'okf-concept',
+        'repo_id': 'repo-b',
+        'concept_id': 'svc',
+        'document_name': 'Card B',
+      };
+      await pumpSidebar(tester, documents: [docA, docB]);
+      await settleUntil(
+        tester,
+        () => find.text('origin-b.pdf').evaluate().isNotEmpty,
+      );
+
+      expect(find.text('origin-a.pdf'), findsOneWidget);
+      expect(find.text('origin-b.pdf'), findsOneWidget);
+      expect(fake.cardCalls, 2, reason: 'one fetch per concept IDENTITY');
+    },
+  );
+
+  testWidgets('a rebuild during the in-flight resolution does not refetch', (
+    tester,
+  ) async {
+    // The requested-set guard is the I2 fix: hold the card future pending
+    // across rebuilds and the fetch count must stay at one.
+    final held = fake.holdCard('svc');
+    fake.repoByConcept['svc'] = 'repo-9';
+    final doc = {
+      'source': 'okf-concept',
+      'concept_id': 'svc',
+      'document_name': 'Service Directory',
+    };
+    await pumpSidebar(tester, documents: [doc]);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fake.cardCalls, 1);
+
+    // Rebuilds during the window (FAQ translation setStates fire here in
+    // production) re-run _sourcesFor — the guard fires nothing.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(fake.cardCalls, 1, reason: 'the in-flight guard held');
+
+    held.complete(
+      ConceptCard(
+        repoId: 'repo-9',
+        conceptId: 'svc',
+        title: 'Service Directory',
+        sources: [
+          ConceptCardSource(kind: 'file', fileId: 'f-1', fileName: 'late.pdf'),
+        ],
+      ),
+    );
+    await settleUntil(
+      tester,
+      () => find.text('late.pdf').evaluate().isNotEmpty,
+    );
+    expect(find.text('late.pdf'), findsOneWidget);
+  });
+
+  testWidgets('a malformed entry in a caller-supplied okfSources list is '
+      'skipped, not thrown mid-build', (tester) async {
+    const doc = {
+      'source': 'okf-concept',
+      'repo_id': 'repo-9',
+      'concept_id': 'svc',
+      'document_name': 'Service Directory',
+      'okfSources': [
+        'garbage',
+        {'kind': 'file', 'file_id': 'f-2', 'file_name': 'valid.pdf'},
+      ],
+    };
+    await pumpSidebar(tester, documents: [doc]);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('valid.pdf'), findsOneWidget);
   });
 }

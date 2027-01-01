@@ -59,7 +59,10 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
   // mobile surface has no store, so the rows resolve the meta LIVE (one
   // fetch per concept per session: the cache plus the requested-set guard,
   // both checked in _sourcesFor) and a failure leaves no rows — the
-  // honest absence.
+  // honest absence. Both maps key on the OkfConceptRef identity
+  // (`openKey` — repository included): the same concept slug can live in
+  // two repositories, and a concept-id-only key would render one repo's
+  // origin rows under the other's card.
   final Map<String, List<Map<String, dynamic>>> _originSourcesByConcept = {};
   final Set<String> _originSourcesRequested = {};
 
@@ -375,12 +378,15 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
     ])?.toString();
 
     if (fileId == null) {
+      // `sidebar.docIdNotFound` never existed in any locale (global review
+      // #2) — the row cannot be opened, which is exactly what the
+      // existing documentOpenError key says.
       final tokens = ThemeManager().tokens;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: tokens.surface,
           content: Text(
-            tr('sidebar.docIdNotFound'),
+            tr('sidebar.documentOpenError'),
             style: TextStyle(color: tokens.fg),
           ),
         ),
@@ -768,11 +774,16 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
     }
     final conceptRef = okfConceptRef(doc);
     if (conceptRef == null) return null;
-    final cached = _originSourcesByConcept[conceptRef.conceptId];
+    // The cache and the in-flight guard both key the ROW's identity
+    // (repository included). A repo-less row looks the cache up through
+    // the resolution's graft (repo_id lands on the row), so its cache hit
+    // carries the resolved repository's key too.
+    final cached = _originSourcesByConcept[conceptRef.openKey];
     if (cached != null) return cached;
-    // In-flight: the resolution owns this concept this session — a rebuild
-    // during the fetch window re-fires nothing (one fetch per concept).
-    if (_originSourcesRequested.contains(conceptRef.conceptId)) return null;
+    // In-flight: the resolution owns this identity this session — a
+    // rebuild during the fetch window re-fires nothing (one fetch per
+    // concept identity).
+    if (_originSourcesRequested.contains(conceptRef.openKey)) return null;
     _resolveOriginSources(doc, conceptRef);
     return null;
   }
@@ -815,6 +826,21 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
               if (s.missing != null) 'missing': s.missing,
             },
         ];
+        if (!mounted) return;
+        setState(() {
+          _originSourcesByConcept['$repoId/$conceptId'] = sources;
+          // A repo-less row can only compute its RAW key (the resolved
+          // repository is not on it until the graft) — and a second row
+          // with the same identity is a DIFFERENT map the graft never
+          // reached, so the raw key carries the answer for it. Same
+          // caller, same concept: resolveRepo answers one serving
+          // repository, so the aliasing is sound.
+          final rawKey = conceptRef.openKey;
+          if (rawKey != '$repoId/$conceptId') {
+            _originSourcesByConcept[rawKey] = sources;
+          }
+        });
+        return;
       }
     } catch (e) {
       debugPrint(
@@ -822,7 +848,10 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
       );
     }
     if (!mounted) return;
-    setState(() => _originSourcesByConcept[conceptId] = sources);
+    // A failure caches under the ROW's own identity key: a repo-carrying
+    // row re-reads it (absent rows, no refire); a repo-less row's failure
+    // is held by the requested-set instead.
+    setState(() => _originSourcesByConcept[conceptRef.openKey] = sources);
   }
 
   Widget _buildOriginRow(

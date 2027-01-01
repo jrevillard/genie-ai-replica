@@ -98,7 +98,12 @@ Future<void> openRepositoryFile({
       targetMimeType,
     );
 
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      // The surface died mid-open — the blank popup must not stand in for
+      // the document (every failure branch closes it; so does this rung).
+      _closeQuietly(openedWindow);
+      return;
+    }
     if (isMarkdown) {
       _handleMarkdownRender(context, openedWindow, blob, docMetadata);
     } else {

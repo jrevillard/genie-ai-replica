@@ -28,10 +28,11 @@ import '../../utils/theme_manager.dart';
 /// 403/404 are the D4 serve-refusal families (the web twin's
 /// openOkfSource maps exactly these two): they answer the unavailable
 /// notice. The session-over rung is the `on AuthException` catch — for an
-/// AuthInterceptor-wrapped client the interceptor never hands back a 401
-/// response (a failed refresh+retry throws instead), so the 401 response
-/// branch below is only the bare-client fallback. The session is over,
-/// not the document.
+/// AuthInterceptor-wrapped client holding a token, the interceptor never
+/// hands back a 401 response (a failed refresh+retry throws instead);
+/// a tokenless client, bare or interceptor-wrapped, reaches the 401
+/// response branch below too. Both shapes answer the same notice: the
+/// session is over, not the document.
 Future<({File file, String fileName, String contentType})?>
 fetchRepositoryFile({
   required BuildContext context,
@@ -111,12 +112,13 @@ fetchRepositoryFile({
   try {
     await response.stream.pipe(sink);
   } catch (e) {
-    // The connection died mid-download: close the sink and remove the
+    // The connection died mid-download: close the sink first (a delete
+    // while the sink is open can be refused on Windows), then remove the
     // partial file — a truncated document must never reach a viewer.
-    await _deleteQuietly(file);
     try {
       await sink.close();
     } catch (_) {}
+    await _deleteQuietly(file);
     debugPrint('$logTag stream_failed error=$e');
     if (!context.mounted) return null;
     _notice(context, tr('sidebar.documentOpenError'));
@@ -278,9 +280,11 @@ bool _isMarkdownDocument(
 /// The temp-file growth bound. The OS-open handoff cannot be awaited —
 /// deleting the file when OpenFilex returns races the external viewer
 /// still reading it — so instead of a delete at handoff, every open
-/// sweeps the rung's OWN temp files (the `<id>_<stamp>_<name>` pattern)
-/// older than the staleness age. Files outside the pattern (other apps'
-/// entries in the shared temp dir) are never touched.
+/// sweeps pattern-shaped temp files (the `<id>_<stamp>_<name>` shape the
+/// rung names its files by) older than the staleness age. The pattern is
+/// a shape, not an ownership proof — a foreign file shaped like it and
+/// older than the age is swept too; anything else (other apps' entries
+/// in the shared temp dir) is never touched.
 const Duration _staleTempAge = Duration(hours: 24);
 final RegExp _tempStampPattern = RegExp(r'^.+_\d{15,}_.+');
 

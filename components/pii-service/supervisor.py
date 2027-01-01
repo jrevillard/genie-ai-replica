@@ -164,8 +164,7 @@ def instrumented_keep_subprocess_alive(self) -> None:
     scan are still handled by the stock path; only the attribution line is
     lost for that tick, never the respawn.
     """
-    global _oom_baseline
-    if _original_keep_subprocess_alive is None:  # pragma: no cover - install() always runs first
+    if _original_keep_subprocess_alive is None:
         raise RuntimeError("supervisor.install() was never called")
 
     dying = [process for process in self.processes if not process.is_alive(timeout=_SCAN_PING_TIMEOUT)]

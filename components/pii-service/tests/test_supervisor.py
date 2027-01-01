@@ -157,7 +157,6 @@ class FakeMultiprocess:
     def __init__(self, processes, start_times=None):
         self.processes = processes
         self._pii_start_times = start_times if start_times is not None else {}
-        self.original_called = False
 
 
 @pytest.fixture()
@@ -380,12 +379,7 @@ def test_wrapper_shared_window_two_deaths_one_tick(caplog, patch_original, oom_c
     assert all("oom_delta(window)=+3" in line for line in deaths)
 
 
-def test_wrapper_requires_install():
-    mp = FakeMultiprocess([])
-    saved = supervisor._original_keep_subprocess_alive
-    supervisor._original_keep_subprocess_alive = None
-    try:
-        with pytest.raises(RuntimeError, match="install"):
-            supervisor.instrumented_keep_subprocess_alive(mp)
-    finally:
-        supervisor._original_keep_subprocess_alive = saved
+def test_wrapper_requires_install(monkeypatch):
+    monkeypatch.setattr(supervisor, "_original_keep_subprocess_alive", None)
+    with pytest.raises(RuntimeError, match="install"):
+        supervisor.instrumented_keep_subprocess_alive(FakeMultiprocess([]))

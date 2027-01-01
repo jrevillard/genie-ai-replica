@@ -296,6 +296,16 @@ test('rejects the wrong GitLab host whatever the case of the host', () => {
   assert.match(r.out, /wrong GitLab host/);
 });
 
+test('accepts a sibling project whose name merely begins with the legacy path', () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n[wiki](https://opensource.unicc.org/un/itu/genie-ai-wiki/Home)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
+
 test('rejects a reference-style link whose target does not exist', () => {
   const root = fixture();
   writeFileSync(
@@ -595,6 +605,13 @@ test('accepts a valid line pin written after a query string', () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test('rejects a line pin written after a query string whose value carries a slash', () => {
+  const root = rootedPage('Range `env?path=a/b&q=c~d#L999999`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+});
+
 test('ignores a backend path inside a URL that names another repository', () => {
   const root = sourcePage(
     'See https://gitlab.com/someone/other/-/blob/main/components/gov-chat-backend/src/host/main.js#L9999 in a fork.\n'
@@ -615,6 +632,15 @@ test('ignores a backend-relative src path inside a foreign URL', () => {
   const root = sourcePage('At https://example.com/mirror/src/host/main.js#L9999.\n');
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+});
+
+test('still checks a backend path inside a bare legacy-instance URL — the frozen copy is not this tree either', () => {
+  const root = sourcePage(
+    'See https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L999999 in prose.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
 });
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {

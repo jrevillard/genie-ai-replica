@@ -555,7 +555,7 @@ const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
 // path and the pin in every scan that reads a pin; the character set is a
 // query's own (`key=value&…`), so a `:12` pin right after the query is still
 // read as a pin, not swallowed (#3229).
-const QUERY = String.raw`(?:\?[\w=&.%-]*)?`;
+const QUERY = String.raw`(?:\?[\w=&.%~/-]*)?`;
 // The path families the scoped scan follows, as one regex fragment: the
 // SOURCE_PATH scan and the anchorless scan's skip rule must stay the same
 // list, so both are built from this one copy.
@@ -585,7 +585,10 @@ const SOURCE_PATH_FAMILY = new RegExp(String.raw`^${SOURCE_PATH_FAMILY_SRC}/`);
  * mirror — and must not be validated against this tree.  The scan follows
  * paths in prose too, so the test is whether the match sits inside a URL,
  * not whether the text is a link.  A URL names the project the same way
- * BLOB_LINK_PATH reads one: its text carries PROJECT_WEB_PATH.
+ * BLOB_LINK_PATH reads one: its text carries PROJECT_WEB_PATH — or the
+ * project's legacy-instance path: the frozen copy is not this tree either,
+ * and a stale pin there must be reported so the citation is repointed at
+ * gitlab.com.
  */
 function insideForeignUrl(text, at) {
   let start = at;
@@ -595,7 +598,7 @@ function insideForeignUrl(text, at) {
   const run = text.slice(start, end);
   const scheme = /[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(run);
   if (!scheme || scheme.index > at - start) return false;
-  return !run.includes(PROJECT_WEB_PATH);
+  return !run.includes(PROJECT_WEB_PATH) && !run.includes(`${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`);
 }
 
 const statCache = new Map();
@@ -754,16 +757,26 @@ function checkSourcePaths(file, lineNo, text) {
 // instance is frozen.  A link to the project there strands the reader on a
 // stale copy, so that host is the wrong-host family the rule flags.  The
 // prefixes cannot derive from PROJECT_WEB_PATH: the legacy instance carried
-// the project under `un/itu/genie-ai`, a path the gitlab.com group path does
-// not contain.
+// the project under a path the gitlab.com group path does not contain.
+// A gitlab.com link under the old `un/itu` path 404s, but it is a dead URL,
+// not this project on a wrong host — the checker does not judge external
+// URL liveness.
+const LEGACY_PROJECT_HOST = 'opensource.unicc.org';
+const LEGACY_PROJECT_PATH = 'un/itu/genie-ai';
 const WRONG_HOST_PREFIXES = [
-  'http://opensource.unicc.org/un/itu/genie-ai',
-  'https://opensource.unicc.org/un/itu/genie-ai'
+  `http://${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`,
+  `https://${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`
 ];
 
 function isWrongHost(target) {
   const lower = target.toLowerCase();
-  return WRONG_HOST_PREFIXES.some((prefix) => lower.startsWith(prefix));
+  // The prefix must end at a path boundary: `…/genie-ai-wiki` is another
+  // project, not this one on the wrong host.
+  return WRONG_HOST_PREFIXES.some((prefix) => {
+    if (!lower.startsWith(prefix)) return false;
+    const rest = lower.slice(prefix.length);
+    return rest === '' || '/?#'.includes(rest[0]);
+  });
 }
 
 // The characters a URI scheme may contain after its first letter.

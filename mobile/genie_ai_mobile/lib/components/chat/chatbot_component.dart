@@ -687,8 +687,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         // GenieAiConfig._adopt, #3383). Gate it HERE: the runtime must
         // not render, through this second read path, the very document
         // the gate just refused. The throw lands in the catch below as
-        // a failed load (a retry on the next dependency change) — never
-        // ungated cards.
+        // a failed load (a retry on the next locale drift, or the next
+        // ensure call) — never ungated cards.
         config = jsonDecode(
           await rootBundle.loadString(GenieAiConfig.bundledConfigAsset),
         );

@@ -24,6 +24,7 @@ void main() {
   // the harness documents it).
   late Uint8List bundledNoCards;
   late Uint8List bundledOneCard;
+  late Uint8List bundledIdLess;
 
   setUpAll(() async {
     bundledNoCards = await chatbotConfigBytesWithButtons(const []);
@@ -31,6 +32,17 @@ void main() {
       {
         'id': 'bundled-card',
         'title': {'en': 'Bundled Only'},
+        'category': '2',
+        'serviceLabels': ['Births'],
+      },
+    ]);
+    // Built HERE with the other fixtures, not inside a testWidgets body:
+    // an asset read awaited in the fake-async zone before a mock is
+    // installed never completes (the harness documents the constraint
+    // it bit once, #3373's review chain).
+    bundledIdLess = await chatbotConfigBytesWithButtons(const [
+      {
+        'title': {'en': 'Registry Card'},
         'category': '2',
         'serviceLabels': ['Births'],
       },
@@ -153,13 +165,6 @@ void main() {
     // bundle carries such an asset — the build-time contract tests —
     // but the runtime must not disagree with its own gate.
     GenieAiConfig.fetchRuntimeConfig = () async => null;
-    final bundledIdLess = await chatbotConfigBytesWithButtons(const [
-      {
-        'title': {'en': 'Registry Card'},
-        'category': '2',
-        'serviceLabels': ['Births'],
-      },
-    ]);
     mockChatbotConfigAsset(tester, bundledIdLess);
     final mock = QuickHelpTreeMockClient(tree);
     await pumpChatBot(tester, mock);

@@ -110,7 +110,9 @@ Future<void> openRepositoryFile({
   try {
     final Directory tmp = await getTemporaryDirectory();
     final File file = File('${tmp.path}/${fetched.fileName}');
-    await file.writeAsBytes(fetched.bytes, flush: true);
+    // No fsync: the file is a throwaway handed to the viewer in this
+    // process lifetime — durability buys nothing on the open path.
+    await file.writeAsBytes(fetched.bytes);
     final result = await OpenFilex.open(file.path);
     if (result.type != ResultType.done) {
       debugPrint(

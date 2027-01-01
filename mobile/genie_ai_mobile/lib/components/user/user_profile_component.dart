@@ -373,9 +373,16 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
 
   String _getInitials(String? name) {
     if (name == null || name.trim().isEmpty) return '?';
-    final parts = name.trim().split(' ');
+    // Empty segments (a double space) would index ''[0] — a RangeError
+    // mid-keystroke on the avatar's notifier path. Take the first two
+    // NON-empty segments.
+    final parts = name
+        .trim()
+        .split(' ')
+        .where((segment) => segment.isNotEmpty)
+        .toList();
     if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    return name[0].toUpperCase();
+    return parts.first[0].toUpperCase();
   }
 
   Future<void> _pickImageForIcon() async {
@@ -692,9 +699,6 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
           if (section == 'personalIdentification' && field == 'fullName') {
             _fullNameForInitials.value = v;
           }
-          debugPrint(
-            '[UI] TextField updated $section.$field = "${v.isEmpty ? "null" : v}"',
-          );
         },
       ),
     );
@@ -742,7 +746,6 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
           // 12-section rebuild churn the text fields shed.
           _formData[section] ??= {};
           _formData[section][field] = v;
-          debugPrint('[UI] Dropdown updated $section.$field = "$v"');
         },
       ),
     );

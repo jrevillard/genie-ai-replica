@@ -56,7 +56,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       if (!SchedulerBinding.instance.hasScheduledFrame) return true;
     }
-    return SchedulerBinding.instance.hasScheduledFrame == false;
+    // The loop's last check already covered this condition — an unquiet
+    // screen falls through to here.
+    return false;
   }
 
   testWidgets('screen settles after load — no autonomous rebuild loop', (

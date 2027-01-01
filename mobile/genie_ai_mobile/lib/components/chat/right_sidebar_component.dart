@@ -44,6 +44,8 @@ class RightSidebarComponent extends ConsumerStatefulWidget {
       _RightSidebarComponentState();
 }
 
+final RegExp _leadingSchemeRe = RegExp(r'^https?://');
+
 class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
   List<Map<String, String>> _faqItems = [];
   bool _isLoadingFaq = false;
@@ -922,8 +924,17 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
     final String name =
         (origin['file_name'] ?? origin['resource'])?.toString() ?? '';
     if (name.isNotEmpty) {
-      final String stripped = name.replaceFirst(RegExp(r'^https?://'), '');
-      return stripped.length > 60 ? stripped.substring(0, 60) : stripped;
+      final String stripped = name.replaceFirst(_leadingSchemeRe, '');
+      if (stripped.length <= 60) return stripped;
+      // A raw code-unit cut splits UTF-16 surrogate pairs — an emoji/CJK
+      // name truncated at the boundary would end in a lone surrogate.
+      var cut = 60;
+      while (cut > 0 &&
+          stripped.codeUnitAt(cut - 1) >= 0xD800 &&
+          stripped.codeUnitAt(cut - 1) <= 0xDBFF) {
+        cut--;
+      }
+      return stripped.substring(0, cut);
     }
     return tr('chatbot.okfOriginalSource');
   }

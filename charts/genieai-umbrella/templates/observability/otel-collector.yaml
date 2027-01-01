@@ -16,13 +16,32 @@
        variables are block-scoped, and the exporter reads them inside the
        `$obsLogs.enabled` block further down. The READER side is the
        backend/doc-repo env row VICTORIALOGS_TENANT_ID (values.yaml,
-       default "0:0"): an operator overriding tenantId here MUST move
-       those rows to the same account:project, or the admin logs UI
+       default "0:0") and the Grafana VictoriaLogs datasource's
+       multitenancyHeaders (grafana.yaml): the datasource renders from
+       the same tenantId, but the two env rows MUST be overridden to
+       the same account:project by hand, or the admin logs UI
        silently shows nothing. */}}
 {{- $vlTenantParts := splitList ":" (toString ($obsLogs.tenantId | default "0:0")) -}}
 {{- $vlTenantAccount := default "0" (index $vlTenantParts 0) -}}
 {{- $vlTenantProject := "0" -}}
 {{- if gt (len $vlTenantParts) 1 }}{{- $vlTenantProject = default "0" (index $vlTenantParts 1) }}{{- end -}}
+{{- /* VictoriaLogs defines AccountID/ProjectID as 32-bit unsigned
+       integers (docs.victoriametrics.com/victorialogs "Multitenancy"):
+       a non-numeric part renders fine and then VL rejects EVERY
+       collector log write, the exporter retries forever
+       (no max_elapsed_time) and the sending_queue fills — the whole
+       logs tier goes dark with only collector-log noise as the
+       symptom. Fail the render instead, at FILE scope so the guard
+       fires even where the collector CR is skipped (no operator CRD)
+       but the Grafana datasource below still consumes the split.
+       The Grafana datasource template carries its own copy of the
+       split: Helm variables do not cross template files. */ -}}
+{{- if not (regexMatch "^[0-9]+$" $vlTenantAccount) -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the AccountID part %q is not numeric" (toString $obsLogs.tenantId) $vlTenantAccount) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]+$" $vlTenantProject) -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the ProjectID part %q is not numeric" (toString $obsLogs.tenantId) $vlTenantProject) -}}
+{{- end -}}
 {{- if or $obsLogs.enabled $obsMetrics.enabled $obsTraces.enabled }}
 {{- /*
   OTel Collector gateway — deployment mode. Receives OTLP from

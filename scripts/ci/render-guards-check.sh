@@ -1385,6 +1385,23 @@ expect_fail "an empty extraArgs value" \
   "is empty: every flag renders as -<key>=<value>" \
   $(valid_flags) --set 'observability.logs.extraArgs.x='
 
+# 36. The VictoriaLogs tenant guard (otel-collector.yaml, #3348):
+#     observability.logs.tenantId is split into the AccountID/ProjectID
+#     headers the collector writes AND the Grafana datasource queries,
+#     and VictoriaLogs defines both as 32-bit unsigned integers — a
+#     non-numeric part would render fine and then VL rejects EVERY log
+#     write (the exporter retries forever, the sending_queue fills, the
+#     logs tier goes dark silently). Each part must be numeric or the
+#     render fails BY NAME.
+expect_fail "a non-numeric AccountID part in observability.logs.tenantId" \
+  "the AccountID part \"prod\" is not numeric" \
+  $(valid_flags) --set observability.logs.tenantId=prod:1
+expect_fail "a non-numeric ProjectID part in observability.logs.tenantId" \
+  "the ProjectID part \"staging\" is not numeric" \
+  $(valid_flags) --set observability.logs.tenantId=42:staging
+expect_ok "a numeric tenantId override renders (both headers move)" \
+  $(valid_flags) --set observability.logs.tenantId=42:7
+
 # 37. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)

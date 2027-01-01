@@ -530,8 +530,9 @@ void main() {
   /// download suite). Bounded loop, hard failure naming the wait.
   Future<void> pumpUntilRealIo(
     WidgetTester tester,
-    bool Function() done,
-  ) async {
+    bool Function() done, {
+    String? reason,
+  }) async {
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(() async {
@@ -539,7 +540,7 @@ void main() {
       });
       if (done()) return;
     }
-    fail('pumpUntilRealIo exhausted its bound');
+    fail(reason ?? 'pumpUntilRealIo exhausted its bound');
   }
 
   /// Captures the rung's debugPrint lines — the completion markers the
@@ -608,8 +609,7 @@ void main() {
     );
 
     await tester.tap(find.text('No extension'));
-    await settleUntil(tester, () => client.requested.isNotEmpty);
-    await tester.pump(const Duration(milliseconds: 50));
+    await pumpUntilRealIo(tester, () => tempFiles().isNotEmpty);
 
     final files = tempFiles();
     expect(files, hasLength(1));
@@ -642,7 +642,7 @@ void main() {
     await tester.tap(find.text('Md doc'));
     await pumpUntilRealIo(
       tester,
-      () => logs.any((l) => l.contains('markdown_rendered')),
+      () => logs.any((l) => l.contains('markdown_pushed')),
     );
     await tester.pump();
     await tester.pump();
@@ -694,6 +694,130 @@ void main() {
           'the partial download must be cleaned up, not left as a '
           'truncated document',
     );
+  });
+
+  testWidgets('the markdown temp file is deleted when the viewer page '
+      'pops', (tester) async {
+    // The unique temp name made every open a fresh file nothing removed —
+    // repeated browsing accumulated one copy per tap in the shared temp
+    // dir (#3379 review). The in-app markdown viewer holds no external
+    // reader: its file goes when the route pops.
+    client.body = Uint8List.fromList(
+      utf8.encode('# Service Report\n\nBody text.'),
+    );
+    client.contentType = 'text/markdown';
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-8', 'fileName': 'notes.md', 'title': 'Pop doc'},
+      ],
+    );
+    final logs = captureLogs();
+
+    await tester.tap(find.text('Pop doc'));
+    await pumpUntilRealIo(
+      tester,
+      () => logs.any((l) => l.contains('markdown_pushed')),
+    );
+    await tester.pump();
+    expect(find.text('Service Report'), findsOneWidget);
+    expect(tempFiles(), isNotEmpty);
+
+    final NavigatorState nav = tester.state(find.byType(Navigator));
+    nav.pop();
+    await pumpUntilRealIo(tester, () => tempFiles().isEmpty);
+    await tester.pump();
+    expect(
+      tempFiles(),
+      isEmpty,
+      reason:
+          'the markdown viewer owns its temp file — popped, it is '
+          'removed, not left to accumulate',
+    );
+  });
+
+  testWidgets('stale temp files are swept at the next open — fresh and '
+      'foreign files are untouched', (tester) async {
+    // The OS-open handoff cannot be awaited: deleting the file when
+    // OpenFilex returns races the external viewer still reading it. The
+    // growth bound is a staleness sweep instead — only the rung's OWN
+    // naming pattern, only past the staleness age.
+    final stale = File('${tmpDir.path}/old-doc_1700000000000000_report.pdf')
+      ..writeAsStringSync('stale bytes')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 25)));
+    final fresh = File('${tmpDir.path}/new-doc_1900000000000000_report.pdf')
+      ..writeAsStringSync('fresh bytes');
+    final foreign = File('${tmpDir.path}/unrelated.txt')
+      ..writeAsStringSync('not ours')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 25)));
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-7', 'fileName': 'recent.pdf', 'title': 'Sweep doc'},
+      ],
+    );
+
+    await tester.tap(find.text('Sweep doc'));
+    await pumpUntilRealIo(
+      tester,
+      () => tempFiles().any((f) => f.path.contains('file-7_')),
+      reason:
+          'the fetch wrote its own temp file — the sweep ran before '
+          'it, so the assertions below read the post-sweep state',
+    );
+    await tester.pump();
+
+    expect(
+      tempFiles().map((f) => f.path),
+      isNot(contains(stale.path)),
+      reason: 'the swept pattern + past the staleness age → gone',
+    );
+    expect(
+      File(fresh.path).existsSync(),
+      isTrue,
+      reason: 'a fresh temp file may still be a live viewer payload',
+    );
+    expect(
+      File(foreign.path).existsSync(),
+      isTrue,
+      reason: 'the sweep never touches files outside its own pattern',
+    );
+  });
+
+  testWidgets('markdown served under a misnamed extension still renders '
+      'in-app', (tester) async {
+    // A metadata name with a wrong-but-present extension (report.txt)
+    // keeps that name — but the server knows better: text/markdown. The
+    // OS-open handoff would answer "could not open" for a document the
+    // web twin renders; the served type decides.
+    client.body = Uint8List.fromList(
+      utf8.encode('# Misnamed Report\n\nBody text.'),
+    );
+    client.contentType = 'text/markdown';
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-9', 'fileName': 'report.txt', 'title': 'Misnamed'},
+      ],
+    );
+    final logs = captureLogs();
+
+    await tester.tap(find.text('Misnamed'));
+    await pumpUntilRealIo(
+      tester,
+      () => logs.any((l) => l.contains('markdown_pushed')),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.text('Misnamed Report'),
+      findsOneWidget,
+      reason:
+          'the served text/markdown type routes to the in-app '
+          'viewer despite the .txt name',
+    );
+    expect(find.text(tr('sidebar.documentOpenError')), findsNothing);
   });
 
   testWidgets('a temp-dir failure answers the notice, not a crash', (

@@ -27,9 +27,13 @@ import '../../utils/theme_manager.dart';
 ///
 /// 403/404 are the D4 serve-refusal families (the web twin's
 /// openOkfSource maps exactly these two): they answer the unavailable
-/// notice. 401 after the interceptor's own refresh+retry answers the
-/// auth notice — the session is over, not the document.
-Future<({File file, String fileName})?> fetchRepositoryFile({
+/// notice. The session-over rung is the `on AuthException` catch — for an
+/// AuthInterceptor-wrapped client the interceptor never hands back a 401
+/// response (a failed refresh+retry throws instead), so the 401 response
+/// branch below is only the bare-client fallback. The session is over,
+/// not the document.
+Future<({File file, String fileName, String contentType})?>
+fetchRepositoryFile({
   required BuildContext context,
   required http.Client? client,
   required String fileId,
@@ -79,6 +83,8 @@ Future<({File file, String fileName})?> fetchRepositoryFile({
       // exactly these two) — the unavailable notice.
       _notice(context, tr('chatbot.sourceUnavailable'));
     } else if (response.statusCode == 401) {
+      // Bare-client fallback only (the header explains): an interceptor
+      // client reaches the AuthException catch instead.
       _notice(context, tr('auth.sessionExpired'));
     } else {
       _notice(context, tr('sidebar.documentOpenError'));
@@ -86,16 +92,14 @@ Future<({File file, String fileName})?> fetchRepositoryFile({
     return null;
   }
 
-  final String fileName = _resolveFileName(
-    docMetadata,
-    fileId,
-    response.headers['content-type'] ?? '',
-  );
+  final String contentType = response.headers['content-type'] ?? '';
+  final String fileName = _resolveFileName(docMetadata, fileId, contentType);
 
   final File file;
   final IOSink sink;
   try {
     final Directory tmp = await getTemporaryDirectory();
+    await _sweepStaleTemps(tmp);
     file = File('${tmp.path}/${_uniqueTempName(fileId, fileName)}');
     sink = file.openWrite();
   } catch (e) {
@@ -109,11 +113,9 @@ Future<({File file, String fileName})?> fetchRepositoryFile({
   } catch (e) {
     // The connection died mid-download: close the sink and remove the
     // partial file — a truncated document must never reach a viewer.
+    await _deleteQuietly(file);
     try {
       await sink.close();
-    } catch (_) {}
-    try {
-      await file.delete();
     } catch (_) {}
     debugPrint('$logTag stream_failed error=$e');
     if (!context.mounted) return null;
@@ -121,7 +123,7 @@ Future<({File file, String fileName})?> fetchRepositoryFile({
     return null;
   }
 
-  return (file: file, fileName: fileName);
+  return (file: file, fileName: fileName, contentType: contentType);
 }
 
 /// Opens a doc-repository document on a Mobile/Desktop target: fetch
@@ -148,7 +150,7 @@ Future<void> openRepositoryFile({
   if (fetched == null) return;
   if (!context.mounted) return;
 
-  if (_isMarkdownDocument(docMetadata, fetched.fileName)) {
+  if (_isMarkdownDocument(docMetadata, fetched.fileName, fetched.contentType)) {
     try {
       final String text = await fetched.file.readAsString();
       if (!context.mounted) return;
@@ -160,10 +162,12 @@ Future<void> openRepositoryFile({
           ),
         ),
       );
-      // The viewer lives past this verb — the route pop is the user's,
-      // not the open's.
-      debugPrint('$logTag markdown_rendered file=${fetched.fileName}');
-      await pushed;
+      // The log names the push, not a completed render — a page build
+      // failure still surfaces the error notice below.
+      debugPrint('$logTag markdown_pushed file=${fetched.fileName}');
+      // The in-app viewer holds no external reader: its temp file goes
+      // when the route pops, on any pop path.
+      await pushed.whenComplete(() => _deleteQuietly(fetched.file));
     } catch (e) {
       debugPrint('$logTag markdown_render_failed error=$e');
       if (!context.mounted) return;
@@ -206,8 +210,11 @@ String _resolveFileName(
       docMetadata['file_name'];
   final String name = raw?.toString() ?? '';
   final String safe = name.replaceAll(RegExp(r'[/\\]'), '_');
+  // The empty-name branch embeds the file id — sanitize it like the
+  // metadata name, so a separator never reaches the temp path.
+  final String safeId = fileId.replaceAll(RegExp(r'[/\\]'), '_');
   if (safe.isEmpty) {
-    return '$fileId${_extensionForContentType(contentType)}';
+    return '$safeId${_extensionForContentType(contentType)}';
   }
   if (!safe.contains('.')) {
     return '$safe${_extensionForContentType(contentType)}';
@@ -252,12 +259,51 @@ String _uniqueTempName(String fileId, String fileName) {
 /// Markdown is a first-class ingest type, but OpenFilex finds no viewer
 /// for it on stock Android/iOS — the file fetches and then answers "could
 /// not open". Mirror of the web twin's `_isMarkdown`: the metadata type
-/// field or the (possibly content-type-derived) extension.
-bool _isMarkdownDocument(Map<String, dynamic> docMetadata, String fileName) {
+/// field, the served Content-Type, or the (possibly content-type-derived)
+/// extension. The served type decides for a misnamed entry — the server
+/// knows the document's real type even when the metadata name lies.
+bool _isMarkdownDocument(
+  Map<String, dynamic> docMetadata,
+  String fileName,
+  String contentType,
+) {
   final String? type = docMetadata['type']?.toString().toLowerCase();
   if (type == 'markdown' || type == 'md') return true;
+  final String mime = contentType.split(';').first.trim().toLowerCase();
+  if (mime == 'text/markdown' || mime == 'text/x-markdown') return true;
   final String lower = fileName.toLowerCase();
   return lower.endsWith('.md') || lower.endsWith('.markdown');
+}
+
+/// The temp-file growth bound. The OS-open handoff cannot be awaited —
+/// deleting the file when OpenFilex returns races the external viewer
+/// still reading it — so instead of a delete at handoff, every open
+/// sweeps the rung's OWN temp files (the `<id>_<stamp>_<name>` pattern)
+/// older than the staleness age. Files outside the pattern (other apps'
+/// entries in the shared temp dir) are never touched.
+const Duration _staleTempAge = Duration(hours: 24);
+final RegExp _tempStampPattern = RegExp(r'^.+_\d{15,}_.+');
+
+Future<void> _sweepStaleTemps(Directory tmp) async {
+  final DateTime cutoff = DateTime.now().subtract(_staleTempAge);
+  try {
+    await for (final entity in tmp.list()) {
+      if (entity is! File) continue;
+      if (!_tempStampPattern.hasMatch(entity.uri.pathSegments.last)) {
+        continue;
+      }
+      try {
+        final stat = await entity.stat();
+        if (stat.modified.isBefore(cutoff)) await entity.delete();
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+Future<void> _deleteQuietly(File file) async {
+  try {
+    await file.delete();
+  } catch (_) {}
 }
 
 /// The in-app markdown surface (#3379): the fetched .md rendered in a

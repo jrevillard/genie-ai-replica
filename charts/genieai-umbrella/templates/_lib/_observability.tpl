@@ -226,9 +226,10 @@ Edge semantics — the shared contract every lane renders:
 VictoriaLogs defines AccountID/ProjectID as 32-bit unsigned integers
 (docs.victoriametrics.com/victorialogs "Multitenancy"; the server parses
 `strconv.ParseUint(s, 10, 32)`): a non-numeric or oversized part renders
-fine and then VL rejects EVERY log write — the exporter retries forever
-(no max_elapsed_time) and the sending_queue fills, the whole logs tier
-dark with only collector-log noise as the symptom. The check is
+fine and then VL rejects EVERY log write — the exporter retries for
+max_elapsed_time (300s) and then the sending_queue sheds its batches,
+the whole logs tier dark with only collector-log noise as the
+symptom. The check is
 two-tier ON PURPOSE: the regex bounds the digit count so the `int`
 conversion cannot overflow, and the range comparison enforces the
 32-bit bound — `^[0-9]+$` alone passes 4294967296. `or` short-circuits,

@@ -103,8 +103,9 @@ function skipQuoted(text, from) {
  * spans rewritten and the other spans verbatim. The per-scanner depth
  * counters and accumulation stay with the consumers. (The name and payload
  * readers — canonicalLiteral, nameEndAt, scannedCollection,
- * canonicalValue, payloadEntryValue — keep the direct skipQuoted walk they
- * already share; they skip a literal WHOLE, not span by span.)
+ * canonicalValue, payloadEntryValue — stay off this scan and read a
+ * literal WHOLE instead of span by span: the rest call skipQuoted
+ * directly, and canonicalLiteral inlines the same walk.)
  *
  * @param {string} text the text to scan
  * @returns {Array<{type: string, start: number, end: number}>} the spans

@@ -456,22 +456,31 @@ domains = json.load(open(os.path.join(tmp, "domains.json")))
 # operator's YAML boolean. The set is therefore PINNED: it must equal the
 # census, and a flag that leaves it fails the gate loudly.
 BOOLEAN_SPELLINGS = ("True", "False", "true", "false")
+# A flag whose domain accepts EVERY boolean spelling is a switch. A flag
+# whose domain accepts even ONE of them can already be written as a boolean
+# by the operator, so a COUNT that accepts one is the hazard the added
+# direction names: its gate reads "false" as not-zero, i.e. ON. The two
+# sets answer different questions and must not be collapsed into one.
 switches = set(f for f in flags
                if all(re.match(domains[f]["pattern"], spelling)
                       for spelling in BOOLEAN_SPELLINGS))
+switches_any = set(f for f in flags
+                    if any(re.match(domains[f]["pattern"], spelling)
+                           for spelling in BOOLEAN_SPELLINGS))
 expected_switches = set(json.loads(sys.argv[2]))
-if switches != expected_switches:
+if switches != expected_switches or switches_any != expected_switches:
     removed = sorted(expected_switches - switches)
-    added = sorted(switches - expected_switches)
+    added = sorted(switches_any - expected_switches)
     problems = []
     if removed:
         problems.append(
             "%s no longer accepts EVERY boolean spelling (the capitalised form "
             "a YAML boolean takes and the lowercase form a quoted one takes, in "
-            "both polarities) — the deployment refuses the operator's YAML "
-            "boolean while this gate would stay green: restore the domain's "
-            "acceptance, or, if the flag is no longer a boolean switch, remove "
-            "it from EXPECTED_SWITCHES as a reviewed decision"
+            "both polarities) — the deployment refuses at least one spelling "
+            "the operator can write (the quoted lowercase form and/or the "
+            "operator's YAML boolean) while this gate would stay green: restore "
+            "the domain's acceptance, or, if the flag is no longer a boolean "
+            "switch, remove it from EXPECTED_SWITCHES as a reviewed decision"
             % ", ".join(removed))
     if added:
         problems.append(
@@ -1001,8 +1010,17 @@ expected = json.loads(sys.argv[2])
 diffs = []
 for name in sorted(set(expected) | set(seen)):
     want, got = expected.get(name), seen.get(name)
-    if want != got:
-        diffs.append("%s renders %s cases (pinned %s)" % (name, got, want))
+    if want == got:
+        continue
+    if want is None:
+        diffs.append("%s is not pinned (it rendered %d rows / %d verdicts)"
+                     % (name, got[0], got[1]))
+    elif got is None:
+        diffs.append("%s is absent (pinned %d rows / %d verdicts)"
+                     % (name, want[0], want[1]))
+    else:
+        diffs.append("%s renders %d rows / %d verdicts (pinned %d / %d)"
+                     % (name, got[0], got[1], want[0], want[1]))
 if diffs:
     print("FAIL: the coupling census drifted — %s. Update EXPECTED_COUPLINGS in "
           "this header with the change." % "; ".join(diffs), file=sys.stderr)

@@ -34,7 +34,7 @@
 # `| string | trim` and tests `!= '0'` — and this play refuses a value
 # that spelling cannot interpret BEFORE any gate runs. A value the
 # spelling cannot read must stop the deployment, not park a tier in
-# silence: a quoted `okf_enabled: "yes"` is in no off-list, so the switch
+# silence: a quoted `okf_enabled: "no"` is in no off-list, so the switch
 # would read it as ON — the tier up where the operator meant it off — and
 # the refusal is what says so. An UNQUOTED `yes` is a YAML boolean, not a
 # word: that is the boolean spelling, and reading it as ON is what the

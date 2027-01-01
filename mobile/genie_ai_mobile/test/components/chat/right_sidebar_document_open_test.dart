@@ -30,18 +30,6 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 
 import '../../okf/helpers/browser_fakes.dart';
 
-/// The path_provider fake the temp-file assertions need — the open path
-/// writes the fetched document into the OS temp dir, which the tests point
-/// at a real host temp directory so the written files are readable.
-class FakePathProviderPlatform extends PathProviderPlatform {
-  FakePathProviderPlatform(this.tempPath);
-
-  final String tempPath;
-
-  @override
-  Future<String?> getTemporaryPath() async => tempPath;
-}
-
 /// Records the requests it is handed and answers a canned PDF body.
 class FakeRepositoryClient extends http.BaseClient {
   final List<Uri> requested = [];
@@ -83,14 +71,12 @@ class FakeRepositoryClient extends http.BaseClient {
     if (chunks != null) {
       final error = streamError;
       return http.StreamedResponse(
-        error == null
-            ? Stream.fromIterable(chunks.map(utf8.encode))
-            : () async* {
-                for (final chunk in chunks) {
-                  yield utf8.encode(chunk);
-                }
-                throw error;
-              }(),
+        () async* {
+          for (final chunk in chunks) {
+            yield utf8.encode(chunk);
+          }
+          if (error != null) throw error;
+        }(),
         status,
         headers: {'content-type': contentType},
       );
@@ -121,7 +107,10 @@ void main() {
     // the fetched document there, and the tests read the result back.
     tmpDir = Directory.systemTemp.createTempSync('sidebar-open-test');
     final previousPlatform = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = FakePathProviderPlatform(tmpDir.path);
+    PathProviderPlatform.instance = FakePathProviderPlatform(
+      tmpDir.path,
+      tempPath: tmpDir.path,
+    );
     addTearDown(() {
       PathProviderPlatform.instance = previousPlatform;
       try {
@@ -171,17 +160,33 @@ void main() {
 
   /// Bounded settle: pump until [done] turns true or [maxPumps] frames —
   /// pumpAndSettle only drains frames (and never settles past a pending
-  /// fetch future), so the condition, not frame quiescence, ends the wait.
+  /// fetch future), so the condition, not frame quiescence, ends the
+  /// wait; checked up front too, so a satisfied wait costs nothing.
+  ///
+  /// [realIo] adds a `tester.runAsync` window per pump: the temp-file
+  /// write chain is REAL async I/O (dart:io) interleaved with fake-zone
+  /// microtasks — the write only lands when BOTH run (a pump advances
+  /// the fake zone's steps, the window lets the real I/O complete; the
+  /// house pattern from the OKF browser download suite). [reason] names
+  /// the wait on failure.
   Future<void> settleUntil(
     WidgetTester tester,
     bool Function() done, {
     int maxPumps = 30,
+    bool realIo = false,
+    String? reason,
   }) async {
+    if (done()) return;
     for (var i = 0; i < maxPumps; i++) {
       await tester.pump(const Duration(milliseconds: 50));
+      if (realIo) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+      }
       if (done()) return;
     }
-    fail('settleUntil exhausted $maxPumps pumps');
+    fail(reason ?? 'settleUntil exhausted $maxPumps pumps');
   }
 
   testWidgets('a document row fetches through the authenticated client — '
@@ -523,26 +528,6 @@ void main() {
 
   List<File> tempFiles() => tmpDir.listSync().whereType<File>().toList();
 
-  /// The temp-file write chain is REAL async I/O (dart:io) interleaved
-  /// with fake-zone microtasks: the write only lands when BOTH run — a
-  /// pump advances the fake zone's steps, a `tester.runAsync` window lets
-  /// the real I/O complete (the house pattern from the OKF browser
-  /// download suite). Bounded loop, hard failure naming the wait.
-  Future<void> pumpUntilRealIo(
-    WidgetTester tester,
-    bool Function() done, {
-    String? reason,
-  }) async {
-    for (var i = 0; i < 40; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      if (done()) return;
-    }
-    fail(reason ?? 'pumpUntilRealIo exhausted its bound');
-  }
-
   testWidgets('two same-named documents land in distinct temp files with '
       'their own bytes', (tester) async {
     // The temp file used to be the raw metadata name in the SHARED temp
@@ -564,11 +549,13 @@ void main() {
     await settleUntil(tester, () => client.requested.length == 1);
     await tester.tap(find.text('Doc B'));
     await settleUntil(tester, () => client.requested.length == 2);
-    await pumpUntilRealIo(
+    await settleUntil(
       tester,
       () =>
           tempFiles().length == 2 &&
           tempFiles().every((f) => f.lengthSync() > 0),
+      maxPumps: 40,
+      realIo: true,
     );
 
     final files = tempFiles();
@@ -596,7 +583,12 @@ void main() {
     );
 
     await tester.tap(find.text('No extension'));
-    await pumpUntilRealIo(tester, () => tempFiles().isNotEmpty);
+    await settleUntil(
+      tester,
+      () => tempFiles().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
+    );
 
     final files = tempFiles();
     expect(files, hasLength(1));
@@ -626,9 +618,11 @@ void main() {
     );
 
     await tester.tap(find.text('Md doc'));
-    await pumpUntilRealIo(
+    await settleUntil(
       tester,
       () => find.text('Service Report').evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
       reason: 'the markdown page never rendered from the fetched file',
     );
     await tester.pump();
@@ -666,9 +660,11 @@ void main() {
     );
 
     await tester.tap(find.text('Cut doc'));
-    await pumpUntilRealIo(
+    await settleUntil(
       tester,
       () => find.text(tr('sidebar.documentOpenError')).evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
       reason: 'the mid-stream failure never answered its notice',
     );
     await tester.pump();
@@ -700,9 +696,11 @@ void main() {
     );
 
     await tester.tap(find.text('Pop doc'));
-    await pumpUntilRealIo(
+    await settleUntil(
       tester,
       () => find.text('Service Report').evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
       reason: 'the markdown page never rendered from the fetched file',
     );
     await tester.pump();
@@ -710,7 +708,12 @@ void main() {
 
     final NavigatorState nav = tester.state(find.byType(Navigator));
     nav.pop();
-    await pumpUntilRealIo(tester, () => tempFiles().isEmpty);
+    await settleUntil(
+      tester,
+      () => tempFiles().isEmpty,
+      maxPumps: 40,
+      realIo: true,
+    );
     await tester.pump();
     expect(
       tempFiles(),
@@ -743,9 +746,11 @@ void main() {
     );
 
     await tester.tap(find.text('Sweep doc'));
-    await pumpUntilRealIo(
+    await settleUntil(
       tester,
       () => tempFiles().any((f) => f.path.contains('file-7_')),
+      maxPumps: 40,
+      realIo: true,
       reason:
           'the fetch wrote its own temp file — the sweep ran before '
           'it, so the assertions below read the post-sweep state',
@@ -787,9 +792,11 @@ void main() {
     );
 
     await tester.tap(find.text('Misnamed'));
-    await pumpUntilRealIo(
+    await settleUntil(
       tester,
       () => find.text('Misnamed Report').evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
       reason: 'the served text/markdown type never routed to the viewer',
     );
     await tester.pump();

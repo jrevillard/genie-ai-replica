@@ -65,9 +65,7 @@ fetchRepositoryFile({
     _notice(context, tr('auth.sessionExpired'));
     return null;
   } catch (e) {
-    debugPrint('$logTag fetch_failed error=$e');
-    if (!context.mounted) return null;
-    _notice(context, tr('sidebar.documentOpenError'));
+    await _failOpen(context, logTag, 'fetch_failed', e);
     return null;
   }
 
@@ -105,9 +103,7 @@ fetchRepositoryFile({
     file = File('${tmp.path}/${_uniqueTempName(fileId, fileName)}');
     sink = file.openWrite();
   } catch (e) {
-    debugPrint('$logTag temp_open_failed error=$e');
-    if (!context.mounted) return null;
-    _notice(context, tr('sidebar.documentOpenError'));
+    await _failOpen(context, logTag, 'temp_open_failed', e);
     return null;
   }
   try {
@@ -120,9 +116,7 @@ fetchRepositoryFile({
       await sink.close();
     } catch (_) {}
     await _deleteQuietly(file);
-    debugPrint('$logTag stream_failed error=$e');
-    if (!context.mounted) return null;
-    _notice(context, tr('sidebar.documentOpenError'));
+    await _failOpen(context, logTag, 'stream_failed', e);
     return null;
   }
 
@@ -172,9 +166,7 @@ Future<void> openRepositoryFile({
       // when the route pops, on any pop path.
       await pushed.whenComplete(() => _deleteQuietly(fetched.file));
     } catch (e) {
-      debugPrint('$logTag markdown_render_failed error=$e');
-      if (!context.mounted) return;
-      _notice(context, tr('sidebar.documentOpenError'));
+      await _failOpen(context, logTag, 'markdown_render_failed', e);
     }
     return;
   }
@@ -189,11 +181,13 @@ Future<void> openRepositoryFile({
       _notice(context, tr('sidebar.documentOpenError'));
     }
   } catch (e) {
-    debugPrint('$logTag open_failed error=$e');
-    if (!context.mounted) return;
-    _notice(context, tr('sidebar.documentOpenError'));
+    await _failOpen(context, logTag, 'open_failed', e);
   }
 }
+
+/// Path separators never reach a temp-file name segment (the metadata
+/// name and the file id are both sanitized through this one pattern).
+final RegExp _pathSepPattern = RegExp(r'[/\\]');
 
 /// The name the temp file carries — the metadata's file name when it has
 /// one (the OS viewer picks the application by extension), the file id
@@ -212,10 +206,10 @@ String _resolveFileName(
       docMetadata['document_name'] ??
       docMetadata['file_name'];
   final String name = raw?.toString() ?? '';
-  final String safe = name.replaceAll(RegExp(r'[/\\]'), '_');
+  final String safe = name.replaceAll(_pathSepPattern, '_');
   // The empty-name branch embeds the file id — sanitize it like the
   // metadata name, so a separator never reaches the temp path.
-  final String safeId = fileId.replaceAll(RegExp(r'[/\\]'), '_');
+  final String safeId = fileId.replaceAll(_pathSepPattern, '_');
   if (safe.isEmpty) {
     return '$safeId${_extensionForContentType(contentType)}';
   }
@@ -254,7 +248,7 @@ String _extensionForContentType(String contentType) {
 /// let two same-named documents race one path and a viewer could open the
 /// other document's bytes.
 String _uniqueTempName(String fileId, String fileName) {
-  final String safeId = fileId.replaceAll(RegExp(r'[/\\]'), '_');
+  final String safeId = fileId.replaceAll(_pathSepPattern, '_');
   final String stamp = DateTime.now().microsecondsSinceEpoch.toString();
   return '${safeId}_${stamp}_$fileName';
 }
@@ -262,9 +256,11 @@ String _uniqueTempName(String fileId, String fileName) {
 /// Markdown is a first-class ingest type, but OpenFilex finds no viewer
 /// for it on stock Android/iOS — the file fetches and then answers "could
 /// not open". Mirror of the web twin's `_isMarkdown`: the metadata type
-/// field, the served Content-Type, or the (possibly content-type-derived)
-/// extension. The served type decides for a misnamed entry — the server
-/// knows the document's real type even when the metadata name lies.
+/// field, the served Content-Type (through the same extension map the
+/// name derivation uses — one mime table), or the (possibly
+/// content-type-derived) extension. The served type decides for a
+/// misnamed entry — the server knows the document's real type even when
+/// the metadata name lies.
 bool _isMarkdownDocument(
   Map<String, dynamic> docMetadata,
   String fileName,
@@ -272,8 +268,7 @@ bool _isMarkdownDocument(
 ) {
   final String? type = docMetadata['type']?.toString().toLowerCase();
   if (type == 'markdown' || type == 'md') return true;
-  final String mime = contentType.split(';').first.trim().toLowerCase();
-  if (mime == 'text/markdown' || mime == 'text/x-markdown') return true;
+  if (_extensionForContentType(contentType) == '.md') return true;
   final String lower = fileName.toLowerCase();
   return lower.endsWith('.md') || lower.endsWith('.markdown');
 }
@@ -309,6 +304,21 @@ Future<void> _deleteQuietly(File file) async {
   try {
     await file.delete();
   } catch (_) {}
+}
+
+/// The shared open-failure epilogue: log the rung, guard the surface,
+/// answer the honest themed notice. False = the surface died mid-open;
+/// the caller still returns either way.
+Future<bool> _failOpen(
+  BuildContext context,
+  String logTag,
+  String what,
+  Object? error,
+) async {
+  debugPrint('$logTag $what error=$error');
+  if (!context.mounted) return false;
+  _notice(context, tr('sidebar.documentOpenError'));
+  return true;
 }
 
 /// The in-app markdown surface (#3379): the fetched .md rendered in a

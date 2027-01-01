@@ -719,7 +719,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         // configuration error the load gate refuses (#3383) — a
         // gate-passing document never reaches the parse with one; the
         // parse's first-wins dedupe is the defensive copy for the
-        // hand-built shapes, on both platforms.
+        // hand-built shapes (the web's parse carries none — its gate is
+        // the only rule there).
         _quickHelpButtons = buttons;
         // The locale these titles were resolved under — the drift marker
         // didChangeDependencies reloads on.

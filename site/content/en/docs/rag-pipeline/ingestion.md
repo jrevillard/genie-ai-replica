@@ -13,7 +13,7 @@ pins:
   - "docker-compose.yaml:3149: DATAPREP_CHUNK_SIZE_MD"
   - "docker-compose.yaml:3173: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001: CONTEXTUAL_STRATEGY = os.getenv"
-  - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3223: async def _load_and_chunk"
+  - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3239: async def _load_and_chunk"
 ---
 
 Ingestion is **step 0 of the RAG pipeline**. It runs before the embedding model

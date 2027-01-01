@@ -26,7 +26,7 @@ import 'package:openapi/api.dart';
 final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
 
 final api_instance = TranslationApi(api_client);
-final apiTranslateMarkdownPostRequest = ApiTranslateMarkdownPostRequest(); // ApiTranslateMarkdownPostRequest | 
+final apiTranslateMarkdownPostRequest = ApiTranslateMarkdownPostRequest(markdown: 'markdown', sourceLang: 'sourceLang', targetLang: 'targetLang', ); // ApiTranslateMarkdownPostRequest | 
 
 try {
     final result = api_instance.apiTranslateMarkdownPost(apiTranslateMarkdownPostRequest);
@@ -70,7 +70,7 @@ import 'package:openapi/api.dart';
 final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
 
 final api_instance = TranslationApi(api_client);
-final apiTranslatePostRequest = ApiTranslatePostRequest(); // ApiTranslatePostRequest | 
+final apiTranslatePostRequest = ApiTranslatePostRequest(sourceLang: 'sourceLang', targetLang: 'targetLang', ); // ApiTranslatePostRequest | 
 
 try {
     final result = api_instance.apiTranslatePost(apiTranslatePostRequest);

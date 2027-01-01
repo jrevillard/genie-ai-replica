@@ -172,6 +172,122 @@ for (const p of md) {
     echo "       patch_markdown."
     exit 1
   fi
+
+  # #1299: the dart generator's api_doc template emits usage examples that
+  # call a model constructor with NO arguments —
+  #   final eventRequest = EventRequest(); // EventRequest |
+  # — even when the model declares required named fields
+  # (`EventRequest({required this.eventType, ...})`). Copying the example
+  # verbatim fails to compile ("The named parameter 'eventType' is
+  # required"). Rewrite the example into a compilable constructor call by
+  # synthesizing a placeholder per required field, walking the lib/model
+  # sources for the required-field maps (nested models recurse; enums are
+  # instantiated through their static `values`).
+  patch_required_ctor_examples() {
+    node -e "
+const fs = require('fs');
+const path = require('path');
+const dir = process.argv[1];
+const modelDir = path.join(dir, 'lib', 'model');
+// className -> [{name, type}] of the REQUIRED fields, read from the
+// generated model sources (the only place the requirement is stated).
+const requiredOf = {};
+for (const f of fs.readdirSync(modelDir)) {
+  if (!f.endsWith('.dart')) continue;
+  const src = fs.readFileSync(path.join(modelDir, f), 'utf8');
+  const positions = [];
+  const classRe = /class (\w+) \{/g;
+  let m;
+  while ((m = classRe.exec(src))) positions.push({ name: m[1], start: m.index });
+  positions.forEach((pos, i) => {
+    const end = i + 1 < positions.length ? positions[i + 1].start : src.length;
+    const body = src.slice(pos.start, end);
+    const names = [...body.matchAll(/required this\.(\w+),/g)].map((mm) => mm[1]);
+    if (!names.length) return;
+    const fields = names.map((name) => {
+      const dm = body.match(new RegExp('^\\\\s+(.+?)\\\\s+' + name + ';\$', 'm'));
+      return dm ? { name, type: dm[1].trim() } : null;
+    });
+    if (fields.some((fd) => !fd)) {
+      console.error('ERROR: model ' + pos.name + ' declares required fields whose type could not be read from ' + f);
+      process.exit(1);
+    }
+    requiredOf[pos.name] = fields;
+  });
+}
+// A compilable placeholder for one required field. Unknown types fail
+// loudly: a silently un-compilable example is exactly the defect being
+// patched.
+function placeholderFor(field, type, depth) {
+  const t = type.trim().replace(/\\?+\$/, '');
+  if (t === 'String' || t === 'Object') return \"'\" + field + \"'\";
+  if (t === 'int' || t === 'num' || t === 'double') return '56';
+  if (t === 'bool') return 'true';
+  if (t === 'DateTime') return 'DateTime.now()';
+  if (/^List<.+>\$/.test(t)) return '[]';
+  const cls = t.match(/^([A-Z]\\w*)\$/);
+  if (cls) {
+    const name = cls[1];
+    if (requiredOf[name]) {
+      if (depth >= 3) {
+        console.error('ERROR: constructor example nesting exceeded depth 3 at ' + name);
+        process.exit(1);
+      }
+      const args = requiredOf[name]
+        .map((fd) => fd.name + ': ' + placeholderFor(fd.name, fd.type, depth + 1))
+        .join(', ');
+      return name + '(' + args + ', )';
+    }
+    if (name.endsWith('Enum')) return name + '.values.first';
+    console.error('ERROR: no required-field map for type ' + name + ' (field ' + field + ') — extend patch_required_ctor_examples.');
+    process.exit(1);
+  }
+  console.error('ERROR: unsupported required-field type ' + type + ' (field ' + field + ') — extend patch_required_ctor_examples.');
+  process.exit(1);
+}
+const md = fs.readdirSync(dir, { recursive: true })
+  .filter((f) => f.endsWith('.md'))
+  .map((f) => path.join(dir, f));
+for (const p of md) {
+  const src = fs.readFileSync(p, 'utf8');
+  const fixed = src.replace(
+    /final (\\w+) = (\\w+)\\(\\); \\/\\/ \\2 \\| ?/g,
+    (mm, varName, modelClass) => {
+      const fields = requiredOf[modelClass];
+      if (!fields) return mm; // no required fields — the no-arg example is valid
+      const args = fields
+        .map((fd) => fd.name + ': ' + placeholderFor(fd.name, fd.type, 0))
+        .join(', ');
+      return 'final ' + varName + ' = ' + modelClass + '(' + args + ', ); // ' + modelClass + ' | ';
+    }
+  );
+  if (fixed !== src) {
+    fs.writeFileSync(p, fixed);
+    console.log('    patched ' + path.relative(dir, p));
+  }
+}
+// Fail loudly if a no-arg example for a required-field model survived the
+// patch — the same shape-drift contract as the getAuthentication guard
+// above.
+for (const p of md) {
+  const src = fs.readFileSync(p, 'utf8');
+  const re = /final \\w+ = (\\w+)\\(\\);/g;
+  let m2;
+  while ((m2 = re.exec(src))) {
+    if (requiredOf[m2[1]]) {
+      console.error('ERROR: ' + path.relative(dir, p) + ' still contains a no-arg example for ' + m2[1] + ' (required fields: ' + requiredOf[m2[1]].map((fd) => fd.name).join(', ') + ') — the generator output shape changed; inspect the docs and update patch_required_ctor_examples.');
+      process.exit(1);
+    }
+  }
+}
+" "$1" || {
+      echo "ERROR: the required-constructor-example patch block failed (see the"
+      echo "       node error above; for module-not-found errors, check the node"
+      echo "       installation)."
+      exit 1
+    }
+  }
+  patch_required_ctor_examples "$1"
 }
 
 if [ "${1:-}" = "--check" ]; then

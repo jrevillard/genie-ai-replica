@@ -126,7 +126,7 @@ import 'package:openapi/api.dart';
 final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
 
 final api_instance = AnalyticsApi(api_client);
-final eventRequest = EventRequest(); // EventRequest | 
+final eventRequest = EventRequest(eventType: 'eventType', ); // EventRequest | 
 
 try {
     final result = api_instance.apiAnalyticsEventsPost(eventRequest);

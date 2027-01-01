@@ -204,6 +204,15 @@ for (const f of fs.readdirSync(modelDir)) {
     const body = src.slice(pos.start, end);
     const names = [...body.matchAll(/required this\.(\w+),/g)].map((mm) => mm[1]);
     if (!names.length) return;
+    // The scan regex requires the trailing comma dartfmt emits today; a
+    // generator that dropped it would silently narrow every synthesized
+    // example (the defect this patch exists for, regenerated). Detect the
+    // shape drift: every required marker must have been captured.
+    const loose = [...body.matchAll(/required this\.(\w+)/g)].map((mm) => mm[1]);
+    if (loose.length !== names.length) {
+      console.error('ERROR: model ' + pos.name + ' has ' + loose.length + ' required markers but only ' + names.length + ' matched the trailing-comma shape — the generator emission changed; inspect lib/model and update patch_required_ctor_examples.');
+      process.exit(1);
+    }
     const fields = names.map((name) => {
       const dm = body.match(new RegExp('^\\\\s+(.+?)\\\\s+' + name + ';\$', 'm'));
       return dm ? { name, type: dm[1].trim() } : null;
@@ -225,6 +234,9 @@ function placeholderFor(field, type, depth) {
   if (t === 'bool') return 'true';
   if (t === 'DateTime') return 'DateTime.now()';
   if (/^List<.+>\$/.test(t)) return '[]';
+  // In a typed parameter position the empty literal infers to the parameter's
+  // element type, so '{}' compiles for a required Map or Set alike.
+  if (/^(Map|Set)<.+>\$/.test(t)) return '{}';
   const cls = t.match(/^([A-Z]\\w*)\$/);
   if (cls) {
     const name = cls[1];

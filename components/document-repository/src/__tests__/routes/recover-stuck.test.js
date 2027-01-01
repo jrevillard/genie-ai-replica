@@ -191,6 +191,10 @@ describe('POST /api/files/ingest/recover-stuck', () => {
     resolvers.forEach((resolve) => resolve({}));
     await new Promise((resolve) => setImmediate(resolve));
     expect(logger.error).not.toHaveBeenCalled();
+    // The never-resolving implementation installed above is not cleared by
+    // jest.clearAllMocks() (it resets call history, not implementations);
+    // drop it so a later test in this file gets the default behavior.
+    fileService.addIngestionLog.mockReset();
   });
 
   it('returns 500 when the recovery query fails', async () => {

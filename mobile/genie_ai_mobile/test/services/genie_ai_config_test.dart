@@ -1,9 +1,10 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/services/genie_ai_config.dart';
+
+import '../helpers/debug_print_capture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,18 +31,15 @@ void main() {
     // The report channel is the app's log surface (debugPrint — the
     // same channel every other configuration problem surfaces on, the
     // mobile twin of the web's console.warn).
+    late DebugPrintCapture capture;
     late List<String> reports;
 
     setUp(() {
-      reports = <String>[];
-      debugPrint = (String? message, {int? wrapWidth}) {
-        if (message != null) reports.add(message);
-      };
+      capture = captureDebugPrints();
+      reports = capture.messages;
     });
 
-    tearDown(() {
-      debugPrint = debugPrintThrottled;
-    });
+    tearDown(() => capture.restore());
 
     test('a string-typed hidden flag is reported, named by the button id', () {
       validateQuickHelpButtons(
@@ -261,14 +259,15 @@ void main() {
 
     group('runtime configuration (#1211)', () {
       // The report channel, captured like the validator group above.
+      late DebugPrintCapture capture;
       late List<String> reports;
 
       setUp(() {
-        reports = <String>[];
-        debugPrint = (String? message, {int? wrapWidth}) {
-          if (message != null) reports.add(message);
-        };
+        capture = captureDebugPrints();
+        reports = capture.messages;
       });
+
+      tearDown(() => capture.restore());
 
       test('a served runtime config wins over the bundled copy', () async {
         GenieAiConfig.fetchRuntimeConfig = () async =>
@@ -401,6 +400,29 @@ void main() {
           expect(data, isNotNull);
         },
       );
+
+      test('a bare relative bundled key resolves directly', () async {
+        // The pre-#1724 reading covers BARE relative keys too (the old
+        // code used the value as-is): the basename rule must not
+        // orphan a config that names a bundled asset without a leading
+        // slash.
+        GenieAiConfig.fetchRuntimeConfig = () async =>
+            jsonEncode(<String, dynamic>{
+              'app': {
+                'title': 'Served',
+                'icon': {
+                  'type': 'file',
+                  'value': 'assets/images/genie_ai_icon.png',
+                },
+              },
+            });
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.iconPath, 'assets/images/genie_ai_icon.png');
+        final data = await rootBundle.load(GenieAiConfig.iconPath);
+        expect(data, isNotNull);
+      });
 
       test(
         'a served icon the bundle does not carry falls back to the default',

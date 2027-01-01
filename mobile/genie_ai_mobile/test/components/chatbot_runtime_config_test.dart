@@ -17,6 +17,25 @@ import '../helpers/chatbot_harness.dart';
 void main() {
   final tree = quickHelpTreeFixture();
 
+  // The bundled-asset fixtures, encoded ONCE here outside the tests'
+  // fake async (an asset read awaited inside testWidgets never
+  // completes — the harness helper's own constraint, solved the way
+  // the harness documents it).
+  late Uint8List bundledNoCards;
+  late Uint8List bundledOneCard;
+
+  setUpAll(() async {
+    bundledNoCards = await chatbotConfigBytesWithButtons(const []);
+    bundledOneCard = await chatbotConfigBytesWithButtons(const [
+      {
+        'id': 'bundled-card',
+        'title': {'en': 'Bundled Only'},
+        'category': '2',
+        'serviceLabels': ['Births'],
+      },
+    ]);
+  });
+
   setUp(resetChatbotTestState);
   tearDown(() {
     resetChatbotTestState();
@@ -49,21 +68,8 @@ void main() {
     await GenieAiConfig.load();
     final mock = QuickHelpTreeMockClient(tree);
     // The bundled asset answers with NO cards: only the runtime map
-    // can put the card on the grid. (The bytes are built inline: an
-    // asset read awaited inside testWidgets' fake async never
-    // completes — the harness reads the real file in setUpAll.)
-    final bundledBytes = Uint8List.fromList(
-      utf8.encode(
-        jsonEncode(<String, dynamic>{
-          'features': {
-            'chat': {
-              'quickHelp': {'buttons': []},
-            },
-          },
-        }),
-      ),
-    );
-    mockChatbotConfigAsset(tester, bundledBytes);
+    // can put the card on the grid.
+    mockChatbotConfigAsset(tester, bundledNoCards);
     await pumpChatBot(tester, mock);
 
     expect(find.text('Runtime Only'), findsOneWidget);
@@ -112,27 +118,7 @@ void main() {
       // scenario read the bundled asset, and this test failed.)
       GenieAiConfig.fetchRuntimeConfig = () async => '{}';
       await GenieAiConfig.load();
-      final configBytes = Uint8List.fromList(
-        utf8.encode(
-          jsonEncode(<String, dynamic>{
-            'features': {
-              'chat': {
-                'quickHelp': {
-                  'buttons': [
-                    {
-                      'id': 'bundled-card',
-                      'title': {'en': 'Bundled Only'},
-                      'category': '2',
-                      'serviceLabels': ['Births'],
-                    },
-                  ],
-                },
-              },
-            },
-          }),
-        ),
-      );
-      mockChatbotConfigAsset(tester, configBytes);
+      mockChatbotConfigAsset(tester, bundledOneCard);
       final mock = QuickHelpTreeMockClient(tree);
       await pumpChatBot(tester, mock);
 
@@ -147,29 +133,8 @@ void main() {
     // sources failed — the suite-level statics are untouched here), and
     // the widget falls back to the bundled copy (the harness serves it
     // over the asset channel — the pre-#1211 behaviour, unchanged).
-    // The bytes are built inline for the fake-async reason above.
-    final configBytes = Uint8List.fromList(
-      utf8.encode(
-        jsonEncode(<String, dynamic>{
-          'features': {
-            'chat': {
-              'quickHelp': {
-                'buttons': [
-                  {
-                    'id': 'bundled-card',
-                    'title': {'en': 'Bundled Only'},
-                    'category': '2',
-                    'serviceLabels': ['Births'],
-                  },
-                ],
-              },
-            },
-          },
-        }),
-      ),
-    );
     final mock = QuickHelpTreeMockClient(tree);
-    mockChatbotConfigAsset(tester, configBytes);
+    mockChatbotConfigAsset(tester, bundledOneCard);
     await pumpChatBot(tester, mock);
 
     expect(find.text('Bundled Only'), findsOneWidget);

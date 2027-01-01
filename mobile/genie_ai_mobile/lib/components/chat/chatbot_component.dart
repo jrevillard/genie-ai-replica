@@ -683,9 +683,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           (GenieAiConfig.isLoaded
               ? GenieAiConfig.config
               : jsonDecode(
-                  await rootBundle.loadString(
-                    'assets/config/genie-ai-config.json',
-                  ),
+                  await rootBundle.loadString(GenieAiConfig.bundledConfigAsset),
                 ));
       // A setState after dispose is a FlutterError in debug and E2E runs
       // — the same guard the other async loaders carry. A locale switch

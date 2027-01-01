@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/quick_help_scope.dart';
 import 'package:genie_ai_mobile/services/genie_ai_config.dart';
+
+import '../helpers/debug_print_capture.dart';
 
 /// The contract between the configuration the app READS and the code
 /// that reads it. Issue #1124 was a silent divergence: the widget read
@@ -258,17 +259,14 @@ void main() {
       // The two documents the app can adopt are shape-clean: the
       // report exists for hand-edited deployments, and a shipped typo
       // here would mean the evidence channel ships pre-armed.
-      final reports = <String>[];
-      debugPrint = (String? message, {int? wrapWidth}) {
-        if (message != null) reports.add(message);
-      };
+      final capture = captureDebugPrints();
       try {
         validateQuickHelpButtons(served);
         validateQuickHelpButtons(config);
       } finally {
-        debugPrint = debugPrintThrottled;
+        capture.restore();
       }
-      expect(reports, isEmpty);
+      expect(capture.messages, isEmpty);
     });
   });
 }

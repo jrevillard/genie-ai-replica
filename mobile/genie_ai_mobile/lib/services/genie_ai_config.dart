@@ -19,11 +19,7 @@ import 'package:http/http.dart' as http;
 /// configuration load. No behaviour change: the truthiness decides, and
 /// the app still boots.
 void validateQuickHelpButtons(Map<String, dynamic> config) {
-  final quickHelp = configSectionOf(config, const [
-    'features',
-    'chat',
-    'quickHelp',
-  ]);
+  final quickHelp = configSectionOf(config, [...chatConfigPath, 'quickHelp']);
   final buttons = quickHelp['buttons'];
   if (buttons is! List) return;
   for (var index = 0; index < buttons.length; index++) {
@@ -89,11 +85,12 @@ class GenieAiConfig {
   /// own rule. Self-signed venues follow the flavor's
   /// `allowInsecureConnections`, the same switch the auth stack uses.
   static Future<String?> _fetchRuntimeConfig() async {
-    final keycloak = getConfig();
-    final client = keycloak.allowInsecureConnections
-        ? InsecureHttpClient()
-        : http.Client();
+    http.Client? client;
     try {
+      final keycloak = getConfig();
+      client = keycloak.allowInsecureConnections
+          ? InsecureHttpClient()
+          : http.Client();
       final uri = Uri.parse(
         '${keycloak.backendUrl}/config/genie-ai-config.json',
       );
@@ -112,30 +109,34 @@ class GenieAiConfig {
       );
       return null;
     } catch (e) {
+      // The ONE transport-failure site: every throw this path can
+      // produce (an unreachable host, a timeout, the flavorless-release
+      // case where getConfig() fails before any request is made) lands
+      // here, and the bundled copy answers.
       debugPrint(
         '[CONFIG] Runtime config fetch failed, using the bundled copy: $e',
       );
       return null;
     } finally {
-      client.close();
+      client?.close();
     }
   }
 
   /// The served document, decoded. Null when the fetch cannot answer
-  /// (transport failure — including a fetch that THROWS, the
-  /// flavorless-release case where `getConfig()` fails before any
-  /// request is made) OR the body does not decode into an object: the
-  /// web's own rule, a malformed served file falls back to the bundled
-  /// copy — the same document a deployer would have edited by hand.
+  /// (any transport failure — the fetcher never throws) OR the body
+  /// does not decode into an object: the web's own rule, a malformed
+  /// served file falls back to the bundled copy — the same document a
+  /// deployer would have edited by hand.
   static Future<Map<String, dynamic>?> _runtimeConfigOrNull() async {
     String? body;
     try {
       body = await fetchRuntimeConfig();
-    } catch (e) {
-      debugPrint(
-        '[CONFIG] Runtime config fetch failed, using the bundled copy: $e',
-      );
-      return null;
+    } catch (_) {
+      // The seam's contract is "null on any failure" (the fetcher logs
+      // its own failures and never throws); this net keeps a future
+      // contract violation on the same bundled-copy path instead of
+      // degrading the branding to the bare defaults.
+      body = null;
     }
     if (body == null) return null;
     try {
@@ -187,21 +188,31 @@ class GenieAiConfig {
   }
 
   /// Resolves a configuration icon value to a bundled asset key, in TWO
-  /// readings: the value as a bundled key with a leading slash stripped
-  /// (the pre-#1724 reading — a config may name any bundled asset,
-  /// e.g. `assets/images/genie_ai_icon.png`), then the served shape: the
-  /// basename under the bundled config-asset directory, the same rule
-  /// the Quick Help resolver applies to a card icon (`/config/...`
-  /// values). A value the bundle cannot serve in either form (not a
-  /// string, no basename, or a name the app does not carry — the web
-  /// config ships icons the mobile does not bundle) falls back to
-  /// [defaultIconPath]: never a path the errorBuilder glyph answers.
+  /// readings: the served shape first — the basename under the bundled
+  /// config-asset directory, the same rule the Quick Help resolver
+  /// applies to a card icon (`/config/...` values, the web's own shape)
+  /// — then the value as a bundled key directly (a leading slash
+  /// stripped, a bare relative key used as-is; the pre-#1724 reading —
+  /// a config may name any bundled asset, e.g.
+  /// `assets/images/genie_ai_icon.png`). A value the bundle cannot
+  /// serve in either form (not a string, no basename, or a name the
+  /// app does not carry — the web config ships icons the mobile does
+  /// not bundle) falls back to [defaultIconPath]: never a path the
+  /// errorBuilder glyph answers.
   static Future<String> _resolveIconAsset(dynamic value) async {
     if (value is! String) return defaultIconPath;
+    final basename = value.split('/').last;
+    // The readings, cheapest-first: a SERVED value (the web's
+    // /config/... shape) always resolves through the basename rule —
+    // its stripped key is never a bundle key, so probing it first
+    // would burn a guaranteed-miss asset round trip on every startup.
+    // Any other shape may name a bundled key DIRECTLY (a leading slash
+    // stripped; a bare relative key used as-is) — the pre-#1724
+    // reading, which the basename rule must not orphan.
+    final stripped = value.startsWith('/') ? value.substring(1) : value;
     final candidates = <String>[
-      if (value.startsWith('/')) value.substring(1),
-      if (value.split('/').last.isNotEmpty)
-        'assets/config/${value.split('/').last}',
+      if (basename.isNotEmpty) 'assets/config/$basename',
+      if (!value.startsWith('/config/')) stripped,
     ];
     for (final candidate in candidates) {
       try {

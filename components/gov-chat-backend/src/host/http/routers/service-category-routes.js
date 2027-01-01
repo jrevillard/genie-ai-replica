@@ -1,7 +1,7 @@
 const express = require('express');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger } = require('../../../../shared-lib');
-const { NotFoundError, isClientError } = require('../../../domain/errors');
+const { isClientError } = require('../../../domain/errors');
 
 /**
  * Answers a failed service-category request.
@@ -486,12 +486,12 @@ module.exports = (serviceCategoryService) => {
     const start = Date.now();
     try {
       logger.info(`Attempting to delete category: ${req.params.categoryId}`);
-      const exists = await serviceCategoryService.categoryExists(req.params.categoryId);
-      if (!exists) {
-        // A typed 404, like every other 404 on these paths: the catch
-        // block below logs it once and renders it.
-        throw new NotFoundError(`Category ${req.params.categoryId} not found`);
-      }
+      // No existence precheck: the service's delete owns the 404 verdict
+      // (its remove classifies absence as a typed NotFoundError, the same
+      // shape the services delete path exercises) — prechecking here would
+      // spend an extra database round trip on the same fact, and the race
+      // window it leaves (the row deleted between the check and the remove)
+      // is classified by the service anyway.
       await serviceCategoryService.deleteCategory(req.params.categoryId);
       logger.info(`Category ${req.params.categoryId} deleted successfully in ${Date.now() - start}ms`);
       res.json({ message: `Category ${req.params.categoryId} deleted successfully` });

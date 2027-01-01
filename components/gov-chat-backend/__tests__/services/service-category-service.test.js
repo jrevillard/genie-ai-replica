@@ -563,67 +563,6 @@ describe('ServiceCategoryService', () => {
     });
   });
 
-  describe('categoryExists', () => {
-    it('should return true when category exists', async () => {
-      const result = await service.categoryExists('cat-1');
-      expect(result).toBe(true);
-    });
-
-    it('should return false for a canonical absence (driver document-not-found)', async () => {
-      // The classifier's own shapes (1204, the 3.12 no-match) are covered
-      // at their owner: shared/lib/__tests__/db-connection-service.test.js.
-      mockServiceCategories.document.mockRejectedValue(
-        Object.assign(new Error('document not found'), { code: 404, errorNum: 1202 })
-      );
-
-      const result = await service.categoryExists('missing');
-      expect(result).toBe(false);
-    });
-
-    it('rethrows a missing-collection error (1203) instead of answering "does not exist"', async () => {
-      // A missing/misnamed collection also carries HTTP 404 (errorNum 1203).
-      // Classifying it as "the category does not exist" renders a broken
-      // deployment as an ordinary missing resource.
-      mockServiceCategories.document.mockRejectedValue(
-        Object.assign(new Error('collection or index not found'), { code: 404, errorNum: 1203 })
-      );
-
-      await expect(service.categoryExists('cat-1')).rejects.toThrow('collection or index not found');
-    });
-
-    it('rethrows a DB outage instead of answering "does not exist" (a 404 would lie)', async () => {
-      mockServiceCategories.document.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED'), { code: 503 }));
-
-      await expect(service.categoryExists('cat-1')).rejects.toThrow('ECONNREFUSED');
-    });
-
-    it('should return false when the adapter resolves a missing row as undefined', async () => {
-      // The driver may resolve absence instead of raising — the same
-      // shape _documentOr404 defends against in this file.
-      mockServiceCategories.document.mockResolvedValue(undefined);
-
-      const result = await service.categoryExists('phantom');
-      expect(result).toBe(false);
-    });
-
-    it('should return false when categoryKey is missing', async () => {
-      const result = await service.categoryExists(null);
-      expect(result).toBe(false);
-    });
-
-    it('initializes the service before the check (a fresh instance holds no collection yet)', async () => {
-      // Every other method of the service initializes first; without it the
-      // check dereferences a null collection — a TypeError the caller would
-      // report as a server fault.
-      service.initialized = false;
-      service.serviceCategories = null;
-
-      const result = await service.categoryExists('cat-1');
-
-      expect(result).toBe(true);
-    });
-  });
-
   describe('getAllCategoriesWithServices', () => {
     it('rejects a repeated locale parameter as a bad request', async () => {
       // ?locale=en&locale=fr arrives as an array.
@@ -795,8 +734,12 @@ describe('ServiceCategoryService', () => {
       await expect(service.getCategoryWithServices('missing')).rejects.toThrow('Category missing not found');
     });
 
-    it('should throw Error when categoryKey is missing', async () => {
-      await expect(service.getCategoryWithServices(null)).rejects.toThrow('Invalid category key');
+    it('rejects a missing category key with a typed 400 (a bare Error renders a 500)', async () => {
+      await expect(service.getCategoryWithServices(null)).rejects.toMatchObject({
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Invalid category key'
+      });
     });
   });
 
@@ -819,8 +762,12 @@ describe('ServiceCategoryService', () => {
       }
     });
 
-    it('should throw Error when categoryKey is missing', async () => {
-      await expect(service.deleteCategory(null)).rejects.toThrow('Invalid category key');
+    it('rejects a missing category key with a typed 400 (a bare Error renders a 500)', async () => {
+      await expect(service.deleteCategory(null)).rejects.toMatchObject({
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Invalid category key'
+      });
     });
 
     it('delegates the cascade to the catalog store, not to the db', async () => {
@@ -837,8 +784,12 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('deleteService', () => {
-    it('should throw Error when serviceKey is missing', async () => {
-      await expect(service.deleteService(null)).rejects.toThrow('Invalid service key provided');
+    it('rejects a missing service key with a typed 400 (a bare Error renders a 500)', async () => {
+      await expect(service.deleteService(null)).rejects.toMatchObject({
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Invalid service key provided'
+      });
     });
 
     it('delegates the cascade to the catalog store, not to the db', async () => {
@@ -954,6 +905,19 @@ describe('ServiceCategoryService', () => {
     it('surfaces a database error instead of an empty result', async () => {
       mockDb.query.mockRejectedValue(new Error('DB down'));
       await expect(service.searchCategoriesAndServices('tax', 'en')).rejects.toThrow('DB down');
+    });
+
+    it('initializes the service before the search (every sibling method does)', async () => {
+      // A fresh instance holds no store: without init the search
+      // dereferences a null catalogStore — a TypeError the caller would
+      // report as a server fault instead of a clear initialization.
+      service.initialized = false;
+      const initSpy = jest.spyOn(service, 'init');
+      mockDb.query.mockResolvedValue(createMockCursor([{ categories: [], services: [] }]));
+
+      await service.searchCategoriesAndServices('tax', 'en');
+
+      expect(initSpy).toHaveBeenCalled();
     });
   });
 

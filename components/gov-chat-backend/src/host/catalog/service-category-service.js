@@ -1,5 +1,5 @@
 const { logger, isExpectedAbsence } = require('../../../shared-lib');
-const { NotFoundError, ValidationError, isClientError, isNotFound } = require('../../domain/errors');
+const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
 const { localeKey } = require('../../domain/catalog/locale');
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS: CATALOG_STORE_MEMBERS } = require('../../ports/catalog-store');
@@ -53,8 +53,8 @@ class ServiceCategoryService {
       // Validate before any write: a rejected payload must not leave a
       // half-created service (or its category edge) behind. The parent
       // category must exist too — the edge save would otherwise fail after
-      // the service document was already written. Direct document read (not
-      // categoryExists) so a DB outage surfaces as 5xx, not a fake 404.
+      // the service document was already written. Direct document read (no
+      // existence precheck) so a DB outage surfaces as 5xx, not a fake 404.
       await this.catalogStore.findCategory(categoryKey);
       this._validateTranslationsPayload(payload.translations);
       this._validateReplaceTranslations(payload);
@@ -301,45 +301,6 @@ class ServiceCategoryService {
   }
 
   /**
-   * Check if a category exists
-   * @param {String} categoryKey - Category key
-   * @returns {Promise<Boolean>} True if the category exists
-   * @throws {Error} Real faults (a missing collection, a DB outage) — the
-   *   caller's error path turns them into 5xx; only an expected absence
-   *   answers false.
-   */
-  async categoryExists(categoryKey) {
-    if (!categoryKey) {
-      logger.warn('Invalid category key provided');
-      return false;
-    }
-    try {
-      await this.init();
-      logger.info(`Checking if category ${categoryKey} exists`);
-      // The absence verdict comes from catalogStore.findCategory: it classifies a
-      // missing row, the 3.12 no-match and the undefined-resolving adapter
-      // as a typed NotFoundError, and rethrows every real fault (a missing
-      // collection, a DB outage) untouched. A missing COLLECTION also
-      // answers HTTP 404 (errorNum 1203), and reporting that as "no such
-      // category" would render a broken deployment as an ordinary missing
-      // resource.
-      await this.catalogStore.findCategory(categoryKey);
-      logger.info(`Category existence check successful: ${categoryKey} exists`);
-      return true;
-    } catch (error) {
-      // The domain's canonical 404 grade (branded, not instanceof — the
-      // connector's error may come from another module registry, the same
-      // reason isClientError exists).
-      if (isNotFound(error)) {
-        logger.info(`Category existence check: ${categoryKey} does not exist`);
-        return false;
-      }
-      logger.error(`Error checking if category ${categoryKey} exists: ${error.message}`, { stack: error.stack });
-      throw error;
-    }
-  }
-
-  /**
    * Get all categories with their services (for public-facing components)
    * @param {String} locale - Locale code (e.g., 'en', 'fr', 'sw')
    * @returns {Promise<Array>} Categories with their services, each carrying
@@ -408,7 +369,7 @@ class ServiceCategoryService {
       logger.info(`Fetching category ${categoryKey} with services for locale ${localeCode.toUpperCase()}`);
       if (!categoryKey) {
         logger.warn('Invalid category key provided');
-        throw new Error('Invalid category key');
+        throw new ValidationError('Invalid category key');
       }
 
       const result = await this.catalogStore.findCategoryWithServices(categoryKey, localeCode);
@@ -441,7 +402,7 @@ class ServiceCategoryService {
       logger.info(`Deleting category ${categoryKey} and all related data`);
       if (!categoryKey) {
         logger.warn('Invalid category key provided');
-        throw new Error('Invalid category key');
+        throw new ValidationError('Invalid category key');
       }
 
       // The cascade (translation rows, their graph edges, the services and
@@ -468,7 +429,7 @@ class ServiceCategoryService {
     try {
       logger.info(`Deleting service ${serviceKey} and all related data`);
       if (!serviceKey) {
-        throw new Error('Invalid service key provided');
+        throw new ValidationError('Invalid service key provided');
       }
 
       // The cascade (translation rows, their graph edges, the category edge,
@@ -493,6 +454,7 @@ class ServiceCategoryService {
    * @returns {Promise<Object>} Search results
    */
   async searchCategoriesAndServices(searchQuery, locale = 'en') {
+    await this.init();
     // Validated before the catch-all: a bad locale is a 400, not an empty 200.
     const upperLocale = this._readLocale(locale).toUpperCase();
     try {

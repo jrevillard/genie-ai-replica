@@ -1485,7 +1485,11 @@ async function _processOneJob() {
     .document(job.repo_id)
     .catch(() => null);
   const hasProgress = !!(repoDoc && repoDoc.rag_ingestion && Number(repoDoc.rag_ingestion.concepts_done) > 0);
-  const graphMissing = !(await graphLifecycle.graphExists(db, expectedGraph));
+  // Single-arg domain signature (hexagon MR4h injects the store at
+  // composition): passing the db here put the Arango Database object in
+  // `name` and name + '_SOURCE' threw "Cannot convert object to primitive
+  // value" on every claim — the drain never advanced (#3367, found live).
+  const graphMissing = !(await graphLifecycle.graphExists(expectedGraph));
   if (graphMissing && hasProgress) {
     logger.warn('[INGEST-WORKER] graph missing mid-drain with recorded progress — resetting drain', {
       repo_id: job.repo_id,
@@ -2367,7 +2371,7 @@ async function _drainCycle() {
   try {
     await _processOneJob();
   } catch (err) {
-    logger.error('Ingest worker cycle error', { error: err.message });
+    logger.error('Ingest worker cycle error', { error: err.message, stack: err.stack });
     // DIRECTIVE (a): a claim/engine failure must not be invisible to the repos
     // it stalls — mirror the error to every ARMED repo (cap 5; the mirror is
     // best-effort and logs its own failures).

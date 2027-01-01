@@ -1002,6 +1002,24 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     expect(requeues).toHaveLength(1);
   });
 
+  test('the pre-flight calls graphExists with the GRAPH NAME only — never the db handle', async () => {
+    // LIVE regression (found in the #3367 smoke drain, 2027-01-01): the
+    // agentic-foundations merge (ee357fa2c) reverted this call site to the
+    // PRE-hexagon two-arg shape graphExists(db, expectedGraph), but the
+    // domain service (hexagon MR4h, bfa6e4bbb) takes (name) only — the
+    // Arango db object landed in `name` and `name + '_SOURCE'` threw
+    // "Cannot convert object to primitive value" on EVERY claim. The drain
+    // never advanced on main since that merge; the jest mocks (any-args
+    // jest.fn) could not see it — only the live drain could.
+    const graphLifecycle = require('../src/host/composition').graphLifecycleService;
+    programQueries(
+      [{ repo_id: REPO, concept_id: 'gn', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# gn' }],
+      [{ index_status: 'indexed', chunk_count: 1 }]
+    );
+    await worker._processOneJob();
+    expect(graphLifecycle.graphExists).toHaveBeenCalledWith(`OKF_${REPO}`);
+  });
+
   test('the graph-missing bulk reset carries the lost-lease fragment with its cutoff tail', async () => {
     // The reset re-queues the WHOLE graph — it must not clear a row another
     // replica still holds a LIVE lease on. The predicate it composes

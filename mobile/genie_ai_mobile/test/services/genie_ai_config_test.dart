@@ -36,6 +36,16 @@ void main() {
     ConnectivityService.resetForTesting();
   });
 
+  /// Seeds the persisted tier (#3374) with a minimal document — the
+  /// offline-start / stored-tier tests' one-line fixture.
+  void seedStoredConfig([String title = 'LastKnown']) {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      GenieAiConfig.lastKnownConfigKey: jsonEncode(<String, dynamic>{
+        'app': {'title': title},
+      }),
+    });
+  }
+
   group('validateQuickHelpButtons', () {
     // The report channel is the app's log surface (debugPrint — the
     // same channel every other configuration problem surfaces on, the
@@ -500,11 +510,7 @@ void main() {
       test('an offline start with a stored copy skips the fetch', () async {
         // #3371: with a stored copy, an offline fetch can only burn its
         // timeout before the stored tier answers anyway.
-        SharedPreferences.setMockInitialValues(<String, Object>{
-          GenieAiConfig.lastKnownConfigKey: jsonEncode(<String, dynamic>{
-            'app': {'title': 'LastKnown'},
-          }),
-        });
+        seedStoredConfig();
         ConnectivityService().setUserOfflineMode(true);
         var fetches = 0;
         GenieAiConfig.fetchRuntimeConfig = () async {
@@ -575,11 +581,7 @@ void main() {
           // answers — one bad publish must not demote the app past a
           // good stored copy, and the bad body must not replace the
           // stored one.
-          SharedPreferences.setMockInitialValues(<String, Object>{
-            GenieAiConfig.lastKnownConfigKey: jsonEncode(<String, dynamic>{
-              'app': {'title': 'LastKnown'},
-            }),
-          });
+          seedStoredConfig();
           GenieAiConfig.fetchRuntimeConfig = () async =>
               jsonEncode(<String, dynamic>{
                 'app': {'title': 'Served', 'icon': 'logo.png'},
@@ -623,6 +625,9 @@ void main() {
               });
 
           await GenieAiConfig.load();
+          // The persist is unawaited (off the startup critical path);
+          // drain the microtask chain it rides before reading the store.
+          await Future<void>.delayed(Duration.zero);
 
           final prefs = await SharedPreferences.getInstance();
           final body = prefs.getString(GenieAiConfig.lastKnownConfigKey);
@@ -638,11 +643,7 @@ void main() {
         // #3374: the offline-start tier BETWEEN the served fetch and the
         // bundled asset — the deployment's branding survives an offline
         // start instead of silently reverting to the bundle.
-        SharedPreferences.setMockInitialValues(<String, Object>{
-          GenieAiConfig.lastKnownConfigKey: jsonEncode(<String, dynamic>{
-            'app': {'title': 'LastKnown'},
-          }),
-        });
+        seedStoredConfig();
         // fetchRuntimeConfig pinned to null by the suite setUp (the
         // transport failed / the device is offline).
 
@@ -654,11 +655,7 @@ void main() {
       });
 
       test('a served config beats the stored copy', () async {
-        SharedPreferences.setMockInitialValues(<String, Object>{
-          GenieAiConfig.lastKnownConfigKey: jsonEncode(<String, dynamic>{
-            'app': {'title': 'LastKnown'},
-          }),
-        });
+        seedStoredConfig();
         GenieAiConfig.fetchRuntimeConfig = () async =>
             jsonEncode(<String, dynamic>{
               'app': {'title': 'Served'},

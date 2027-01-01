@@ -151,14 +151,28 @@ class GenieAiConfig {
     }
     if (body == null) return null;
     try {
-      final decoded = json.decode(body);
-      return decoded is Map<String, dynamic> ? decoded : null;
+      final decoded = _decodeConfigMap(body);
+      if (decoded == null) {
+        debugPrint(
+          '[CONFIG] Served config is not a JSON object, '
+          'using the bundled copy',
+        );
+      }
+      return decoded;
     } catch (e) {
       debugPrint(
         '[CONFIG] Served config did not decode, using the bundled copy: $e',
       );
       return null;
     }
+  }
+
+  /// The decode-and-typecheck both config bodies go through: the map,
+  /// null when the JSON is not an object. Throws when the body is not
+  /// JSON at all — the call sites log their own source.
+  static Map<String, dynamic>? _decodeConfigMap(String body) {
+    final decoded = json.decode(body);
+    return decoded is Map<String, dynamic> ? decoded : null;
   }
 
   /// The last adopted served document, persisted by [load] on every
@@ -176,8 +190,14 @@ class GenieAiConfig {
       final prefs = await SharedPreferences.getInstance();
       final body = prefs.getString(lastKnownConfigKey);
       if (body == null) return null;
-      final decoded = json.decode(body);
-      return decoded is Map<String, dynamic> ? decoded : null;
+      final decoded = _decodeConfigMap(body);
+      if (decoded == null) {
+        debugPrint(
+          '[CONFIG] Persisted config is not a JSON object, '
+          'using the bundled copy',
+        );
+      }
+      return decoded;
     } catch (e) {
       debugPrint(
         '[CONFIG] No usable persisted config, using the bundled copy: $e',
@@ -209,15 +229,15 @@ class GenieAiConfig {
   /// answers (including a stored copy the ladder rejects).
   /// Call once at startup, before the first frame.
   ///
-  /// The fetch decision reads the persisted tier FIRST (#3371's review
-  /// fix): an ONLINE device always fetches; an OFFLINE device with a
-  /// stored copy skips the fetch (it can only burn the timeout before
-  /// the stored tier answers anyway); an offline device WITHOUT one
-  /// attempts it regardless — connectivity's verdict is not infallible
-  /// (the plugin's documented false "none" at startup, split-DNS
-  /// networks where the backend stays reachable) and with no stored
-  /// branding the attempt is the only path to the deployment's
-  /// document.
+  /// The fetch decision consults the persisted tier on the OFFLINE
+  /// path (#3371's review fix): an ONLINE device always fetches; an
+  /// OFFLINE device with a stored copy skips the fetch (it can only
+  /// burn the timeout before the stored tier answers anyway); an
+  /// offline device WITHOUT one attempts it regardless — connectivity's
+  /// verdict is not infallible (the plugin's documented false "none"
+  /// at startup, split-DNS networks where the backend stays reachable)
+  /// and with no stored branding the attempt is the only path to the
+  /// deployment's document.
   ///
   /// Adoption is per-candidate ATOMIC (#3373): every derived read (the
   /// shape report, the title and icon resolution) runs on a candidate
@@ -230,36 +250,25 @@ class GenieAiConfig {
     if (_loaded) return;
     try {
       // ONE verdict for the whole decision (the watchdog can flip the
-      // flag between the fetch gate and the log line below).
+      // flag between the fetch gate and the skip log below).
       final online = ConnectivityService().isOnline;
-      final Map<String, dynamic>? stored = await _lastKnownConfigOrNull();
-      final Map<String, dynamic>? served = (online || stored == null)
-          ? await _runtimeConfigOrNull()
-          : null;
-      if (served == null && stored != null && !online) {
-        debugPrint(
-          '[CONFIG] Offline — skipping the runtime config fetch '
-          '(the persisted copy answers when it can, the bundled copy '
-          'otherwise)',
-        );
-      }
-
-      // The candidates, best first: the served document, the stored
-      // copy, then the bundled asset — decoded ONLY when the ladder
-      // reaches it (a widget-test FakeAsync zone cannot answer the
-      // asset platform call, and a start that adopted a served document
-      // has no business paying the read anyway; Dart's `??` was lazy
-      // for the same reason).
       Map<String, dynamic>? adopted;
       var adoptedFromFetch = false;
-      for (final Map<String, dynamic> candidate in <Map<String, dynamic>>[
-        ?served,
-        ?stored,
-      ]) {
+
+      // ONE adoption path for every tier: try a candidate atomically,
+      // stop at the first tier that adopts. The null answer of a tier
+      // (its source could not be read at all) falls through like a
+      // rejection — the next tier answers.
+      Future<void> tryTier(
+        Future<Map<String, dynamic>?> Function() tier, {
+        required bool fromFetch,
+      }) async {
+        if (adopted != null) return;
+        final Map<String, dynamic>? candidate = await tier();
+        if (candidate == null) return;
         try {
           adopted = await _adopt(candidate);
-          adoptedFromFetch = identical(candidate, served);
-          break;
+          adoptedFromFetch = fromFetch;
         } catch (e) {
           debugPrint(
             '[CONFIG] A config candidate was rejected, '
@@ -267,16 +276,47 @@ class GenieAiConfig {
           );
         }
       }
-      if (adopted == null) {
-        try {
-          adopted = await _adopt(
-            json.decode(await rootBundle.loadString(bundledConfigAsset))
-                as Map<String, dynamic>,
+
+      // The tiers are LAZY: each read/decode happens only when the
+      // ladder reaches it. A start that adopted the served document
+      // never opens the prefs store for the stored copy or the asset
+      // bundle for the bundled one — and a widget-test FakeAsync zone
+      // cannot answer an unmocked asset read at all, which is why the
+      // bundled copy must never be read eagerly. The stored tier reads
+      // its store once, on first demand.
+      Map<String, dynamic>? storedCache;
+      Future<Map<String, dynamic>?> storedTier() async =>
+          storedCache ??= await _lastKnownConfigOrNull();
+
+      Future<Map<String, dynamic>?> bundledTier() async =>
+          json.decode(await rootBundle.loadString(bundledConfigAsset))
+              as Map<String, dynamic>;
+
+      if (online) {
+        await tryTier(_runtimeConfigOrNull, fromFetch: true);
+        await tryTier(storedTier, fromFetch: false);
+      } else {
+        // The gate's input: an OFFLINE device with a stored copy skips
+        // the fetch (it can only burn the timeout before the stored
+        // tier answers anyway); an offline device WITHOUT one attempts
+        // it regardless — connectivity's verdict is not infallible (the
+        // plugin's documented false "none" at startup, split-DNS
+        // networks where the backend stays reachable) and with no
+        // stored branding the attempt is the only path to the
+        // deployment's document.
+        final Map<String, dynamic>? stored = await storedTier();
+        if (stored != null) {
+          debugPrint(
+            '[CONFIG] Offline — skipping the runtime config fetch '
+            '(the persisted copy answers when it can, the bundled copy '
+            'otherwise)',
           );
-        } catch (e) {
-          debugPrint('[CONFIG] The bundled copy is not adoptable either: $e');
+          await tryTier(() async => stored, fromFetch: false);
+        } else {
+          await tryTier(_runtimeConfigOrNull, fromFetch: true);
         }
       }
+      await tryTier(bundledTier, fromFetch: false);
       if (adopted == null) return;
 
       // Persist only a document that came from the fetch (the stored
@@ -285,7 +325,7 @@ class GenieAiConfig {
       // document (#3374). Off the startup critical path: the copy
       // matters at the NEXT start, never this one.
       if (adoptedFromFetch) {
-        unawaited(_persistLastKnown(adopted));
+        unawaited(_persistLastKnown(adopted!));
       }
     } catch (e) {
       debugPrint("Error loading Genie AI Config: $e");

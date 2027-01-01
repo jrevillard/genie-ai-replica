@@ -249,7 +249,7 @@ paper over a flake, fix the test. Current timeouts and base URL: read the config
 ```bash
 # from the repository root (playwright resolves from the root node_modules)
 npm ci && node tests/e2e/run/install-browsers.js
-BASE_URL=https://localhost npx playwright test tests/e2e/<area>/ --project=chromium
+BASE_URL=https://localhost npx playwright test tests/e2e/theme/ --project=chromium
 ```
 
 `install-browsers.js` reconciles the checkout and the browser tree with the
@@ -281,13 +281,14 @@ no CI resources — it runs locally, regularly). The executed set is what the
 **local run** executes:
 
 ```bash
-BASE_URL=https://<your-venue-host>:4443 tests/e2e/run/run-local-e2e.sh
+BASE_URL=https://genieai-forge.local:4443 tests/e2e/run/run-local-e2e.sh
 ```
 
-`<your-venue-host>` is the venue's edge hostname, and the `:4443` that
-follows is the shared forge's edge port — substitute both when your venue
-differs. The shared forge's worked example, and the `E2E_VENUE_IP` mapping
-for a runner that cannot resolve its venue's name, are in
+The address shown is the shared forge's default venue — hostname
+`genieai-forge.local` on edge port `:4443` — substitute your venue's edge
+address when it differs. The shared forge's worked example, and the
+`E2E_VENUE_IP` mapping for a runner that cannot resolve its venue's name,
+are in
 [`docs/e2e-tests/local-run.md`](../../docs/e2e-tests/local-run.md#venue-address)
 (§ Venue address).
 

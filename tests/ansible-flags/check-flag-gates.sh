@@ -57,14 +57,14 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 EXPECTED_EXPRESSIONS=21
 EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "rocm_pooling": 2}'
 
-# The flags whose domain ACCEPTS the boolean spelling — the switches. The
-# probe derives the set from the deployment's own patterns, so a pattern that
-# stopped accepting the boolean spelling (a dropped `(?i)`) would drop its
-# flag OUT of the boolean probe: the third spelling would no longer be
-# probed for that flag, and the script would stay green while the play
-# refused the operator's YAML boolean. The set is PINNED for the same
-# reason EXPECTED_EXPRESSIONS is: a flag that leaves the boolean probe is a
-# reviewed decision, not a derivation.
+# The flags whose domain ACCEPTS the boolean spelling — BOTH polarities of
+# it — the switches. The probe derives the set from the deployment's own
+# patterns, so a pattern that stopped accepting the boolean spelling (a
+# dropped `(?i)`) would drop its flag OUT of the boolean probe: the third
+# spelling would no longer be probed for that flag, and the script would
+# stay green while the play refused the operator's YAML boolean. The set is
+# PINNED for the same reason EXPECTED_EXPRESSIONS is: a flag that leaves
+# the boolean probe is a reviewed decision, not a derivation.
 EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "rocm_pooling"]'
 
 # ---------------------------------------------------------------------------
@@ -144,8 +144,8 @@ def operand_of(expr, op_end):
 def flag_subjects(expr):
     """The flag variables this expression gates on, and any of them a
     comparison reads against an UNQUOTED integer literal. After the
-    normalisation the flag is a STRING, so `== 1` is dead in both
-    spellings — the gate renders the same answer whatever the operator
+    normalisation the flag is a STRING, so `== 1` is dead in every
+    spelling — the gate renders the same answer whatever the operator
     wrote, which is the defect this script exists to close."""
     out = []
     dead = []
@@ -439,20 +439,34 @@ with open(os.path.join(tmp, "probe.yml"), "w") as fh:
 domains = json.load(open(os.path.join(tmp, "domains.json")))
 # A switch is a flag whose domain pattern accepts the BOOLEAN spelling. The
 # validation play stringifies the value before matching it, and a YAML
-# boolean stringifies to "True" — so the pattern is tested against THAT
-# form. A flag that stopped accepting it (a dropped `(?i)`) would otherwise
-# drop OUT of the boolean probe — the third spelling would no longer be
-# probed for that flag, and the script would stay green while the play
-# refused the operator's YAML boolean. The set is therefore PINNED: it must
-# equal the census, and a flag that leaves it fails the gate loudly.
-switches = set(f for f in flags if re.match(domains[f]["pattern"], "True"))
+# boolean stringifies to "True" (and "False") — so the pattern is tested
+# against BOTH polarities: a domain that accepts one and refuses the other
+# refuses the operator's YAML boolean just as surely. A flag that stopped
+# accepting it (a dropped `(?i)`) would otherwise drop OUT of the boolean
+# probe — the third spelling would no longer be probed for that flag, and
+# the script would stay green while the play refused the operator's YAML
+# boolean. The set is therefore PINNED: it must equal the census, and a
+# flag that leaves it fails the gate loudly.
+switches = set(f for f in flags
+               if re.match(domains[f]["pattern"], "True")
+               and re.match(domains[f]["pattern"], "False"))
 expected_switches = set(json.loads(sys.argv[2]))
 if switches != expected_switches:
-    sys.exit("the switch set drifted: %s — a flag's domain no longer accepts the "
-             "boolean spelling, so the third spelling is not probed for it (the "
-             "deployment refuses the operator's YAML boolean while this gate "
-             "stays green). Update EXPECTED_SWITCHES in this header with the "
-             "change." % sorted(expected_switches ^ switches))
+    removed = sorted(expected_switches - switches)
+    added = sorted(switches - expected_switches)
+    problems = []
+    if removed:
+        problems.append(
+            "%s no longer accepts the boolean spelling — the deployment refuses "
+            "the operator's YAML boolean while this gate stays green: restore "
+            "the domain's acceptance of true/false, do NOT silence the pin"
+            % ", ".join(removed))
+    if added:
+        problems.append(
+            "%s accepts the boolean spelling now — if it is a switch, add it to "
+            "EXPECTED_SWITCHES; if it is a count, narrow the domain back, a "
+            "boolean is not a count" % ", ".join(added))
+    sys.exit("FAIL: the switch set drifted: " + "; ".join(problems))
 for spelling in ("quoted", "unquoted", "boolean"):
     def value(flag, on):
         if spelling == "quoted":

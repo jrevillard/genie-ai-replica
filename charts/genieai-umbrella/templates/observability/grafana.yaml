@@ -7,6 +7,15 @@ parent — the helper below fails by NAME, which is the contract. */ -}}
 {{- $obsLogs := $obs.logs | default dict -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $obsTraces := $obs.traces | default dict -}}
+{{- /* The VictoriaLogs datasource's tenant headers: the SAME shared
+split (genieai-umbrella.vlTenantParts, _lib/_observability.tpl) the
+collector exporter and the backend/doc-repo reader env rows render
+from — without multitenancyHeaders the datasource plugin queries the
+default 0:0 tenant, so on a tenantId override the dashboards' Service
+logs would silently show nothing. jsonData keys follow the plugin's
+TenantHeaderNames (AccountID/ProjectID); an older plugin version
+ignores the key and keeps today's default-tenant behavior. */ -}}
+{{- $vlTenant := include "genieai-umbrella.vlTenantParts" . | fromJson -}}
 {{- /* The grafana-operator serves its group at ONE version; the
 datasource CR is guarded on it three times below (one per tier the
 datasource is wired into), so the check is bound once here. */ -}}
@@ -206,6 +215,12 @@ spec:
     editable: false
     jsonData:
       maxLines: 1000
+      # VictoriaLogs tenant the dashboards query — the same
+      # account:project the collector's writes carry
+      # (observability.logs.tenantId). See the file-top comment.
+      multitenancyHeaders:
+        AccountID: {{ $vlTenant.account | quote }}
+        ProjectID: {{ $vlTenant.project | quote }}
       derivedFields:
         - datasourceUid: victoriatraces
           matcherRegex: "/trace_id=\"([^\"]+)\"/"

@@ -127,7 +127,10 @@ see. */ -}}
 VictoriaLogs configuration (the compose delivery went with it —
 #3345/#3347). An operator who lands a consumer injects the row through
 services.documentRepository.env; the NetworkPolicy egress below keeps
-that injected row from failing as a policy drop. */ -}}
+that injected row from failing as a policy drop. The VICTORIALOGS_TENANT_ID
+row went with it: the backend is the one reader (and its row derives
+from observability.logs.tenantId in backend.yaml), so an injected
+consumer pairs its own tenant row with its URL row. */ -}}
 {{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "documentRepository") | fromJsonArray -}}
 {{- $existingEnv := index $vals.services.documentRepository "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existingEnv | fromJsonArray -}}

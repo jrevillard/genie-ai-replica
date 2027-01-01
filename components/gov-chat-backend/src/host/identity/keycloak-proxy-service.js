@@ -214,12 +214,29 @@ const keycloakProxyService = {
    * @param {string} userKey - ArangoDB _key
    * @returns {Promise<{filesDeletionFailed: boolean}>} True when the uploaded-files
    *   cleanup failed after the erasure committed — files may remain on disk.
-   * @throws {NotFoundError} If the user record has vanished (typed 404)
+   * @throws {NotFoundError} If the user record has vanished (typed 404). The
+   *   orphaned uploads directory still gets one best-effort cleanup before
+   *   the 404 answers (#1484)
    * @throws {Error} If Keycloak authentication fails
    * @throws {Error} If ArangoDB erasure fails after the Keycloak step (partial erasure state)
    */
   async deleteUser(userKey) {
-    const resolved = await this._resolveKeycloakUserId(userKey);
+    let resolved;
+    try {
+      resolved = await this._resolveKeycloakUserId(userKey);
+    } catch (error) {
+      // #1484: a vanished record (hard-deleted mid-session) used to answer
+      // the typed 404 with NO cleanup at all — an Uploads/<userKey>/
+      // directory left behind with no path that would ever remove it. The
+      // erasure already ran once for this account, so the orphaned uploads
+      // are garbage: clean them up best-effort before answering 404. The
+      // cleanup is warn-only by contract — a failure here must not mask
+      // the typed 404 the route maps.
+      if (error instanceof NotFoundError) {
+        await this._cleanupUploads(userKey);
+      }
+      throw error;
+    }
     const uuid = resolved.sub;
     const issSub = resolved.issSub;
     logger.info('[KeycloakProxy] Deleting user', { userKey, uuid });

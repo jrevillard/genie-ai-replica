@@ -233,35 +233,51 @@ class _SettingsComponentState extends ConsumerState<SettingsComponent> {
             // even if the user navigates away mid-deletion (the widget's own
             // context would be defunct by then).
             final messenger = ScaffoldMessenger.of(context);
+            // Stage 1 — the deletion itself. ONLY a failure here may surface
+            // as "accountDeletionFailed": once the call resolves, the
+            // account is gone, and retry advice could only produce a 404
+            // (#1486).
+            Map<String, dynamic> response;
             try {
-              final response = await _userService.deleteAccount();
-              await ref.read(authProvider.notifier).logout();
-              // Shown AFTER the logout, on the root messenger: a SnackBar
-              // fired before the logout would expire (its default duration)
-              // while the Keycloak end-session round trip was still running,
-              // and the user would land on the login screen with no
-              // indication that files may remain on disk.
-              if (response['filesDeletionFailed'] == true) {
-                _showSettingsSnackBar(
-                  messenger,
-                  "settings.accountDeletedFilesFailed",
-                );
-              }
-              if (mounted) {
-                Navigator.pushNamedAndRemoveUntil(
-                  context,
-                  '/login',
-                  (r) => false,
-                );
-              }
+              response = await _userService.deleteAccount();
             } catch (e) {
               // The captured root messenger, not ScaffoldMessenger.of(context):
               // the user may have navigated away while the request was in
               // flight — the outcome must still surface (same shape as the
               // reset flow's catch below).
+              debugPrint("[SETTINGS] Error deleting account: $e");
               _showSettingsSnackBar(
                 messenger,
                 "settings.accountDeletionFailed",
+              );
+              return;
+            }
+            // Stage 2 — post-commit: the logout, the files warning and the
+            // navigation. A logout failure is NOT a failed deletion; it is
+            // logged and the flow still reaches the login screen (the auth
+            // notifier tears the local session down itself even when the
+            // end-session round trip fails).
+            try {
+              await ref.read(authProvider.notifier).logout();
+            } catch (e) {
+              debugPrint("[SETTINGS] Logout after account deletion failed: $e");
+            }
+            // Shown AFTER the logout, on the root messenger: a SnackBar
+            // fired before the logout would expire (its default duration)
+            // while the Keycloak end-session round trip was still running,
+            // and the user would land on the login screen with no
+            // indication that files may remain on disk.
+            if (response['filesDeletionFailed'] == true) {
+              _showSettingsSnackBar(
+                messenger,
+                "settings.accountDeletedFilesFailed",
+              );
+            }
+            if (mounted) {
+              Navigator.pushNamedAndRemoveUntil(
+                context,
+                '/login',
+                (r) => false,
               );
             }
           },
@@ -298,10 +314,21 @@ class _SettingsComponentState extends ConsumerState<SettingsComponent> {
             });
             try {
               final response = await _userService.resetUserData();
+              // Independent ifs, never an else-if chain: the files cleanup
+              // and the chat purge are two separate post-commit steps and
+              // can fail together — a chain would report only the first
+              // failure and stay silent about the other (#1486 review). The
+              // ScaffoldMessenger queues the two SnackBars.
               if (response['filesDeletionFailed'] == true) {
                 _showSettingsSnackBar(
                   messenger,
                   "settings.userDataResetFilesFailed",
+                );
+              }
+              if (response['chatDeletionFailed'] == true) {
+                _showSettingsSnackBar(
+                  messenger,
+                  "settings.userDataResetChatFailed",
                 );
               }
               if (!mounted) return;

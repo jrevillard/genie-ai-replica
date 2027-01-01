@@ -66,6 +66,12 @@ jest.mock('../../src/domain/security/path-sanitizer', () => ({
   sanitizePath: jest.fn((base, name) => `${base}/${name}`)
 }));
 
+// The chat purge is the reset's second post-commit cleanup (#1473); the
+// chat-history service is a separate singleton with its own suite.
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({
+  purgeChatData: jest.fn().mockResolvedValue({ conversations: 0, messages: 0, folders: 0, queries: 0, edges: 0 })
+}));
+
 function createMockCollection() {
   return {
     save: jest.fn(),
@@ -90,6 +96,7 @@ function createMockCollection() {
 let userProfileService;
 let mockDb;
 let mockUsers;
+let isolatedChatHistoryService;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -112,6 +119,10 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     userProfileService = require('../../src/host/identity/user-profile-service');
+    // The same isolation gives the service ITS chat-history singleton —
+    // capture that instance so the purge assertions see the calls the
+    // service actually makes.
+    isolatedChatHistoryService = require('../../src/host/chat/history/chat-history-service');
     // The composition root injects the connectors in production; the suite
     // injects the real adapters here, over the mock db.
     userProfileService.setConnectors({
@@ -472,6 +483,30 @@ describe('UserProfileService', () => {
       const result = await userProfileService.resetUserData('user-1');
       expect(result.success).toBe(true);
       expect(result.filesDeletionFailed).toBeFalsy();
+    });
+
+    // #1473: the reset purges the server-side chat history too — the purge
+    // runs after the document write committed, with the caller's user key
+    // and iss_sub, and a purge failure never fails the committed reset.
+    it('purges the chat history with the user key and iss_sub after the reset commits', async () => {
+      const chatHistoryService = isolatedChatHistoryService;
+      mockDb.query.mockResolvedValueOnce(mockQueryResult(12));
+
+      const result = await userProfileService.resetUserData('user-1', 'iss:sub-1');
+
+      expect(chatHistoryService.purgeChatData).toHaveBeenCalledWith('user-1', 'iss:sub-1');
+      expect(result.chatDeletionFailed).toBe(false);
+    });
+
+    it('reports a chat purge failure through the flag, not a rejection', async () => {
+      const chatHistoryService = isolatedChatHistoryService;
+      chatHistoryService.purgeChatData.mockRejectedValueOnce(new Error('transaction deadlock'));
+      mockDb.query.mockResolvedValueOnce(mockQueryResult(12));
+
+      const result = await userProfileService.resetUserData('user-1', 'iss:sub-1');
+
+      expect(result.success).toBe(true);
+      expect(result.chatDeletionFailed).toBe(true);
     });
   });
 

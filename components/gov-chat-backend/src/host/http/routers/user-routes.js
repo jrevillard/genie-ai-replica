@@ -113,7 +113,7 @@ module.exports = (userService) => {
    * "/api/me/reset-data":
    *   post:
    *     summary: Reset user profile data
-   *     description: Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date.
+   *     description: Resets the authenticated user's profile data while preserving the account identity fields (email, name, roles, issuer/subject) and creation date. Also purges the user's server-side chat history (conversations, messages, folders, queries and their feedback).
    *     tags: [Current User]
    *     security:
    *       - KeycloakOAuth2: ['openid']
@@ -137,6 +137,9 @@ module.exports = (userService) => {
    *                 filesDeletionFailed:
    *                   type: boolean
    *                   description: True when the uploaded files could not be removed after the reset committed — files may remain on disk.
+   *                 chatDeletionFailed:
+   *                   type: boolean
+   *                   description: True when the server-side chat history could not be purged after the reset committed — chat data may remain.
    *       401:
    *         description: Authentication required
    *       404:
@@ -150,7 +153,9 @@ module.exports = (userService) => {
       const userKey = req.user._key;
       logger.info(`[RESET DATA] Reset request for user ${userId}`);
 
-      const result = await userService.resetUserData(userKey);
+      // The service owns both post-commit cleanups (files, chat history —
+      // #1473) and their flags; the route stays a thin adapter.
+      const result = await userService.resetUserData(userKey, userId);
       logger.info(`[RESET DATA] User profile data reset successfully for user ${userId}`);
 
       res.json({

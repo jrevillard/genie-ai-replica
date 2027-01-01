@@ -1018,6 +1018,8 @@ export default {
     userDataReset: 'Seus dados de perfil foram redefinidos com sucesso.',
     userDataResetFilesFailed:
       'Seus dados de perfil foram redefinidos, mas alguns arquivos armazenados não puderam ser removidos. Por favor, contate um administrador.',
+    userDataResetChatFailed:
+      'Os seus dados de perfil foram redefinidos, mas não foi possível eliminar parte do histórico de conversas. Contacte um administrador.',
     failedToResetUserData: 'Falha ao redefinir seus dados de perfil. Por favor, tente novamente mais tarde.',
     unableToLoadUser: 'Incapaz de carregar informações do usuário. Por favor, tente novamente.',
     retry: 'Tentar Novamente',

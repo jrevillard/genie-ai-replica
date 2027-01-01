@@ -1017,6 +1017,8 @@ export default {
     userDataReset: 'Sus datos de perfil han sido restablecidos con éxito.',
     userDataResetFilesFailed:
       'Sus datos de perfil han sido restablecidos, pero algunos archivos almacenados no pudieron eliminarse. Por favor, contacte a un administrador.',
+    userDataResetChatFailed:
+      'Tus datos de perfil han sido restablecidos, pero no se pudo eliminar parte del historial de chat. Contacta a un administrador.',
     failedToResetUserData: 'Falló el restablecimiento de sus datos de perfil. Por favor, intente nuevamente más tarde.',
     unableToLoadUser: 'No se pudo cargar la información del usuario. Por favor, intente nuevamente.',
     retry: 'Reintentar',

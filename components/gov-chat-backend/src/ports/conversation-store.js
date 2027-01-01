@@ -131,6 +131,17 @@
 //   Removes, in one transaction, the conversation's messages and message-query
 //   edges, its ownership, category and folder edges, its file mappings and
 //   the document itself. Returns the number of messages removed.
+// @property ({userKey: string, issSub: string|null}) => Promise<{conversations: number, messages: number, folders: number, queries: number, edges: number}>} purgeUserChatGraph
+//   Removes, in one transaction, every chat-history row the user OWNS:
+//   owned conversations with their messages, message-query, category and
+//   file-mapping rows, the queries their iss_sub owns (the Q&A records
+//   carrying the feedback), owned folders, and every edge anchored on
+//   either side. Contract: ownership is `edge.role == 'owner'` on both
+//   legs — a reset never destroys a row another user owns; a null issSub
+//   skips the queries leg; analytics rows stay (derived data, not chat
+//   history). Returns the per-kind removal counts (all removed edges
+//   lumped together). Semantics narrative: see purgeUserChatGraph in the
+//   ArangoDB adapter.
 // @property {(conversationId: string, messageId: string) => Promise<number>} deleteMessageGraph
 //   Removes, in one transaction, ONE message of the conversation: the
 //   message-query edges pointing at it, its reference-document rows, the
@@ -201,7 +212,8 @@ const PORT_MEMBERS = Object.freeze([
   'updateConversationFields',
   'replaceConversationCategory',
   'deleteConversationGraph',
-  'deleteMessageGraph'
+  'deleteMessageGraph',
+  'purgeUserChatGraph'
 ]);
 
 module.exports = { PORT_MEMBERS };

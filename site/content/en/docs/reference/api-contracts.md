@@ -20,8 +20,8 @@ pins:
   - "components/gov-chat-backend/src/host/http/routers/database-operations-routes.js:8: router.use(keycloakAuthMiddleware.authenticate);"
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:24: fileSize: 10 * 1024 * 1024"
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:91: 'User not found'"
-  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:285: router.put('/', keycloakAuthMiddleware"
-  - "components/gov-chat-backend/src/host/identity/user-profile-service.js:179: customSettings exists"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:290: router.put('/', keycloakAuthMiddleware"
+  - "components/gov-chat-backend/src/host/identity/user-profile-service.js:180: customSettings exists"
   - "components/gov-chat-backend/src/host/main.js:124: CORS configuration"
   - "components/shared/lib/metrics-middleware.js:29: ENABLE_METRICS === 'false'"
   - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:113: TOKEN_INVALID"
@@ -324,7 +324,10 @@ ArangoDB document).
 
 **`POST /api/me/reset-data`** — clears profile fields but **preserves**
 `email`, `createdAt`, and Keycloak credentials so JIT provisioning can
-re-bootstrap the user on the next login. This is the right endpoint for a
+re-bootstrap the user on the next login. It also purges the user's
+server-side chat history (conversations, messages, folders, queries and
+their feedback) in the same request (#1473) — usage analytics rows are
+derived data and stay. This is the right endpoint for a
 "reset my chat history but keep my account" UX; for full erasure, use
 `/delete`.
 

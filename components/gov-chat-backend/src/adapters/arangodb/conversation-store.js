@@ -47,6 +47,14 @@ const queryLinkTraversal = (messageRef) => aql`
       FILTER q._id == edge._from
 `;
 
+// The ONE ownership predicate of the chat purge (#1473, the #2441 rule):
+// the caller's OWNER edge. A shared (viewer/editor) edge gives access, not
+// ownership. The id-set reads and the ownership-edge removals of
+// purgeUserChatGraph MUST use this same predicate — drift would delete a
+// shared row or leave an owned document dangling. `fromRef` is an AQL
+// fragment naming the user document id (a bound value or an AQL variable).
+const ownerEdgeFrom = (fromRef) => aql`edge._from == ${fromRef} AND edge.role == 'owner'`;
+
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
  *   each call (the service may reconnect)
@@ -1252,6 +1260,99 @@ function createConversationStore({ getDb }) {
 
           await trx.step(() => conversations().remove(convKey));
           return messagesDeleted;
+        }
+      );
+    },
+
+    // The reset's server-side chat purge (#1473): in one transaction, every
+    // chat-history row the user OWNS — the conversations their
+    // userConversations OWNER edge names, their messages and message-query
+    // edges, their queries (the Q&A records that carry the feedback), the
+    // folders their userFolders OWNER edge names, and every edge or
+    // reference row anchored on either side. Both ownership legs filter on
+    // edge.role == 'owner' — the #2441 predicate: a shared (viewer/editor)
+    // edge gives ACCESS, not ownership, so a reset must never destroy a
+    // conversation or folder another user created and shared (the id sets
+    // and the ownership-edge removals use the same filter, so no shared
+    // row is removed and no owned document is left dangling). The id sets
+    // are read in the first step and bound into the removal query, so the
+    // removal can never race past a set it already computed. Analytics rows are NOT
+    // touched: they are derived data, and the reset contract
+    // (api-contracts.md) promises chat history, not usage statistics.
+    async purgeUserChatGraph({ userKey, issSub }) {
+      const db = getDb();
+      const uid = userDocId(userKey);
+      // The queries leg needs the caller's iss_sub; a partial document
+      // without one (never the case on reset, which preserves iss_sub)
+      // skips the leg instead of matching every ownerless query.
+      const queryLeg =
+        issSub == null
+          ? aql`LET queryIds = []`
+          : aql`LET queryIds = (FOR q IN queries FILTER q.userId == ${issSub} RETURN q._id)`;
+      return inTransaction(
+        db,
+        [
+          COLLECTIONS.MESSAGES,
+          COLLECTIONS.QUERY_MESSAGES,
+          COLLECTIONS.QUERIES,
+          COLLECTIONS.USER_CONVERSATIONS,
+          COLLECTIONS.CONVERSATION_CATEGORIES,
+          COLLECTIONS.CONVERSATIONS,
+          COLLECTIONS.CONVERSATION_FILES,
+          COLLECTIONS.FOLDER_CONVERSATIONS,
+          COLLECTIONS.FOLDERS,
+          COLLECTIONS.USER_FOLDERS
+        ],
+        async (trx) => {
+          // Step 1: the ownership sets, read before anything is removed.
+          const sets = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              LET uid = ${uid}
+              LET convIds = (FOR edge IN userConversations FILTER ${ownerEdgeFrom(aql`uid`)} RETURN edge._to)
+              LET folderIds = (FOR edge IN userFolders FILTER ${ownerEdgeFrom(aql`uid`)} RETURN edge._to)
+              LET convKeys = (FOR c IN conversations FILTER c._id IN convIds RETURN c._key)
+              LET msgIds = (FOR m IN messages FILTER m.conversationId IN convKeys RETURN m._id)
+              ${queryLeg}
+              RETURN { convIds, folderIds, convKeys, msgIds, queryIds }
+            `);
+            return cursor.next();
+          });
+
+          // Step 2: ONE query carries every removal — the transaction's
+          // write locks on ten collections (including messages and
+          // conversations, the hottest chat-write collections) are held
+          // across each round trip, so eleven sequential round trips would
+          // queue every concurrent chat write behind them. Every filter
+          // reads ONLY the bound id sets of step 1 — no removal reads a
+          // collection another removal modifies — so order-independence
+          // holds inside the single query. (Some id sets interpolate in
+          // more than one subquery — msgIds, queryIds, convIds, folderIds
+          // — arangojs composes the repeated fragments as separate bind
+          // values safely.)
+          const counts = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              LET removedMessages = (FOR doc IN messages FILTER doc._id IN ${sets.msgIds} REMOVE doc IN messages RETURN 1)
+              LET removedQueries = (FOR q IN queries FILTER q._id IN ${sets.queryIds} REMOVE q IN queries RETURN 1)
+              LET removedQueryMessages = (FOR edge IN queryMessages FILTER edge._to IN ${sets.msgIds} OR edge._from IN ${sets.queryIds} REMOVE edge IN queryMessages RETURN 1)
+              LET removedCategories = (FOR edge IN conversationCategories FILTER edge._from IN ${sets.convIds} REMOVE edge IN conversationCategories RETURN 1)
+              LET removedFiles = (FOR doc IN conversationFiles FILTER doc.conversationId IN ${sets.convKeys} REMOVE doc IN conversationFiles RETURN 1)
+              LET removedFolderConversations = (FOR edge IN folderConversations FILTER edge._to IN ${sets.convIds} OR edge._from IN ${sets.folderIds} REMOVE edge IN folderConversations RETURN 1)
+              LET removedUserConversations = (FOR edge IN userConversations FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userConversations RETURN 1)
+              LET removedUserFolders = (FOR edge IN userFolders FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userFolders RETURN 1)
+              LET removedConversations = (FOR c IN conversations FILTER c._id IN ${sets.convIds} REMOVE c IN conversations RETURN 1)
+              LET removedFolders = (FOR f IN folders FILTER f._id IN ${sets.folderIds} REMOVE f IN folders RETURN 1)
+              RETURN {
+                conversations: LENGTH(removedConversations),
+                messages: LENGTH(removedMessages),
+                folders: LENGTH(removedFolders),
+                queries: LENGTH(removedQueries),
+                edges: LENGTH(removedQueryMessages) + LENGTH(removedCategories) + LENGTH(removedFiles) + LENGTH(removedFolderConversations) + LENGTH(removedUserConversations) + LENGTH(removedUserFolders)
+              }
+            `);
+            return cursor.next();
+          });
+
+          return counts;
         }
       );
     },

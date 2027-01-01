@@ -566,6 +566,8 @@ const Map<String, dynamic> enLocale = {
     "userDataReset": "Your profile data has been successfully reset.",
     "userDataResetFilesFailed":
         "Your profile data has been reset, but some stored files could not be removed. Please contact an administrator.",
+    "userDataResetChatFailed":
+        "Your profile data has been reset, but some chat history could not be deleted. Please contact an administrator.",
     "accountDeletedFilesFailed":
         "Your account has been deleted, but some stored files could not be removed. Please contact an administrator.",
     "failedToResetUserData":

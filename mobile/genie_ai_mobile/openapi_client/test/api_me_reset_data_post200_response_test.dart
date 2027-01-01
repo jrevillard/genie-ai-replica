@@ -43,6 +43,12 @@ void main() {
       // TODO
     });
 
+    // True when the server-side chat history could not be purged after the reset committed — chat data may remain.
+    // bool chatDeletionFailed
+    test('to test the property `chatDeletionFailed`', () async {
+      // TODO
+    });
+
 
   });
 

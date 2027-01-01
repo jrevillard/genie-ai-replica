@@ -10,9 +10,9 @@ owner: "docs-stewards"
 pins:
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:53: router.get('/', keycloakAuthMiddleware"
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:85: router.get('/context'"
-  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:147: router.post('/reset-data'"
-  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:212: router.post('/delete'"
-  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:285: router.put('/', keycloakAuthMiddleware"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:150: router.post('/reset-data'"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:217: router.post('/delete'"
+  - "components/gov-chat-backend/src/host/http/routers/user-routes.js:290: router.put('/', keycloakAuthMiddleware"
   - "components/gov-chat-backend/src/host/main.js:192: 'user-routes', paths: ['/api/me']"
   - "components/gov-chat-frontend/src/components/UserProfileComponent.vue:403: tabs: ["
 ---
@@ -139,8 +139,8 @@ All endpoints live under `/api/me` and require a Keycloak JWT (the
 | `GET` | `/api/me` | Fetch the current user's profile (including all 8 tabs). | [`user-routes.js:53`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L53) |
 | `GET` | `/api/me/context` | Convenience endpoint for the chat service — selected fields only (e.g. `language`, `country`, `labels`). | [`user-routes.js:85`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L85) |
 | `PUT` | `/api/me` | Replace the profile. Accepts `multipart/form-data` (so a future avatar upload works). | [`user-routes.js:285`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L285) |
-| `POST` | `/api/me/reset-data` | GDPR **data reset** — wipes the profile data but keeps the account and the five server-side client preference fields (theme, font size, language, notification toggles). The web client additionally keeps its own local look-and-feel keys (sidebar/OKF layout) across its local wipe — that half is client behavior, not this endpoint's. | [`user-routes.js:147`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L147) |
-| `POST` | `/api/me/delete` | GDPR **account deletion** — deletes the account and all associated data (ArangoDB `users`, chat history, feedback). | [`user-routes.js:212`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L212) |
+| `POST` | `/api/me/reset-data` | GDPR **data reset** — wipes the profile data AND purges the user's server-side chat history (conversations, messages, folders, queries and their feedback; analytics rows stay), keeping the account and the five server-side client preference fields (theme, font size, language, notification toggles). The web client additionally keeps its own local look-and-feel keys (sidebar/OKF layout) across its local wipe — that half is client behavior, not this endpoint's. | [`user-routes.js:150`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L150) |
+| `POST` | `/api/me/delete` | GDPR **account deletion** — deletes the Keycloak user and nullifies the PII on the ArangoDB `users` document (tombstone; the chat collections are not purged today). | [`user-routes.js:217`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/user-routes.js#L217) |
 
 ### `PUT /api/me` payload shape
 

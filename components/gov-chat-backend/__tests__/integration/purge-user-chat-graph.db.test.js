@@ -196,11 +196,20 @@ describeWithDatabase('purgeUserChatGraph (against a real ArangoDB)', () => {
       { from: 'users/u2', to: 'conversations/cForeign', role: 'owner' },
       { from: 'users/u2', to: 'conversations/cShared', role: 'owner' }
     ]);
+    // The surviving queryMessage edge is the FOREIGN query's (its _from is
+    // not an owned query and its _to is not an owned message) — pinned by
+    // identity, not count: an inverted filter keeping the count at 1 with
+    // the wrong row would have to go red here.
     await expect(remainingKeys(db, 'queryMessages')).resolves.toHaveLength(1);
+    const qmEdges = await (await db.query('FOR e IN queryMessages RETURN { from: e._from, to: e._to }')).all();
+    expect(qmEdges).toEqual([{ from: 'queries/qForeign', to: 'messages/mShared' }]);
     await expect(remainingKeys(db, 'conversationFiles')).resolves.toEqual(['cfShared']);
-    // The shared conversation's category edge survives with its
-    // server-assigned key (cShared is not owned by the caller).
-    await expect(remainingKeys(db, 'conversationCategories')).resolves.toHaveLength(1);
+    // The shared conversation's category edge survives (cShared is not
+    // owned by the caller) — by identity, not count.
+    const catEdges = await (
+      await db.query('FOR e IN conversationCategories RETURN { from: e._from, to: e._to }')
+    ).all();
+    expect(catEdges).toEqual([{ from: 'conversations/cShared', to: 'serviceCategories/cat1' }]);
     await expect(remainingKeys(db, 'userFolders')).resolves.toHaveLength(2);
     await expect(remainingKeys(db, 'folderConversations')).resolves.toHaveLength(0);
   });

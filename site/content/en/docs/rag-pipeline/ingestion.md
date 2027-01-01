@@ -9,9 +9,9 @@ persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-20
 pins:
-  - "docker-compose.yaml:3148: DATAPREP_CHUNK_SIZE: ${DATAPREP_CHUNK_SIZE:-500}"
-  - "docker-compose.yaml:3155: DATAPREP_CHUNK_SIZE_MD"
-  - "docker-compose.yaml:3179: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
+  - "docker-compose.yaml:3142: DATAPREP_CHUNK_SIZE: ${DATAPREP_CHUNK_SIZE:-500}"
+  - "docker-compose.yaml:3149: DATAPREP_CHUNK_SIZE_MD"
+  - "docker-compose.yaml:3173: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001: CONTEXTUAL_STRATEGY = os.getenv"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3223: async def _load_and_chunk"
 ---
@@ -114,7 +114,7 @@ falls back to the global `DATAPREP_CHUNK_SIZE` (default `500`).
 | Markdown | `DATAPREP_CHUNK_SIZE_MD` | `500` | Plain text + headings; 500 works for most guides |
 | Fallback | `DATAPREP_CHUNK_SIZE` | `500` | Any other extension |
 
-The compose runtime defaults are set in `docker-compose.yaml:3148-3155`; the
+The compose runtime defaults are set in `docker-compose.yaml:3142-3149`; the
 `env` template and `install-guide.md` document the same values. The canonical
 installation reference (per-format table + type) is
 [Install guide → Dataprep]({{< relref "/docs/deploy/install-guide" >}}#dataprep).
@@ -197,7 +197,7 @@ generation makes per document.
 - **Code default** (`genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001`):
   `CONTEXTUAL_STRATEGY = os.getenv("CONTEXTUAL_STRATEGY", "per_chunk")`.
 - **`env` template comment**: documents `per_chunk` as the expected default.
-- **docker-compose runtime default** (`docker-compose.yaml:3179`):
+- **docker-compose runtime default** (`docker-compose.yaml:3173`):
   `CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}`. This is what the
   **deployed service actually sees** if you do not override the env var.
 

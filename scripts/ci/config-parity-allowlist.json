@@ -129,7 +129,6 @@
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
         "KEYCLOAK_URL": "the service resolves JWKS in-cluster; Compose reaches Keycloak through the public origin",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
-        "VICTORIALOGS_URL": "the collector is an operator-managed instance with its own Service name",
         "KEYCLOAK_EXPECTED_ISSUER": "the chart pins the PUBLIC issuer (the realm's tokens carry it), while Compose leaves the variable unset — the Kubernetes adaptation of the same split-URL OIDC contract (KEYCLOAK_PUBLIC_URL / KEYCLOAK_JWKS_URL) the backend and okf-server share",
         "CLAMSCAN_HOST": "the chart points the scanner at the in-cluster clamav Service the chart renders (services.documentRepository.clamavHost); Compose leaves the host unset and runs the scanner inside the document-repository container. Same application, each surface's own address.",
         "CLAMSCAN_PORT": "the chart dials the clamav Service's port (services.clamav.port, 3310); Compose leaves it empty and the application talks to the embedded daemon on its default port.",

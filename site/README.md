@@ -59,7 +59,7 @@ It fails on:
   path written from the repository root is checked with its pin, whatever
   the component;
 - the same invalid line pin on any other path written from the repository
-  root, whatever the root — `docker-compose.yaml:2785`, `env:519`,
+  root, whatever the root — `docker-compose.yaml:2779`, `env:519`,
   `genie-ai-overlay/core/model_cache.py:56` — or named by a GitLab blob link
   to this repository. The path that follows the link's ref is read as a path
   of this repository; a backend or shared-library path is still read wherever

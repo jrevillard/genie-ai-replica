@@ -123,11 +123,11 @@ see. */ -}}
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
 -}}
-{{- /* Admin logs UI data source — the vmoperator-managed VLSingle
-Service, same address the backend is given. */ -}}
-{{- if $obsLogs.enabled -}}
-{{- $urls = concat $urls (list (dict "name" "VICTORIALOGS_URL" "value" (printf "http://vlsingle-victorialogs.%s.svc.cluster.local:9428" $ns))) -}}
-{{- end }}
+{{- /* No VICTORIALOGS_URL row: no document-repository code reads any
+VictoriaLogs configuration (the compose delivery went with it —
+#3345/#3347). An operator who lands a consumer injects the row through
+services.documentRepository.env; the NetworkPolicy egress below keeps
+that injected row from failing as a policy drop. */ -}}
 {{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "documentRepository") | fromJsonArray -}}
 {{- $existingEnv := index $vals.services.documentRepository "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existingEnv | fromJsonArray -}}
@@ -343,11 +343,12 @@ spec:
         - protocol: TCP
           port: {{ include "genieai-umbrella.otlpPort" . }}
     {{- if $obsLogs.enabled }}
-    # VictoriaLogs read path. The chart renders VICTORIALOGS_URL for this
-    # pod whenever the logs tier is on; an env var pointing at a
-    # destination the pod's own policy forbids fails as a connection
-    # error the day a consumer lands, instead of as a config error now.
-    # Same peer the backend's policy selects (vmoperator-stamped labels).
+    # VictoriaLogs read path. The chart ships no VICTORIALOGS_URL row for
+    # this pod (no consumer reads it), but an operator may inject one
+    # through services.documentRepository.env; this egress lets an
+    # injected var fail as a connection error against an unreachable
+    # peer instead of as a policy drop. Same peer the backend's policy
+    # selects (vmoperator-stamped labels).
     - to:
         - podSelector:
             matchLabels:

@@ -172,6 +172,7 @@ for (const p of md) {
     echo "       patch_markdown."
     exit 1
   fi
+}
 
 # patch_required_ctor_examples <output-dir> — #1299: the dart generator's
 # api_doc template emits usage examples that call a model constructor with
@@ -185,7 +186,7 @@ for (const p of md) {
 # sources for the required-field maps (nested models recurse; enums are
 # instantiated through their static `values`).
 patch_required_ctor_examples() {
-    node -e "
+  node -e "
 const fs = require('fs');
 const path = require('path');
 const dir = process.argv[1];
@@ -294,14 +295,12 @@ for (const p of md) {
   }
 }
 " "$1" || {
-      echo "ERROR: the required-constructor-example patch block failed (see the"
-      echo "       node error above; for module-not-found errors, check the node"
-      echo "       installation)."
-      exit 1
+    echo "ERROR: the required-constructor-example patch block failed (see the"
+    echo "       node error above; for module-not-found errors, check the node"
+    echo "       installation)."
+    exit 1
     }
   }
-  patch_required_ctor_examples "$1"
-}
 
 if [ "${1:-}" = "--check" ]; then
   CHECK_DIR="$(mktemp -d)"

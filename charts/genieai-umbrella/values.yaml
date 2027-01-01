@@ -1218,7 +1218,10 @@ services:
     # authoritative resolver) to restrict it, or leave empty for the
     # compose-equivalent open egress on the HTTP(S) ports.
     crawlAllowedCIDRs: []
-    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: 1, memory: 1Gi } }
+    # The limit is a STARTUP bound, not a steady-state one: the Node process
+    # crosses 1Gi during cold-start (uploads-volume scan + warmup) and was
+    # OOMKilled in a loop at 1Gi (#1567). 2Gi covers the startup peak.
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: 1, memory: 2Gi } }
     # Environment rows the chart adds to the document-repository, beyond
     # the ones its template derives. Docker Compose sets the same
     # variables on the `document-repository` service; the parity gate
@@ -1298,7 +1301,11 @@ services:
     # here: templates/services/clamav.yaml is a hand-written Deployment
     # that owns them (uid 1000 rationale, /run/clamav tmpfs, signature
     # cache). Edit the template, not this block.
-    resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { cpu: 1, memory: 1Gi } }
+    # clamd holds the full signature set (~3M signatures) resident and peaks
+    # above 1Gi while LOADING it; with a RAM-backed signature cache that peak
+    # recurs on every boot. 1Gi OOMKilled the pod in a loop (#1567); 3Gi
+    # covers the load peak with headroom.
+    resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { cpu: 1, memory: 3Gi } }
     # A MAP ({NAME: value}), like every other service's env: a list of
     # {name, value} rows renders one variable named 0.
     env: {}

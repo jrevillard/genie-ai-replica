@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'; // For kIsWeb check
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'; // Needed for rootBundle
 import 'package:flutter_localizations/flutter_localizations.dart'; // REQUIRED FOR I18N
 
 // ===========================================================================
@@ -231,20 +229,18 @@ class _MyAppState extends ConsumerState<MyApp> {
     super.dispose();
   }
 
-  /// Loads the theme configuration from assets and initializes ThemeManager
+  /// Loads the runtime configuration and initializes ThemeManager
   Future<void> _loadAppConfiguration() async {
     try {
       debugPrint("[MAIN] Loading configuration...");
-      final String configString = await rootBundle.loadString(
-        'assets/config/genie-ai-config.json',
-      );
-      final Map<String, dynamic> config = json.decode(configString);
 
-      // Initialize ThemeManager with the loaded config
-      ThemeManager().setConfiguration(config);
-
-      // Load GenieAiConfig for branding (iconPath, title) used by OidcLoginScreen
+      // The deployment's served configuration, fetched once at startup;
+      // the bundled asset answers when the fetch cannot (#1211). The
+      // map the startup adopted is the ONE document every consumer
+      // reads: the theme here, the branding and the Quick Help
+      // section in their own components.
       await GenieAiConfig.load();
+      ThemeManager().setConfiguration(GenieAiConfig.config);
 
       // Restore persisted user preferences (theme, fontSize) from local storage
       await ThemeManager().restorePreferences();

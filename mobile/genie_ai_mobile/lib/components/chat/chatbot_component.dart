@@ -17,6 +17,7 @@ import 'package:genie_ai_mobile/design_system/components/ds_spinner.dart';
 import 'package:genie_ai_mobile/design_system/tokens/app_tokens.dart';
 import 'package:genie_ai_mobile/design_system/tokens/color_utils.dart';
 import 'package:genie_ai_mobile/design_system/tokens/radii.dart';
+import 'package:genie_ai_mobile/services/genie_ai_config.dart';
 import 'package:genie_ai_mobile/design_system/tokens/spacing.dart';
 import 'package:genie_ai_mobile/providers/api_providers.dart';
 import 'package:genie_ai_mobile/services/i18n_service.dart'; // IMPORTED I18N
@@ -661,15 +662,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   Future<void> _loadQuickHelpConfig() async {
     _quickHelpLoadFailed = false;
     try {
-      // The bundled config is immutable per build: a reload (a locale
-      // drift) re-resolves the CACHED parse instead of re-reading the
-      // asset — the same rule the web states for its own re-resolve.
-      // A failed first load caches nothing, so its retry re-reads.
+      // The RUNTIME configuration wins when the startup load adopted
+      // one (#1211): the deployment's served file, fetched once, is
+      // what the web re-resolves too. The bundled asset is the offline
+      // fallback — an empty runtime map means the fetch never answered
+      // (or nothing was adopted), and the bundled copy is read as
+      // before. A reload (a locale drift) re-resolves the CACHED parse
+      // instead of re-reading the source — the same rule the web
+      // states for its own re-resolve. A failed first load caches
+      // nothing, so its retry re-reads.
       final Map<String, dynamic> config =
           _cachedConfig ??
-          jsonDecode(
-            await rootBundle.loadString('assets/config/genie-ai-config.json'),
-          );
+          (GenieAiConfig.config.isNotEmpty
+              ? GenieAiConfig.config
+              : jsonDecode(
+                  await rootBundle.loadString(
+                    'assets/config/genie-ai-config.json',
+                  ),
+                ));
       // A setState after dispose is a FlutterError in debug and E2E runs
       // — the same guard the other async loaders carry. A locale switch
       // can start this load and unmount the screen before it lands.

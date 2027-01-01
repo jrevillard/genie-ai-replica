@@ -65,32 +65,86 @@ describe('adapters/arangodb user-deletion-store', () => {
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['iss#sub', 'T']));
   });
 
-  it('erases the document: identity nulls, section nulls and the kept tombstone', async () => {
+  it('erases the document structurally: KEEP of the system fields plus the erasure markers (#1469)', async () => {
     const { db, query } = fakeDb(undefined);
-    const sectionNulls = { healthMedical: null, emailVerified: null };
+    const keepFields = ['createdAt', 'updatedAt', 'erased_key'];
 
-    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', 'digest', sectionNulls);
+    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', 'digest', keepFields);
 
     const [template] = query.mock.calls[0];
     expect(template.query).toContain('FILTER u._key == ');
-    expect(template.query).toContain('UPDATE u WITH MERGE({');
+    // Structural erasure: a REPLACE whose KEEP carries ONLY the system-owned
+    // fields — every other field drops, no null-list to maintain (#1469)
+    expect(template.query).toContain('REPLACE u WITH MERGE(KEEP(u, ');
     expect(template.query).toContain('deleted: true');
     expect(template.query).toContain('erased_key: ');
     expect(template.query).toContain('? u.erased_key');
-    expect(template.query).toContain('iss_sub: null');
-    expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest', value2: sectionNulls });
+    expect(template.query).toContain('roles: []');
+    expect(template.query).toContain('active: false');
+    expect(template.bindVars).toEqual({ value0: 'u1', value1: keepFields, value2: 'digest' });
   });
 
-  it('removes the racing duplicates by iss_sub, keeping the erased key', async () => {
+  it('keeps the existing tombstone on a re-delete (erasedKey null)', async () => {
     const { db, query } = fakeDb(undefined);
 
-    await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByIssSub('iss#sub', 'u1');
+    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', null, []);
 
     const [template] = query.mock.calls[0];
-    expect(template.query).toContain('FILTER u.iss_sub == ');
-    expect(template.query).toContain('u._key != ');
-    expect(template.query).toContain('REMOVE u IN users');
-    expect(template.bindVars).toEqual({ value0: 'iss#sub', value1: 'u1' });
+    expect(template.query).toContain('? u.erased_key');
+    expect(template.bindVars).toEqual({ value0: 'u1', value1: [], value2: null });
+  });
+
+  describe('removeDuplicatesByTombstone', () => {
+    // The candidates query drains a cursor; the per-match REMOVE queries run
+    // afterwards. fakeDb answers every query with the same cursor shape, so
+    // the candidate row list drives the match.
+    function fakeCandidatesDb(candidateRows) {
+      const query = jest.fn().mockImplementation(async () => ({
+        all: jest.fn().mockResolvedValue(candidateRows),
+        next: jest.fn().mockResolvedValue(undefined)
+      }));
+      return { db: { query }, query };
+    }
+
+    it('removes the candidate whose iss_sub digests to the tombstone digest (#1458)', async () => {
+      const { erasureTombstoneKey } = require('../../../shared/lib/erasure-tombstone');
+      const dupKey = 'dup-key';
+      const digest = erasureTombstoneKey('https://kc.example#dup');
+      const { db, query } = fakeCandidatesDb([
+        { key: dupKey, issSub: 'https://kc.example#dup' },
+        { key: 'other-key', issSub: 'https://kc.example#other' }
+      ]);
+
+      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone(digest, 'u1');
+
+      // One candidates query + exactly one REMOVE (the digest match)
+      expect(query).toHaveBeenCalledTimes(2);
+      const [candidatesTemplate, removeTemplate] = query.mock.calls.map((call) => call[0]);
+      // The candidate filter REQUIRES a non-null iss_sub: an erased document
+      // (iss_sub absent) can never match — the #1458 mass-REMOVE hazard is
+      // structurally impossible whatever the bound digest is
+      expect(candidatesTemplate.query).toContain('u.iss_sub != null');
+      expect(candidatesTemplate.query).toContain('u._key != ');
+      expect(candidatesTemplate.query).toContain('RETURN { key: u._key, issSub: u.iss_sub }');
+      expect(removeTemplate.query).toContain('REMOVE { _key: ');
+      expect(Object.values(removeTemplate.bindVars)).toContain(dupKey);
+    });
+
+    it('removes nothing when no candidate digest matches', async () => {
+      const { db, query } = fakeCandidatesDb([{ key: 'other-key', issSub: 'https://kc.example#other' }]);
+
+      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
+
+      expect(query).toHaveBeenCalledTimes(1); // candidates only
+    });
+
+    it('removes nothing on an empty candidate set', async () => {
+      const { db, query } = fakeCandidatesDb([]);
+
+      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
+
+      expect(query).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('answers null when no document matches the soft delete', async () => {

@@ -70,6 +70,7 @@
       "^\\.\\./\\.\\./\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
       "^\\.\\./\\.\\./\\.\\./shared-lib/keycloak-auth-service$": "<rootDir>/../shared/lib/keycloak-auth-service.js",
       "^\\.\\./\\.\\./\\.\\./shared-lib/arango-absence$": "<rootDir>/../shared/lib/arango-absence.js",
+      "^\\.\\./\\.\\./\\.\\./shared-lib/erasure-tombstone$": "<rootDir>/../shared/lib/erasure-tombstone.js",
       "^\\.\\./\\.\\./\\.\\./\\.\\./shared-lib/keycloak-auth-markers$": "<rootDir>/../shared/lib/keycloak-auth-markers.js"
     },
     "collectCoverageFrom": [

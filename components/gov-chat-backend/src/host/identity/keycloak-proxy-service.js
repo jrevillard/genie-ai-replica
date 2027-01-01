@@ -3,7 +3,7 @@
 const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } = require('../../../shared-lib');
 const { NotFoundError } = require('../../domain/errors');
 const { assertPort } = require('../../domain/port-check');
-const { GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
+const { ERASURE_PRESERVED_FIELDS } = require('../../domain/user/jit-fields');
 const userProvisioningService = require('./user-provisioning-service');
 const userProfileService = require('./user-profile-service');
 const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('../../ports/user-deletion-store');
@@ -69,13 +69,12 @@ function storesFor(db) {
   return { userDirectory, deletionStore };
 }
 
-// Gov-profile sections and email-adjacent state nulled by the GDPR erasure,
-// derived from the shared constant — a profile section added to
-// GOV_PROFILE_SECTIONS is written AND erased; a hand-copied list here would
-// silently leak it past account deletion.
-const ERASURE_SECTION_NULLS = Object.fromEntries(
-  [...GOV_PROFILE_SECTIONS, 'emailVerified', 'pendingEmailChange', 'customSettings'].map((field) => [field, null])
-);
+// The GDPR erasure is STRUCTURAL (#1469): the store REPLACEs the document
+// with exactly these system-owned fields plus the erasure markers, so every
+// user-writable or unknown field drops by construction — no null-list to
+// keep in lockstep with the writer. The keep set is the shared constant, not
+// a hand-copied list: the destructive-op vocabulary lives in jit-fields.js.
+const ERASURE_KEEP_FIELDS = ERASURE_PRESERVED_FIELDS;
 
 /**
  * Keycloak Proxy Service — proxies user management operations to Keycloak
@@ -92,9 +91,10 @@ const keycloakProxyService = {
   /**
    * Resolve a Keycloak UUID from an ArangoDB user record
    * @param {string} userKey - ArangoDB _key
-   * @returns {Promise<{sub: string|null, issSub: string|null}>} The Keycloak UUID (sub field)
-   *   and the provisioning identifier (iss_sub); either may be null (user never logged
-   *   in via Keycloak, or record already erased)
+   * @returns {Promise<{sub: string|null, issSub: string|null, erasedKey: string|null}>} The Keycloak
+   *   UUID (sub field), the provisioning identifier (iss_sub) and the erasure tombstone
+   *   digest (erased_key); any may be null (user never logged in via Keycloak, or record
+   *   already erased — where erasedKey still carries the digest the first erasure wrote)
    * @throws {NotFoundError} If the user record has vanished (e.g. hard-deleted
    *   mid-session) — a typed 404, not a server error
    */
@@ -265,7 +265,13 @@ const keycloakProxyService = {
 
     // Then erase PII from ArangoDB
     // If ArangoDB update fails, user is already deleted from Keycloak (defense-in-depth)
-    const erasedKey = issSub ? erasureTombstoneKey(issSub) : null;
+    // The tombstone digest of THIS identity: computed from the known issSub on
+    // a fresh delete; on a re-delete of an already-erased record the issSub is
+    // gone (nulled by the first erasure) but the record still carries the
+    // digest it wrote — the duplicate-removal retry keys on it (#1458: a
+    // racing duplicate keeps its iss_sub, so a removal keyed on the erased
+    // record's iss_sub would never find the orphan).
+    const erasedKey = resolved.erasedKey || (issSub ? erasureTombstoneKey(issSub) : null);
     const db = await dbService.getConnection('default');
     // Whether the erasure UPDATE committed — a failure BEFORE it did must not
     // destroy the uploads (the database record is still intact and an
@@ -277,7 +283,7 @@ const keycloakProxyService = {
     let erasureCommitted = false;
     try {
       const { deletionStore } = storesFor(db);
-      await deletionStore.eraseUser(userKey, erasedKey, ERASURE_SECTION_NULLS);
+      await deletionStore.eraseUser(userKey, erasedKey, ERASURE_KEEP_FIELDS);
       erasureCommitted = true;
       // The only eviction, and it runs as soon as the erasure has committed: a
       // provision that raced the erasure may have re-cached the pre-erasure
@@ -289,13 +295,18 @@ const keycloakProxyService = {
         userProvisioningService.invalidateCache(issSub);
       }
       // Remove any duplicate document a racing provision may have INSERTed
-      // under the same iss_sub (new _key — the UPDATE above never matches it).
+      // under this identity (new _key — the REPLACE above never matches it).
       // With iss_sub still known here, this closes the #1440 INSERT window at
       // commit time; the provisioning re-check is the belt-and-suspenders.
-      // The filter needs a non-null issSub: on an already-erased record it
-      // would match every erased document, not one racing duplicate (#1458).
-      if (issSub) {
-        await deletionStore.removeDuplicatesByIssSub(issSub, userKey);
+      // Digest-targeted (#1458): on a fresh delete it matches the duplicates
+      // carrying this identity's iss_sub; on a re-delete (issSub null, the
+      // digest read off the record) it HEALS the orphan a failed removal left
+      // behind — the duplicate keeps its iss_sub while the erased record no
+      // longer carries it. The candidate filter requires a non-null iss_sub,
+      // so an erased document can never match: the removal is safe whatever
+      // the bound digest is.
+      if (erasedKey) {
+        await deletionStore.removeDuplicatesByTombstone(erasedKey, userKey);
       }
       logger.info('[KeycloakProxy] User erased', { userKey });
     } catch (arangoError) {

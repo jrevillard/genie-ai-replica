@@ -20,15 +20,20 @@
 //   Soft-deletes the user document of issSub, stamping deletedAt and updatedAt
 //   with `at`; resolves to the updated document, or null when no document
 //   matched.
-// @property {(userKey: string, erasedKey: string|null, sectionNulls: Object) => Promise<void>} eraseUser
-//   Erases the user document: flags it deleted, writes the tombstone digest
-//   (keeps an existing one when erasedKey is null), nulls the identity fields
-//   and every field of sectionNulls, and stamps erasedAt/updatedAt.
-// @property {(issSub: string, userKey: string) => Promise<void>} removeDuplicatesByIssSub
-//   Removes every user document carrying issSub except userKey -- the
-//   duplicate a racing provision inserted under the same identity. Never
-//   pass null: it matches every erased document, not one duplicate (the
-//   pre-existing hazard is tracked in #1458).
+// @property {(userKey: string, erasedKey: string|null, keepFields: string[]) => Promise<void>} eraseUser
+//   Erases the user document STRUCTURALLY (#1469): REPLACES it with exactly
+//   the system-owned keepFields (the tombstone and audit markers) plus the
+//   erasure markers (deleted: true, erasedAt, updatedAt, roles: [], active:
+//   false) — every other field drops by construction, whatever the writer
+//   that stored it. Writes the tombstone digest before the identity is gone;
+//   keeps an existing digest when erasedKey is null (idempotent re-delete).
+// @property {(erasedKey: string, userKey: string) => Promise<void>} removeDuplicatesByTombstone
+//   Removes every user document whose iss_sub digests to erasedKey (the
+//   tombstone digest) except userKey -- the duplicate a racing provision
+//   inserted under the same identity, and the orphan a failed removal left
+//   behind on a re-delete (#1458). Candidate documents must carry a non-null
+//   iss_sub, so an erased document can never match: safe for ANY bound
+//   digest.
 //
 // Implemented by adapters/arangodb/user-deletion-store.
 // The connector's members are checked at wiring against PORT_MEMBERS below:
@@ -39,7 +44,7 @@ const PORT_MEMBERS = Object.freeze([
   'removeUser',
   'markDeleted',
   'eraseUser',
-  'removeDuplicatesByIssSub'
+  'removeDuplicatesByTombstone'
 ]);
 
 module.exports = { PORT_MEMBERS };

@@ -107,11 +107,15 @@ function createUserDirectory({ getDb }) {
       const cursor = await getDb().query(aql`
         FOR u IN users
           FILTER u._key == ${userKey}
-          RETURN { sub: u.sub, issSub: u.iss_sub }
+          RETURN { sub: u.sub, issSub: u.iss_sub, erasedKey: u.erased_key }
       `);
       const user = await cursor.next();
       if (!user) return null;
-      return { sub: user.sub || null, issSub: user.issSub || null };
+      return {
+        sub: user.sub || null,
+        issSub: user.issSub || null,
+        erasedKey: user.erasedKey || null
+      };
     },
 
     async listRecentlyUpdatedUsers(limit) {

@@ -29,10 +29,12 @@
 // @property {(userId: string) => Promise<{fullName: string|null, email: string|null}|null>} findUserIdentity
 //   The stored identity of one user (full name and email), null when no user
 //   carries that key. The caller decides which field to display.
-// @property {(userKey: string) => Promise<{sub: string|null, issSub: string|null}|null>} findIdentity
-//   The OIDC subject and provisioning identifier of one user document, or
-//   null when no document carries that key. A field is null when the record
-//   never bound it, or was already erased.
+// @property {(userKey: string) => Promise<{sub: string|null, issSub: string|null, erasedKey: string|null}|null>} findIdentity
+//   The OIDC subject, the provisioning identifier and the erasure tombstone
+//   digest of one user document, or null when no document carries that key.
+//   A field is null when the record never bound it: sub/issSub are null on
+//   an already-erased record, where erasedKey carries the tombstone digest
+//   the erasure wrote (the duplicate-removal retry keys on it, #1458).
 //
 // Implemented by the arangodb connector; injected by the host.
 const PORT_MEMBERS = Object.freeze([

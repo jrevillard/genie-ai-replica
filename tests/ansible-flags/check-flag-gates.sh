@@ -511,14 +511,31 @@ for spelling in ("quoted", "unquoted", "boolean"):
         cases.append({f: value(f, f == flag) for f in flags})
     if spelling == "quoted":
         # The FIRST spelling must be REAL: the quoted matrix binds STRINGS —
-        # the spelling the deployment's own group_vars ship. Binding the
-        # integers would turn this matrix into a copy of the unquoted one,
-        # and the probe would stop exercising the string spelling.
+        # the spelling the deployment's own group_vars ship. Binding anything
+        # else (the integers, the booleans) would turn this matrix into a
+        # copy of another spelling.
         for case in cases:
             for f in flags:
                 if not isinstance(case[f], str):
                     sys.exit("the quoted case matrix binds %r for %s — the "
                              "spelling is a copy of another" % (case[f], f))
+        # Its VALUES are pinned too, not only its type: the quoted matrix is
+        # the REFERENCE the other two are compared against, so a matrix that
+        # drifted to another string spelling would make all three agree and
+        # hide the defect the cross-spelling comparison exists to catch.
+        for index, case in enumerate(cases):
+            for f in flags:
+                if index == 0:
+                    want = "1"
+                elif index == 1:
+                    want = "0"
+                else:
+                    want = "1" if f == flags[index - 2] else "0"
+                if case[f] != want:
+                    sys.exit("the quoted case matrix binds %r for %s in case %d "
+                             "(expected %r) — the reference spelling the other "
+                             "two are compared against has drifted"
+                             % (case[f], f, index, want))
     if spelling == "unquoted":
         # The second spelling must be REAL: the unquoted matrix binds
         # INTEGERS. Binding the quoted STRINGS would turn this matrix into a
@@ -538,9 +555,14 @@ for spelling in ("quoted", "unquoted", "boolean"):
         # stay green while claiming a third spelling it no longer probes.
         for case in cases:
             for f in flags:
-                if isinstance(case[f], bool) != (f in switches):
-                    sys.exit("the boolean case matrix binds %r for %s — the third "
-                             "spelling is a copy of another" % (case[f], f))
+                if f in switches:
+                    ok = isinstance(case[f], bool)
+                else:
+                    ok = isinstance(case[f], int) and not isinstance(case[f], bool)
+                if not ok:
+                    sys.exit("the boolean case matrix binds %r for %s — a switch "
+                             "must be a boolean and a count an integer"
+                             % (case[f], f))
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)

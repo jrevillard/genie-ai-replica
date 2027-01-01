@@ -9,7 +9,7 @@ persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
 pins:
-  - "components/document-repository/src/controllers/fileController.js:85: permanent rejection on the dataprep side"
+  - "components/document-repository/src/controllers/fileController.js:125: permanent rejection on the dataprep side"
 ---
 
 The **ingestion log** is the per-chunk progress feed that dataprep writes

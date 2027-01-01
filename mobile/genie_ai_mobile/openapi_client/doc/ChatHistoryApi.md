@@ -275,7 +275,7 @@ final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOK
 
 final api_instance = ChatHistoryApi(api_client);
 final conversationId = conversationId_example; // String | ID of the conversation
-final apiChatConversationsConversationIdMessagesPostRequest = ApiChatConversationsConversationIdMessagesPostRequest(); // ApiChatConversationsConversationIdMessagesPostRequest | 
+final apiChatConversationsConversationIdMessagesPostRequest = ApiChatConversationsConversationIdMessagesPostRequest(content: 'content', sender: ApiChatConversationsConversationIdMessagesPostRequestSenderEnum.values.first, ); // ApiChatConversationsConversationIdMessagesPostRequest | 
 
 try {
     api_instance.apiChatConversationsConversationIdMessagesPost(conversationId, apiChatConversationsConversationIdMessagesPostRequest);
@@ -505,7 +505,7 @@ import 'package:openapi/api.dart';
 final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
 
 final api_instance = ChatHistoryApi(api_client);
-final apiChatConversationsPostRequest = ApiChatConversationsPostRequest(); // ApiChatConversationsPostRequest | 
+final apiChatConversationsPostRequest = ApiChatConversationsPostRequest(title: 'title', ); // ApiChatConversationsPostRequest | 
 
 try {
     api_instance.apiChatConversationsPost(apiChatConversationsPostRequest);
@@ -859,7 +859,7 @@ import 'package:openapi/api.dart';
 final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
 
 final api_instance = ChatHistoryApi(api_client);
-final apiChatFoldersPostRequest = ApiChatFoldersPostRequest(); // ApiChatFoldersPostRequest | 
+final apiChatFoldersPostRequest = ApiChatFoldersPostRequest(name: 'name', ); // ApiChatFoldersPostRequest | 
 
 try {
     api_instance.apiChatFoldersPost(apiChatFoldersPostRequest);

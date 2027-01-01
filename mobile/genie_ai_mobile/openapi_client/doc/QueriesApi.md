@@ -95,7 +95,7 @@ import 'package:openapi/api.dart';
 final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
 
 final api_instance = QueriesApi(api_client);
-final apiQueriesPostRequest = ApiQueriesPostRequest(); // ApiQueriesPostRequest | 
+final apiQueriesPostRequest = ApiQueriesPostRequest(sessionId: 'sessionId', ); // ApiQueriesPostRequest | 
 
 try {
     final result = api_instance.apiQueriesPost(apiQueriesPostRequest);
@@ -141,7 +141,7 @@ final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOK
 final api_instance = QueriesApi(api_client);
 final queryId = queryId_example; // String | ID of the paused turn's query.
 final pauseId = pauseId_example; // String | ID of the pause being decided.
-final apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest = ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest(); // ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest | 
+final apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest = ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest(decision: ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequestDecision(callIndex: 56, ), ); // ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest | 
 
 try {
     final result = api_instance.apiQueriesQueryIdAgentPausePauseIdDecisionPost(queryId, pauseId, apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest);
@@ -188,7 +188,7 @@ final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOK
 
 final api_instance = QueriesApi(api_client);
 final queryId = queryId_example; // String | ID of the query to update.
-final apiQueriesQueryIdResponsetimePatchRequest = ApiQueriesQueryIdResponsetimePatchRequest(); // ApiQueriesQueryIdResponsetimePatchRequest | 
+final apiQueriesQueryIdResponsetimePatchRequest = ApiQueriesQueryIdResponsetimePatchRequest(responseTime: 56, ); // ApiQueriesQueryIdResponsetimePatchRequest | 
 
 try {
     final result = api_instance.apiQueriesQueryIdAnsweredPatch(queryId, apiQueriesQueryIdResponsetimePatchRequest);
@@ -324,7 +324,7 @@ final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOK
 
 final api_instance = QueriesApi(api_client);
 final queryId = queryId_example; // String | Query ID
-final apiQueriesQueryIdFeedbackPostRequest = ApiQueriesQueryIdFeedbackPostRequest(); // ApiQueriesQueryIdFeedbackPostRequest | 
+final apiQueriesQueryIdFeedbackPostRequest = ApiQueriesQueryIdFeedbackPostRequest(rating: 56, ); // ApiQueriesQueryIdFeedbackPostRequest | 
 
 try {
     final result = api_instance.apiQueriesQueryIdFeedbackPost(queryId, apiQueriesQueryIdFeedbackPostRequest);
@@ -462,7 +462,7 @@ final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOK
 
 final api_instance = QueriesApi(api_client);
 final queryId = queryId_example; // String | ID of the query to update.
-final apiQueriesQueryIdResponsetimePatchRequest = ApiQueriesQueryIdResponsetimePatchRequest(); // ApiQueriesQueryIdResponsetimePatchRequest | 
+final apiQueriesQueryIdResponsetimePatchRequest = ApiQueriesQueryIdResponsetimePatchRequest(responseTime: 56, ); // ApiQueriesQueryIdResponsetimePatchRequest | 
 
 try {
     final result = api_instance.apiQueriesQueryIdResponsetimePatch(queryId, apiQueriesQueryIdResponsetimePatchRequest);
@@ -507,7 +507,7 @@ import 'package:openapi/api.dart';
 final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
 
 final api_instance = QueriesApi(api_client);
-final apiQueriesStreamPostRequest = ApiQueriesStreamPostRequest(); // ApiQueriesStreamPostRequest | 
+final apiQueriesStreamPostRequest = ApiQueriesStreamPostRequest(sessionId: 'sessionId', ); // ApiQueriesStreamPostRequest | 
 
 try {
     final result = api_instance.apiQueriesStreamPost(apiQueriesStreamPostRequest);

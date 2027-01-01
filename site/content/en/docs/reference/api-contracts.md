@@ -588,12 +588,12 @@ survive a folder-recreate). See [Deletion semantics](#deletion-semantics).
 | GET    | `/timeseries/:metricType` | Yes  | Time-bucketed series            |
 | POST   | `/events`                 | Yes  | Record a custom analytics event |
 | GET    | `/records`                | Yes  | Raw event records               |
-| GET    | `/events`                 | Yes  | Filtered event list             |
+| GET    | `/events`                 | Yes  | Event record list               |
 | GET    | `/satisfaction/gauge`     | Yes  | Satisfaction gauge (1–5)        |
 | GET    | `/satisfaction/heatmap`   | Yes  | Satisfaction by category        |
 
-**`GET /events`** supports the same `startDate`/`endDate`/`limit`/`offset`
-pagination as `/api/queries` (default `limit=20`, max 100).
+**`GET /events`** supports `limit`/`offset` pagination (default `limit=20`,
+max 100); `startDate`/`endDate` filtering is not implemented on this route.
 
 **`POST /events`** body:
 

@@ -161,7 +161,44 @@ describe('POST /api/files/ingest/recover-stuck', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.count).toBe(2);
+    // The write phase runs after the response (#1252): let the drain settle
+    // before asserting on its error report.
+    await new Promise((resolve) => setImmediate(resolve));
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Failed to log recovery for file-1'));
+  });
+
+  it('responds while the log writes are still pending (#1252)', async () => {
+    // #1252: at batch scale (10k+ stuck rows, cold ArangoDB) the per-file
+    // WARN writes outran the dataprep caller's 30 s control-plane timeout —
+    // attempt 1 timed out, attempt 2 found nothing left 'Ingesting' and
+    // reported "No stuck ingests found at startup" over an already-released
+    // batch. The UPDATE is the recovery; the log writes are bookkeeping and
+    // must not gate the response.
+    const resolvers = [];
+    fileService.addIngestionLog.mockImplementation(() => new Promise((resolve) => resolvers.push(resolve)));
+    mockDb(['file-1', 'file-2']);
+
+    const res = await request(app).post('/api/files/ingest/recover-stuck');
+
+    // The response — carrying the release truth — is out while the writes
+    // are still pending. This is the assertion the pre-fix handler fails:
+    // it awaited the writes inside the request, so the response never came.
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.count).toBe(2);
+    expect(fileService.addIngestionLog).toHaveBeenCalledTimes(2);
+    // Settle the drain and confirm the bookkeeping still lands cleanly.
+    resolvers.forEach((resolve) => resolve({}));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  // The never-resolving implementation installed by the test above is not
+  // cleared by jest.clearAllMocks() (it resets call history, not
+  // implementations); restore the factory default even when that test
+  // FAILS mid-assertion, so a later test always gets the default behavior.
+  afterEach(() => {
+    fileService.addIngestionLog.mockReset();
   });
 
   it('returns 500 when the recovery query fails', async () => {

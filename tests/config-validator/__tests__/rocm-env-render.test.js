@@ -290,6 +290,20 @@ describeRender('VictoriaLogs tenant split render gate', () => {
   });
 });
 
+describeRender('VictoriaLogs scrape-host render gate', () => {
+  // The scrape-host row follows the tenant family's empty-string rule
+  // (default(..., true), #3346).
+  test.each([
+    [undefined, 'victorialogs'],
+    ['monitoring', 'monitoring'],
+    ['', 'victorialogs']
+  ])('victorialogs_url_host %s renders VICTORIALOGS_URL_HOST %s', (host, rendered) => {
+    const sets = host === undefined ? [] : [`victorialogs_url_host="${host}"`];
+    const text = renderCase('nvidia', 'env', sets);
+    expect(variable(text, 'VICTORIALOGS_URL_HOST')).toBe(rendered);
+  });
+});
+
 /**
  * The proxy_pass target of one nginx location block in a rendered
  * gpu-proxy.conf.

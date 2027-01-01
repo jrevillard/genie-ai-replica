@@ -360,6 +360,311 @@ describeRender('VL query timeout render gate', () => {
   });
 });
 
+describeRender('Empty-string group-var fallback gate — core rows (#3359)', () => {
+  // The #3359 sweep rule: a default() whose value is a count, duration,
+  // enum, URL, name or flag carries the empty-string second argument
+  // (default(..., true)), so an operator who sets the group var to ""
+  // gets the documented default back, not an empty env var. One row per
+  // changed default(); the rows live in Sections 1-15 of env.j2 and
+  // render unconditionally on the NVIDIA shape.
+  // BOOLEAN rows are the deliberate boundary: default(_, true) fires on
+  // ANY falsy value, and the YAML boolean `false` is a documented off
+  // spelling for several of these flags — flagging one would flip an
+  // explicit false to the truthy default (rocm_pooling: false renders the
+  // pooling rows again). Those rows keep the bare default() and are pinned
+  // in the documented-empty table below.
+  // One combined render serves the table: the swept rows are independent
+  // passthroughs (the composed/derived rows live in their own blocks
+  // below), and renderCase memoizes by args — one renderer spawn instead
+  // of one per row. The render runs in beforeAll, not in the describe
+  // body: jest still executes a skipped suite's body, and a machine
+  // without the renderer must SKIP these suites, not fail them.
+  const coreRows = [
+    ['translation_cache', 'TRANSLATION_CACHE', 'on'],
+    ['email_port', 'EMAIL_PORT', '587'],
+    ['email_secure', 'EMAIL_SECURE', 'false'],
+    ['keycloak_realm', 'KEYCLOAK_REALM', 'genie'],
+    ['keycloak_client_id', 'KEYCLOAK_CLIENT_ID', 'genie-app'],
+    ['genie_admin_username', 'GENIE_ADMIN_USERNAME', 'genie-admin'],
+    ['okf_scope_mode', 'OKF_SCOPE_MODE', 'open'],
+    ['okf_authz_rate_limit_max', 'OKF_AUTHZ_RATE_LIMIT_MAX', '20000'],
+    ['kc_okf_access_client_id', 'KC_OKF_ACCESS_CLIENT_ID', 'genie-proxy-client'],
+    ['kc_dataprep_client_id', 'KC_DATAPREP_CLIENT_ID', 'dataprep-service-client'],
+    ['okf_ingest_worker_interval_ms', 'OKF_INGEST_WORKER_INTERVAL_MS', '15000'],
+    ['okf_ingest_worker_sweep_interval_ms', 'OKF_INGEST_WORKER_SWEEP_INTERVAL_MS', '3600000'],
+    ['dataprep_url', 'DATAPREP_URL', 'http://dataprep-arango-service:5000'],
+    ['okf_max_crawl_source_mb', 'OKF_MAX_CRAWL_SOURCE_MB', '10240'],
+    ['okf_ingest_concurrency', 'OKF_INGEST_CONCURRENCY', '1'],
+    ['dataprep_ingest_concurrency', 'DATAPREP_INGEST_CONCURRENCY', '1'],
+    ['okf_ingest_worker_reap_grace_ms', 'OKF_INGEST_WORKER_REAP_GRACE_MS', '3600000'],
+    ['okf_ingest_worker_max_claims', 'OKF_INGEST_WORKER_MAX_CLAIMS', '8'],
+    ['okf_delete_grace_hours', 'OKF_DELETE_GRACE_HOURS', '168'],
+    ['okf_bundle_store_timeout_ms', 'OKF_BUNDLE_STORE_TIMEOUT_MS', '300000'],
+    ['okf_kick_429_cooldown_ms', 'OKF_KICK_429_COOLDOWN_MS', '15000'],
+    ['okf_import_concurrency', 'OKF_IMPORT_CONCURRENCY', '4'],
+    ['okf_ingest_worker_job_poll_ms', 'OKF_INGEST_WORKER_JOB_POLL_MS', '5000'],
+    ['okf_ingest_worker_job_timeout_ms', 'OKF_INGEST_WORKER_JOB_TIMEOUT_MS', '1800000'],
+    ['okf_ingest_worker_cycle_timeout_ms', 'OKF_INGEST_WORKER_CYCLE_TIMEOUT_MS', '1800000'],
+    ['okf_ingest_worker_sweep_grace_ms', 'OKF_INGEST_WORKER_SWEEP_GRACE_MS', '3600000'],
+    ['okf_job_window_adaptive', 'OKF_JOB_WINDOW_ADAPTIVE', 'false'],
+    ['okf_job_window_floor_ms', 'OKF_JOB_WINDOW_FLOOR_MS', '1800000'],
+    ['okf_job_window_max_ms', 'OKF_JOB_WINDOW_MAX_MS', '21600000'],
+    ['okf_job_window_sec_per_chunk_ms', 'OKF_JOB_WINDOW_SEC_PER_CHUNK_MS', '5000'],
+    ['okf_claim_strategy', 'OKF_CLAIM_STRATEGY', 'fifo'],
+    ['okf_repo_ingest_cap', 'OKF_REPO_INGEST_CAP', '0'],
+    ['okf_kick_backoff_base_ms', 'OKF_KICK_BACKOFF_BASE_MS', '0'],
+    ['okf_kick_backoff_max_ms', 'OKF_KICK_BACKOFF_MAX_MS', '900000'],
+    ['okf_ingest_max_concepts', 'OKF_INGEST_MAX_CONCEPTS', '1000'],
+    ['okf_ingest_max_zip_bytes', 'OKF_INGEST_MAX_ZIP_BYTES', '268435456'],
+    ['okf_max_concurrent_conversions', 'OKF_MAX_CONCURRENT_CONVERSIONS', '2'],
+    ['okf_xlsx_rows_per_concept', 'OKF_XLSX_ROWS_PER_CONCEPT', '200'],
+    ['okf_csv_rows_per_concept', 'OKF_CSV_ROWS_PER_CONCEPT', '200'],
+    ['okf_retrieval_mode', 'OKF_RETRIEVAL_MODE', 'legacy'],
+    ['okf_retrieval_max_fanout_graphs', 'OKF_RETRIEVAL_MAX_FANOUT_GRAPHS', '5'],
+    ['okf_retrieval_spine_max_hops', 'OKF_RETRIEVAL_SPINE_MAX_HOPS', '2'],
+    ['okf_retrieval_extracted_hop_cap', 'OKF_RETRIEVAL_EXTRACTED_HOP_CAP', '1'],
+    ['okf_retrieval_candidate_cap_per_graph', 'OKF_RETRIEVAL_CANDIDATE_CAP_PER_GRAPH', '50'],
+    ['okf_retrieval_candidate_cap_global', 'OKF_RETRIEVAL_CANDIDATE_CAP_GLOBAL', '200'],
+    ['okf_frontmatter_validate_batch_size', 'OKF_FRONTMATTER_VALIDATE_BATCH_SIZE', '4'],
+    ['okf_settle_lease_ms', 'OKF_SETTLE_LEASE_MS', '600000'],
+    ['pii_web_concurrency', 'PII_WEB_CONCURRENCY', '4'],
+    ['pii_region_max_chars', 'PII_REGION_MAX_CHARS', '50000'],
+    ['pii_concept_retry_pause_ms', 'PII_CONCEPT_RETRY_PAUSE_MS', '8000'],
+    ['pii_service_url', 'PII_SERVICE_URL', 'http://pii-service:8000'],
+    ['pii_timeout_ms', 'PII_TIMEOUT_MS', '10000'],
+    ['pii_retries', 'PII_RETRIES', '2'],
+    ['okf_tei_embed_host', 'TEI_EMBED_HOST', 'http://tei:80'],
+    ['okf_guard_self_subject', 'OKF_GUARD_SELF_SUBJECT', '0.55'],
+    ['okf_guard_duplicate_forbidden', 'OKF_GUARD_DUPLICATE_FORBIDDEN', '0.9'],
+    ['okf_ragas_url', 'OKF_RAGAS_URL', 'http://ragas-service:8090'],
+    ['ragas_model_discovery_ttl', 'RAGAS_MODEL_DISCOVERY_TTL', '60'],
+    ['ragas_judge_context_tokens', 'RAGAS_JUDGE_CONTEXT_TOKENS', '65536'],
+    ['ragas_embed_api', 'RAGAS_EMBED_API', 'tei'],
+    ['okf_ragas_testset_size_default', 'OKF_RAGAS_TESTSET_SIZE_DEFAULT', '20'],
+    ['okf_ragas_max_entries', 'OKF_RAGAS_MAX_ENTRIES', '200'],
+    ['okf_ragas_run_concurrency', 'OKF_RAGAS_RUN_CONCURRENCY', '2'],
+    ['okf_ragas_rerank_concurrency', 'OKF_RAGAS_RERANK_CONCURRENCY', '3'],
+    ['okf_ragas_answer_max_tokens', 'OKF_RAGAS_ANSWER_MAX_TOKENS', '5000'],
+    ['okf_ragas_long_timeout_ms', 'OKF_RAGAS_LONG_TIMEOUT_MS', '3600000'],
+    ['okf_ragas_job_poll_ms', 'OKF_RAGAS_JOB_POLL_MS', '3000'],
+    ['ragas_llm_cache_dir', 'RAGAS_LLM_CACHE_DIR', '/tmp/ragas-llm-cache'],
+    ['ragas_llm_cache_legacy', 'RAGAS_LLM_CACHE_LEGACY', '0'],
+    ['ragas_llm_max_concurrency', 'RAGAS_LLM_MAX_CONCURRENCY', '8'],
+    ['ragas_llm_max_retries', 'RAGAS_LLM_MAX_RETRIES', '5'],
+    ['ragas_eval_max_workers', 'RAGAS_EVAL_MAX_WORKERS', '8'],
+    ['ragas_eval_batch_rows', 'RAGAS_EVAL_BATCH_ROWS', '1'],
+    ['ragas_eval_timeout_seconds', 'RAGAS_EVAL_TIMEOUT_SECONDS', '600'],
+    ['retriever_route_top_k', 'RETRIEVER_ROUTE_TOP_K', '40'],
+    ['retriever_route_min_chunks', 'RETRIEVER_ROUTE_MIN_CHUNKS', '3'],
+    ['retriever_route_probe_timeout_ms', 'RETRIEVER_ROUTE_PROBE_TIMEOUT_MS', '2000'],
+    ['retriever_route_head_weight', 'RETRIEVER_ROUTE_HEAD_WEIGHT', '1.0'],
+    ['retriever_route_head_margin', 'RETRIEVER_ROUTE_HEAD_MARGIN', '0.01'],
+    ['retriever_route_head_floor', 'RETRIEVER_ROUTE_HEAD_FLOOR', '0.55'],
+    ['retriever_route_forbidden_tag_max', 'RETRIEVER_ROUTE_FORBIDDEN_TAG_MAX', '0.55'],
+    ['dataprep_contextual_doc_budget', 'DATAPREP_CONTEXTUAL_DOC_BUDGET', '0'],
+    ['dataprep_max_model_len', 'DATAPREP_MAX_MODEL_LEN', '0'],
+    ['dataprep_embed_max_input_length', 'DATAPREP_EMBED_MAX_INPUT_LENGTH', '0'],
+    ['dataprep_contextual_doc_budget_doc_level', 'DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL', '100000'],
+    ['dataprep_contextual_max_tokens', 'DATAPREP_CONTEXTUAL_MAX_TOKENS', '512'],
+    ['contextual_strategy', 'CONTEXTUAL_STRATEGY', 'per_chunk']
+  ];
+  let emptiedRender;
+  beforeAll(() => {
+    emptiedRender = renderCase(
+      'nvidia',
+      'env',
+      coreRows.map(([key]) => `${key}=""`)
+    );
+  });
+  test.each(coreRows)('%s="" renders %s=%s', (key, row, rendered) => {
+    expect(variable(emptiedRender, row)).toBe(rendered);
+  });
+});
+
+describeRender('Zero-valued and cleared group vars on the guard rows (#3359)', () => {
+  // default(_, true) fires on every falsy value — including the unquoted
+  // YAML integer 0, which is a MEANINGFUL value on these rows (0 disables
+  // the authz budget per the row's own ADR agentic-018 T13 comment, 0.0 is
+  // sampling/tracing off, 0 retries / cool-down / margin are legitimate).
+  // Those rows guard on an emptied value instead of carrying the flag:
+  // an unquoted 0 reaches the .env as 0, and a cleared var (YAML null —
+  // `pii_retries:` with nothing after it) falls back to the documented
+  // default, like an empty string does. One combined render per spelling
+  // serves the whole table; enable_observability=1 rides every render —
+  // it gates only the two sampling/tracing rows and is inert for the rest.
+  const GUARD_ROWS = [
+    ['okf_authz_rate_limit_max', 'OKF_AUTHZ_RATE_LIMIT_MAX', '20000'],
+    ['okf_kick_429_cooldown_ms', 'OKF_KICK_429_COOLDOWN_MS', '15000'],
+    ['pii_retries', 'PII_RETRIES', '2'],
+    ['ragas_llm_max_retries', 'RAGAS_LLM_MAX_RETRIES', '5'],
+    ['otel_traces_sampler_rate', 'OTEL_TRACES_SAMPLER_RATE', '100.0'],
+    ['kong_tracing_sampling_rate', 'KONG_TRACING_SAMPLING_RATE', '1.0'],
+    ['retriever_route_head_margin', 'RETRIEVER_ROUTE_HEAD_MARGIN', '0.01']
+  ];
+  let zeroRender;
+  let clearedRender;
+  beforeAll(() => {
+    zeroRender = renderCase('nvidia', 'env', GUARD_ROWS.map(([key]) => `${key}=0`).concat('enable_observability=1'));
+    clearedRender = renderCase(
+      'nvidia',
+      'env',
+      GUARD_ROWS.map(([key]) => `${key}=null`).concat('enable_observability=1')
+    );
+  });
+  test.each(GUARD_ROWS)('%s: an unquoted 0 stays 0, a cleared var falls back to %s', (key, row, rendered) => {
+    expect(variable(zeroRender, row)).toBe('0');
+    expect(variable(clearedRender, row)).toBe(rendered);
+  });
+});
+
+describeRender('Empty-string group-var fallback gate — composed values (#3359)', () => {
+  // The rows whose default is a COMPOSED value (a URL built by
+  // concatenation, a registry ref, a chained image tag) fall back on an
+  // empty inner part too: an emptied nginx_public_domain or
+  // frontend_port must not render a malformed URL.
+  test('an emptied nginx_public_domain keeps the composed URLs well-formed', () => {
+    const text = renderCase('nvidia', 'env', ['nginx_public_domain=""']);
+    expect(variable(text, 'KEYCLOAK_URL')).toBe('https://localhost/auth');
+    expect(variable(text, 'KEYCLOAK_VALID_REDIRECT_URIS')).toBe('http://localhost:8090/*');
+    expect(variable(text, 'KEYCLOAK_WEB_ORIGINS')).toBe('http://localhost:8090');
+  });
+  test('an emptied frontend_port keeps the redirect URIs well-formed', () => {
+    const text = renderCase('nvidia', 'env', ['frontend_port=""']);
+    expect(variable(text, 'KEYCLOAK_VALID_REDIRECT_URIS')).toBe('http://localhost:8090/*');
+    expect(variable(text, 'KEYCLOAK_WEB_ORIGINS')).toBe('http://localhost:8090');
+  });
+  test('an emptied swarm_registry_url keeps the registry ref', () => {
+    const text = renderCase('nvidia', 'env', ['swarm_registry_url=""']);
+    expect(variable(text, 'GENIE_AI_REGISTRY')).toBe(
+      'registry.gitlab.com/international-telecommunications-union/genie-ai'
+    );
+  });
+  test('an emptied genie_ai_image_tag falls through the chain to main', () => {
+    const text = renderCase('nvidia', 'env', ['genie_ai_image_tag=""']);
+    expect(variable(text, 'GENIE_AI_IMAGE_TAG')).toBe('main');
+    expect(variable(text, 'GENIE_AI_GLOBAL_TAG')).toBe('main');
+  });
+  test('an emptied ragas_embed_model inherits the embedding model id', () => {
+    const text = renderCase('nvidia', 'env', ['ragas_embed_model=""', 'embedding_model_id="bge-m3"']);
+    expect(variable(text, 'RAGAS_EMBED_MODEL')).toBe('bge-m3');
+  });
+});
+
+describeRender('Empty-string group-var fallback gate — flag rows (#3359)', () => {
+  // The feature FLAGS (enable_observability, okf_enabled,
+  // agent_web_search_enabled) render their 0 default on an empty value:
+  // the row states the value instead of emitting an empty assignment the
+  // consumer's spelling test would have to absorb.
+  test('emptied flags render their 0 defaults and keep the derivation at 0', () => {
+    const text = renderCase('nvidia', 'env', [
+      'enable_observability=""',
+      'okf_enabled=""',
+      'agent_web_search_enabled=""'
+    ]);
+    expect(variable(text, 'ENABLE_OBSERVABILITY')).toBe('0');
+    expect(variable(text, 'OKF_ENABLED')).toBe('0');
+    expect(variable(text, 'AGENT_WEB_SEARCH_ENABLED')).toBe('0');
+    expect(variable(text, 'PII_SERVICE_ENABLED')).toBe('0');
+  });
+});
+
+describeRender('Empty-string group-var fallback gate — observability block (#3359)', () => {
+  // The enable_observability-block rows (#3359 review census) fall back
+  // on an empty group var like the retention/timeout rows already do.
+  test('emptied observability group vars render their documented defaults', () => {
+    const text = renderCase('nvidia', 'env', [
+      'enable_observability=1',
+      'grafana_admin_user=""',
+      'grafana_port=""',
+      'otel_traces_sampler_rate=""',
+      'kong_tracing_instrumentations=""',
+      'kong_tracing_sampling_rate=""',
+      'otel_exporter_otlp_endpoint=""',
+      'grafana_client_id=""'
+    ]);
+    expect(variable(text, 'GRAFANA_ADMIN_USER')).toBe('admin');
+    expect(variable(text, 'GRAFANA_PORT')).toBe('3002');
+    expect(variable(text, 'OTEL_TRACES_SAMPLER_RATE')).toBe('100.0');
+    expect(variable(text, 'KONG_TRACING_INSTRUMENTATIONS')).toBe('request');
+    expect(variable(text, 'KONG_TRACING_SAMPLING_RATE')).toBe('1.0');
+    expect(variable(text, 'OTEL_EXPORTER_OTLP_ENDPOINT')).toBe('http://otel-collector:4318');
+    expect(variable(text, 'KC_GRAFANA_CLIENT_ID')).toBe('grafana');
+  });
+  test('an emptied grafana_alert_webhook_url stays empty (empty = no webhook)', () => {
+    const text = renderCase('nvidia', 'env', ['enable_observability=1', 'grafana_alert_webhook_url=""']);
+    expect(variable(text, 'GRAFANA_ALERT_WEBHOOK_URL')).toBe('');
+  });
+});
+
+describeRender('Empty-string group-var fallback gate — GPU rows (#3359)', () => {
+  // The gpu_https_port defaults feed COMPOSED URLs (Sections 18/18B): an
+  // emptied port must keep the documented 443, not render a URL without
+  // a port.
+  test('an emptied gpu_https_port keeps the composed endpoint URLs on :443', () => {
+    const local = renderCase('rocm-local', 'env', ['gpu_https_port=""']);
+    expect(variable(local, 'VLLM_ENDPOINT')).toBe('https://10.0.0.5:443/llm');
+    const remote = renderCase('rocm-remote', 'env', ['gpu_https_port=""']);
+    expect(variable(remote, 'VLLM_ENDPOINT')).toBe('https://gpu.example.org:443/llm');
+  });
+});
+
+describeRender('Documented-empty rows keep an explicitly empty value (#3359)', () => {
+  // The other half of the #3359 sweep rule: rows where empty IS the
+  // meaningful value keep the BARE default(). An explicitly empty value
+  // must reach the .env — a feature-off flag, a secret's graceful empty,
+  // or the agent budget block's compose-filled reference
+  // (${VAR:-reference} fills it back; the reader refuses empty
+  // fail-closed). Flagging one of these would break the documented
+  // contract, so the gate pins the empty value.
+  // One combined render serves the table: these rows are independent
+  // (each documents its own empty contract) and no row's value feeds
+  // another's.
+  const emptyRows = [
+    ['email_host', 'EMAIL_HOST'],
+    ['hugging_face_hub_token', 'HUGGING_FACE_HUB_TOKEN'],
+    ['backend_arango_password', 'BACKEND_ARANGO_PASSWORD'],
+    ['kc_okf_server_client_secret', 'KC_OKF_SERVER_CLIENT_SECRET'],
+    ['okf_internal_secret', 'OKF_INTERNAL_SECRET'],
+    ['okf_conversion_debug', 'OKF_CONVERSION_DEBUG'],
+    ['pii_scan_hit_ratio_clamp', 'PII_SCAN_HIT_RATIO_CLAMP'],
+    ['okf_rerank_endpoint', 'OKF_RERANK_ENDPOINT'],
+    ['ragas_judge_model', 'RAGAS_JUDGE_MODEL'],
+    ['ragas_judge_api_key', 'RAGAS_JUDGE_API_KEY'],
+    ['agent_runtime_id', 'AGENT_RUNTIME_ID'],
+    ['agent_run_max_steps', 'AGENT_RUN_MAX_STEPS'],
+    ['agent_run_retention_days', 'AGENT_RUN_RETENTION_DAYS'],
+    ['agent_run_system_prompt', 'AGENT_RUN_SYSTEM_PROMPT'],
+    ['agent_pause_secret', 'AGENT_PAUSE_SECRET'],
+    ['agent_audit_key', 'AGENT_AUDIT_KEY'],
+    ['agent_docrepo_url', 'AGENT_DOCREPO_URL'],
+    ['agent_okf_url', 'AGENT_OKF_URL'],
+    ['agent_mcp_server_scheduler_url', 'AGENT_MCP_SERVER_SCHEDULER_URL'],
+    ['agent_searxng_url', 'AGENT_SEARXNG_URL'],
+    ['okf_max_concept_doc_chars', 'OKF_MAX_CONCEPT_DOC_CHARS'],
+    ['okf_llm_call_budget_ms', 'OKF_LLM_CALL_BUDGET_MS'],
+    ['okf_ingest_worker_enabled', 'OKF_INGEST_WORKER_ENABLED'],
+    ['ragas_llm_cache', 'RAGAS_LLM_CACHE'],
+    ['retriever_route_enabled', 'RETRIEVER_ROUTE_ENABLED'],
+    ['retriever_route_retry', 'RETRIEVER_ROUTE_RETRY'],
+    ['retriever_route_heads_supersede', 'RETRIEVER_ROUTE_HEADS_SUPERSEDE'],
+    ['ragas_do_not_track', 'RAGAS_DO_NOT_TRACK'],
+    ['contextual_retrieval_enabled', 'CONTEXTUAL_RETRIEVAL_ENABLED'],
+    ['contextual_label_raw', 'CONTEXTUAL_LABEL_RAW'],
+    ['genie_ai_opea_image_tag_suffix', 'GENIE_AI_OPEA_IMAGE_TAG_SUFFIX']
+  ];
+  let clearedRender;
+  beforeAll(() => {
+    clearedRender = renderCase(
+      'nvidia',
+      'env',
+      emptyRows.map(([key]) => `${key}=""`)
+    );
+  });
+  test.each(emptyRows)('%s="" renders %s empty', (key, row) => {
+    expect(variable(clearedRender, row)).toBe('');
+  });
+});
+
 /**
  * The proxy_pass target of one nginx location block in a rendered
  * gpu-proxy.conf.

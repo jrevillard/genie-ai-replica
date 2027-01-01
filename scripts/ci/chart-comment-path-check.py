@@ -11,12 +11,21 @@ pointer died with the #3143 legacy-family removal and dangled for months).
 The path FORM is greppable, so it can be gated: extract the path-shaped
 tokens out of the chart's comment lines and resolve each one on disk.
 
-WHAT IS SCANNED: the comment lines of the chart's YAML/TPL files under
-charts/ - YAML ``#`` comments (quote-aware: a ``#`` inside a quoted scalar
-is content, not a comment) and Helm template comments (``{{/* ... */}}``,
-the multi-line form included). A path in a VALUE (a container command, a
-mounted file) is not a pointer to the repo and is not this gate's business:
-those paths are resolved inside the image, not on this checkout.
+WHAT IS SCANNED: every file under charts/ that can carry a comment naming
+a repo path, in the comment form each kind uses:
+
+  - YAML/TPL - the ``#`` comment lines (quote-aware: a ``#`` inside a
+    quoted scalar is content, not a comment) and the Helm template
+    comments (``{{/* ... */}}``, the multi-line form included);
+  - JSON - the ``$comment`` fields (JSON's own comment convention, and
+    what values.schema.json uses);
+  - markdown - its prose, which is the comment in a document (a path
+    named in charts/README.md dangles exactly like one named in a YAML
+    comment).
+
+A path in a VALUE (a container command, a mounted file) is not a pointer
+to the repo and is not this gate's business: those paths are resolved
+inside the image, not on this checkout.
 
 WHAT COUNTS AS A POINTER: a path-shaped token (segments separated by
 ``/``, at least one segment boundary) whose FIRST segment is a top-level
@@ -37,11 +46,10 @@ the shipped tree, so it is checked against the shipped tree: a run over
 another tree (the self-test's fixtures) is judged on the RESOLUTION only,
 and says so.
 
-KNOWN BLIND SPOTS: prose (markdown) is not a comment and is not read -
-a path named in charts/README.md is not this gate's business, and the
-README is prose about the chart, not the chart's own source. A YAML
-block scalar (a description block) is literal content, not a comment, and
-is not read. A path inside a URL is another host's path and is not read.
+KNOWN BLIND SPOTS: a YAML block scalar (a description block) is literal
+content, not a comment, and is not read. A path inside a URL is another
+host's path and is not read. An absolute path is a path inside the image
+or the container, not a repo-relative one, and is not read.
 
 Usage:
     python3 scripts/ci/chart-comment-path-check.py [--root DIR]
@@ -51,6 +59,7 @@ and the census matches the pins, 1 otherwise, 2 on a usage error.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -63,15 +72,15 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CHART_DIR = "charts"
 
 # The file kinds a chart comment can live in.
-SUFFIXES = (".yaml", ".yml", ".tpl")
+YAML_SUFFIXES = (".yaml", ".yml", ".tpl")
 
 # --- pinned census (the SHIPPED tree) ----------------------------------------
 # The pointer census of the shipped chart tree. These numbers move when a
 # pointer is added or removed (or when the extraction narrows) and the run
 # fails until they are updated consciously.
-EXPECTED_POINTERS = 31
-EXPECTED_POINTER_OCCURRENCES = 54
-EXPECTED_POINTER_FILES = 17
+EXPECTED_POINTERS = 44
+EXPECTED_POINTER_OCCURRENCES = 84
+EXPECTED_POINTER_FILES = 21
 
 # The pointer this gate exists for: the dataprep bools gate, named by
 # charts/genieai-umbrella/values.yaml since #3361. Its presence is a
@@ -95,16 +104,31 @@ HELM_COMMENT_RE = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.S)
 # A URL: its path-shaped tail is another host's path, never this repo's.
 URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
 
-# A path-shaped token: segments of [A-Za-z0-9_.-] separated by "/".
-PATH_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
+# An ABSOLUTE path ("/scripts/provision/x.js"): a path inside the image or
+# the container, never a repo-relative one. It is removed before the token
+# scan: reading its tail as a repo pointer would report a live container
+# path as a dangling repo path.
+ABSOLUTE_PATH_RE = re.compile(r"(?<![\w.])/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
+
+# A "./"-prefixed path: repo-relative, so the prefix is dropped and the
+# rest is read as a pointer. The look-behind keeps "../x" (a path that
+# escapes the repo root, whose base is ambiguous) from being read as
+# "./x".
+RELATIVE_PREFIX_RE = re.compile(r"(?<![\w./])\./([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)")
+
+# A path-shaped token: segments of [A-Za-z0-9_.-] separated by "/". The
+# look-behind keeps the scan from starting mid-token (the tail of a path
+# whose head was already consumed).
+PATH_TOKEN_RE = re.compile(r"(?<![\w./-])[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
 
 # A file extension: the last segment of a pointer names a FILE.
 EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]+$")
 
 # A YAML block scalar header: `key: |` / `key: >-` - the lines that follow
 # (more indented) are literal content, where a "#" is a character, not a
-# comment.
-BLOCK_SCALAR_RE = re.compile(r"^(\s*)[^:]*:\s*[|>][-+]?\d*\s*$")
+# comment. A COMMENT line is never a header ("# note: |" is a comment, and
+# reading it as a header would swallow the comment lines below it).
+BLOCK_SCALAR_RE = re.compile(r"^(\s*)(?![#\s])[^:]*:\s*[|>][-+]?\d*\s*$")
 
 
 def _mask_helm_comments(text):
@@ -165,27 +189,55 @@ def _yaml_comment_line(line):
     comment.
 
     Quote-aware: a "#" inside a quoted scalar is content. YAML starts a
-    comment at a "#" that opens the line or follows whitespace."""
+    comment at a "#" that opens the line or follows whitespace.
+
+    The quote tracking knows both YAML escapes: a backslash escapes the
+    next character inside a double-quoted scalar ("\\"" is not the end of
+    the scalar) and a doubled single quote is a literal quote inside a
+    single-quoted one (''). A tracker that missed them would read a
+    value's tail as a comment."""
     quote = None
-    for index, char in enumerate(line):
-        if quote:
-            if char == quote:
+    index = 0
+    length = len(line)
+    while index < length:
+        char = line[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
                 quote = None
+            index += 1
+            continue
+        if quote == "'":
+            if char == "'":
+                if index + 1 < length and line[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+            index += 1
             continue
         if char in "\"'":
             quote = char
+            index += 1
             continue
         if char == "#" and (index == 0 or line[index - 1] in " \t"):
             return line[index + 1:]
+        index += 1
     return None
 
 
 def _pointers_in(text):
-    """The path-shaped tokens of a comment text, with URLs removed.
+    """The path-shaped tokens of a comment text.
 
-    A URL's tail is another host's path: "https://docs/charts/x.md" is not
-    a claim about this repo's docs/ tree."""
-    return [match.group(0) for match in PATH_TOKEN_RE.finditer(URL_RE.sub(" ", text))]
+    Three shapes are not repo pointers and are removed first: a URL (its
+    tail is another host's path), an ABSOLUTE path (a path inside the image
+    or the container), and a "./"-prefixed path, whose prefix is dropped so
+    the rest is read as the repo-relative pointer it is."""
+    text = URL_RE.sub(" ", text)
+    text = ABSOLUTE_PATH_RE.sub(" ", text)
+    text = RELATIVE_PREFIX_RE.sub(r" \1 ", text)
+    return [match.group(0) for match in PATH_TOKEN_RE.finditer(text)]
 
 
 def _top_level_entries(root):
@@ -204,11 +256,63 @@ def _top_level_entries(root):
     return entries
 
 
+def _yaml_comments(text):
+    """(line number, comment text) for the YAML/Helm comments of a file."""
+    masked_lines = _mask_helm_comments(text).split("\n")
+    content_lines = _block_scalar_lines(masked_lines)
+    comments = []
+    for number, line in enumerate(masked_lines, 1):
+        if number in content_lines:
+            continue
+        comment = _yaml_comment_line(line)
+        if comment is not None:
+            comments.append((number, comment))
+    comments.extend(_helm_comment_lines(text))
+    return comments
+
+
+def _markdown_comments(text):
+    """(line number, prose) for a markdown file.
+
+    Markdown has no comment syntax: its prose IS the comment, and a path
+    named in the chart's README dangles exactly like one named in a YAML
+    comment."""
+    return [(number, line) for number, line in enumerate(text.split("\n"), 1)]
+
+
+def _json_comments(text, relative):
+    """(label, comment text) for the "$comment" fields of a JSON file.
+
+    JSON's own comment mechanism is the "$comment" key (RFC 6901's
+    convention, and what values.schema.json uses). A file that does not
+    parse FAILS LOUDLY: an unreadable input must not read as "no
+    pointers"."""
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"{relative}: unreadable JSON ({exc})") from exc
+    found = []
+
+    def walk(node, pointer):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "$comment" and isinstance(value, str):
+                    found.append((pointer + "/$comment", value))
+                else:
+                    walk(value, pointer + "/" + key)
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{pointer}[{index}]")
+
+    walk(document, "")
+    return found
+
+
 def collect_pointers(root):
     """The pointers of the chart tree under `root`.
 
     Returns (occurrences, files) where an occurrence is
-    (pointer, relative file, line number) and `files` is the set of
+    (pointer, relative file, line label) and `files` is the set of
     relative files carrying at least one pointer."""
     chart_dir = Path(root) / CHART_DIR
     if not chart_dir.is_dir():
@@ -217,28 +321,26 @@ def collect_pointers(root):
     occurrences = []
     files = set()
     for path in sorted(chart_dir.rglob("*")):
-        if not path.is_file() or path.suffix not in SUFFIXES:
+        if not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        masked_lines = _mask_helm_comments(text).split("\n")
-        content_lines = _block_scalar_lines(masked_lines)
-        comments = []
-        for number, line in enumerate(masked_lines, 1):
-            if number in content_lines:
-                continue
-            comment = _yaml_comment_line(line)
-            if comment is not None:
-                comments.append((number, comment))
-        comments.extend(_helm_comment_lines(text))
         relative = str(path.relative_to(root))
-        for number, comment in comments:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if path.suffix in YAML_SUFFIXES:
+            comments = _yaml_comments(text)
+        elif path.suffix == ".md":
+            comments = _markdown_comments(text)
+        elif path.suffix == ".json":
+            comments = _json_comments(text, relative)
+        else:
+            continue
+        for label, comment in comments:
             for token in _pointers_in(comment):
                 pointer = token.rstrip(".,;:")
                 if not EXTENSION_RE.search(pointer):
                     continue
                 if pointer.split("/")[0] not in top_level:
                     continue
-                occurrences.append((pointer, relative, number))
+                occurrences.append((pointer, relative, label))
                 files.add(relative)
     return occurrences, files
 
@@ -247,12 +349,12 @@ def resolution_failures(root, occurrences):
     """The pointers that name a path this repo does not have."""
     failures = []
     root = Path(root)
-    for pointer, relative, number in occurrences:
+    for pointer, relative, label in occurrences:
         if pointer in EXTERNAL_REFERENCES:
             continue
         if not (root / pointer).exists():
             failures.append(
-                f"FAIL: {relative}:{number}: comment names {pointer}, which "
+                f"FAIL: {relative}:{label}: comment names {pointer}, which "
                 f"does not exist in this repo"
             )
     return failures
@@ -323,7 +425,7 @@ def main(argv):
         return 2
     try:
         occurrences, files = collect_pointers(root)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     failures = resolution_failures(root, occurrences)

@@ -18,6 +18,7 @@ must FAIL naming that path; the same fixture with the path present must
 PASS; and the shipped tree must pass with its census intact.
 """
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -120,6 +121,84 @@ def test_a_quoted_hash_is_not_a_comment_start(tmp_path):
     root = _tree(tmp_path, 'key: "text # scripts/ci/absent-gate.py"\n')
     proc = _run(root)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_an_escaped_quote_does_not_end_the_scalar(tmp_path):
+    """A backslash-escaped quote inside a double-quoted scalar is not the
+    end of the scalar: a "#" after it is still content."""
+    root = _tree(tmp_path, 'key: "/trace_id=\\"([^\\"]+)\\"/ # scripts/ci/absent.py"\n')
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_a_doubled_single_quote_does_not_end_the_scalar(tmp_path):
+    root = _tree(tmp_path, "key: 'it''s # scripts/ci/absent.py'\n")
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_a_comment_line_is_not_a_block_scalar_header(tmp_path):
+    """A comment line that ends in ": |" is a COMMENT, not a block-scalar
+    header: reading it as a header would swallow the comment lines below
+    it (a silent narrowing of the extraction)."""
+    root = _tree(
+        tmp_path,
+        "# note: |\n# scripts/ci/absent-gate.py\n",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_an_absolute_path_is_not_a_pointer(tmp_path):
+    """An absolute path is a path inside the image or the container, not a
+    repo-relative one."""
+    root = _tree(tmp_path, "# see /app/dist/runtime/config.js\n")
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_a_dot_slash_prefixed_path_is_a_pointer(tmp_path):
+    """A "./"-prefixed path is repo-relative: the prefix is dropped and
+    the rest is read as the pointer it is."""
+    root = _tree(tmp_path, "# see ./scripts/ci/absent-gate.py\n")
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_a_json_comment_field_is_a_pointer(tmp_path):
+    """JSON's own comment convention is the "$comment" key."""
+    root = _tree(tmp_path, "")
+    (root / "charts/genieai-umbrella/values.schema.json").write_text(
+        json.dumps({"$comment": "typed by scripts/ci/absent-gate.py"}),
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_an_unreadable_json_fails_loudly(tmp_path):
+    """A file the gate cannot read must not read as "no pointers"."""
+    root = _tree(tmp_path, "")
+    (root / "charts/genieai-umbrella/values.schema.json").write_text(
+        "{not json", encoding="utf-8"
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "unreadable JSON" in proc.stderr
+
+
+def test_markdown_prose_is_a_pointer(tmp_path):
+    """Markdown has no comment syntax: its prose is the comment."""
+    root = _tree(tmp_path, "")
+    (root / "charts/README.md").write_text(
+        "the gate is scripts/ci/absent-gate.py\n", encoding="utf-8"
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
 
 
 def test_the_shipped_tree_passes_with_its_census(tmp_path):

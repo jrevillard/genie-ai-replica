@@ -190,6 +190,16 @@ const config = KeycloakConfig(
 
 > `redirectScheme` must match `KC_MOBILE_REDIRECT_SCHEME` in `.env` (see [Step 3](#step-3-scheme-coherence-rule)).
 
+> **Runtime config origin:** at startup the app fetches its runtime
+> configuration from `<backendUrl>/config/genie-ai-config.json` — the
+> same file the web client loads, served by the same origin as the API.
+> Both edges this repository ships route non-`/api` paths to the
+> frontend (the nginx `location /` catch-all; the chart HTTPRoute's SPA
+> catch-all), so the API origin serves the file out of the box. If your
+> institution fronts the stack with its own gateway that routes only
+> `/api`, add a `/config/` route to the frontend there — without it the
+> fetch answers 404 and the app silently runs its bundled copy.
+
 ### Layer 2 — `getConfig()` switch
 
 Edit `lib/config/keycloak_config.dart`:

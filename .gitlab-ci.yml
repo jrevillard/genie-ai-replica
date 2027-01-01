@@ -4761,6 +4761,45 @@ lint:smoke-routes:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The chart comment path-pointer gate (#3363): a chart comment that names a
+# repo path must name a path that still exists. A recurring failure class
+# with no guard: the comment names a path, the path is renamed or deleted
+# later, and the comment dangles silently - #3361 was already the second
+# instance (the "chatqna note" pointer died with the #3143 legacy-family
+# removal and dangled for months). The path FORM is greppable, so it can be
+# gated: the gate extracts the path-shaped tokens out of the chart's comment
+# lines and resolves each one on disk. The citation census is pinned so an
+# extraction that silently narrows fails loudly, and the script carries its
+# own mutation gate (a fixture whose comment names a missing path must fail
+# naming it).
+#
+# NO `changes` FILTER, deliberately: the gate's inputs are the chart's
+# comments AND the repo tree the pointers resolve against, so a rename on
+# EITHER side can dangle a pointer - and a trigger that names one file rots
+# the moment the file moves (the same trap the config:validate rules
+# document). The gate is a text scan over the chart tree with no
+# dependency, so it costs one container start and buys the whole class
+# covered in EVERY pipeline instead of a subset that rots.
+lint:chart-comment-paths:
+  image: python:3.11-slim
+  stage: lint
+  interruptible: true
+  dependencies: []
+  before_script:
+    # The gate's own self-test drives it as a subprocess over temp trees.
+    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}"
+  script:
+    - python3 scripts/ci/chart-comment-path-check.py
+    - python3 -m pytest scripts/ci/test_chart_comment_path_check.py -q
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: on_success
+    # EVERY branch push, not only the default and release branches: the
+    # branches pushed directly (dev/el-salvador, the PRD campaign branch)
+    # carry the same chart comments.
+    - if: '$CI_COMMIT_BRANCH'
+      when: on_success
+
 # --- Test jobs ---
 
 test:backend:

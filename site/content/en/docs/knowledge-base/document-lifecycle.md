@@ -73,7 +73,7 @@ backend) and is exposed under `/api/files`:
 
 ```bash
 curl -sk -X POST \
-  "https://${<NGINX_PUBLIC_DOMAIN>}/api/files/upload" \
+  "https://genieai.example.org/api/files/upload" \
   -H "Authorization: Bearer ${ADMIN_JWT}" \
   -F "files=@./manual.pdf"
 ```
@@ -152,7 +152,7 @@ answers. The original uploaded file can also be removed from document storage.
 
 ```bash
 curl -sk -X POST \
-  "https://${<NGINX_PUBLIC_DOMAIN>}/api/files/retract" \
+  "https://genieai.example.org/api/files/retract" \
   -H "Authorization: Bearer ${ADMIN_JWT}" \
   -H "Content-Type: application/json" \
   -d '{"fileIds": ["<file_id>"]}'
@@ -176,7 +176,7 @@ need to stop it without waiting for it to finish:
 
 ```bash
 curl -sk -X POST \
-  "https://${<NGINX_PUBLIC_DOMAIN>}/api/files/{file_id}/kill-ingest" \
+  "https://genieai.example.org/api/files/{file_id}/kill-ingest" \
   -H "Authorization: Bearer ${ADMIN_JWT}"
 ```
 

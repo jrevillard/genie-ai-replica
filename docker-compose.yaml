@@ -2441,11 +2441,11 @@ services:
       # Default: 1 (strict, for production). Set to 0 in .env for dev with self-signed certs.
       - NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}
       # OpenTelemetry — SDK is no-op when ENABLE_OBSERVABILITY != 1. Both
-      # flags must mirror the backend block; the doc-repo Winston VL
-      # transport depends on the OTel LoggerProvider being initialised or
-      # it pushes to a null sink. The Collector's fluentd receiver still
-      # ships the doc-repo stdout regardless (resource processor on the
-      # Collector side stamps service.name from container attributes).
+      # flags must mirror the backend block. The SDK carries no logs:
+      # doc-repo's Winston output reaches VictoriaLogs through stdout and
+      # the Collector's fluentd receiver, regardless of OTel init (the
+      # Collector's resource processor stamps service.name from container
+      # attributes).
       - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
       # OTel Resource `service.name` is HARDCODED in tracing.js to match

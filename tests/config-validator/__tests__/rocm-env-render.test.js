@@ -288,6 +288,20 @@ describeRender('VictoriaLogs tenant split render gate', () => {
     expect(variable(text, 'VICTORIALOGS_TENANT_ID_ACCOUNT_ID')).toBe('0');
     expect(variable(text, 'VICTORIALOGS_TENANT_ID_PROJECT_ID')).toBe('0');
   });
+
+  test.each([
+    // The scrape-host row follows the same empty-string rule as the tenant
+    // family (default(..., true), #3346): an empty group var must fall back
+    // to the in-stack Service, not render an empty VICTORIALOGS_URL_HOST=
+    // into the venue .env while the collector actually scrapes the default.
+    [undefined, 'victorialogs'],
+    ['monitoring', 'monitoring'],
+    ['', 'victorialogs']
+  ])('victorialogs_url_host %s renders VICTORIALOGS_URL_HOST %s', (host, rendered) => {
+    const sets = host === undefined ? [] : [`victorialogs_url_host="${host}"`];
+    const text = renderCase('nvidia', 'env', sets);
+    expect(variable(text, 'VICTORIALOGS_URL_HOST')).toBe(rendered);
+  });
 });
 
 /**

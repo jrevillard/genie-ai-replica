@@ -13,6 +13,7 @@ pins:
   - "genie-ai-overlay/core/model_cache.py:46: one attempt per window"
   - "genie-ai-overlay/core/model_cache.py:56: float|None"
   - "genie-ai-overlay/core/model_cache.py:69: _WARNED_MISSING_MODEL"
+  - "genie-ai-overlay/core/model_cache.py:347: def get_model_id"
 ---
 
 > **For backend developers and operators.** The
@@ -88,7 +89,7 @@ from core.model_cache import get_model_id, clear_cache
 
 `get_model_id(endpoint_url, ttl_seconds=None)` is the main entry
 point. The logic, line by line
-([`model_cache.py:69-105`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/core/model_cache.py#L69)):
+([`model_cache.py:347`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/core/model_cache.py#L347)):
 
 ```python
 def get_model_id(endpoint_url, ttl_seconds=None):

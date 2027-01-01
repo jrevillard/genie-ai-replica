@@ -10,6 +10,7 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-18
 pins:
   - "components/document-repository/src/controllers/fileController.js:125: permanent rejection on the dataprep side"
+  - "components/document-repository/src/controllers/fileController.js:296: level: Joi.string().valid('INFO'"
 ---
 
 The **ingestion log** is the per-chunk progress feed that dataprep writes
@@ -95,7 +96,7 @@ Stored in ArangoDB `ingestion_log` collection:
 | `file_id` | string | The file the row belongs to (NOT `fileId`). |
 | `message` | string | Human-readable event description — see canonical messages below. |
 | `timestamp` | ISO 8601 | When the event happened. |
-| `level` | string | `INFO`, `WARN`, `ERROR` (uppercase — set by the Joi schema in `components/document-repository/src/controllers/fileController.js:85-89`; dataprep emits these strings verbatim). |
+| `level` | string | `INFO`, `WARN`, `ERROR` (uppercase — set by the `level` field of `ingestionLogSchema` in `components/document-repository/src/controllers/fileController.js`; dataprep emits these strings verbatim). |
 | `stage` | string | Pipeline stage emitting the event. Free-form, not a validated enum — Joi only checks `level`. Common values: `Labeling`, `Contextualization`, `Chunking`, `Graph`, `System`, `Guardrail`, `Retract`, and the phase-level reports below (`LLM labeling`, `Contextual Retrieval`, `Graph insertion`), which carry spaces rather than the PascalCase of the older ones. Group by it with care: an exact-match filter written against the older values will not see the newer rows. |
 
 ## Canonical messages you will grep for

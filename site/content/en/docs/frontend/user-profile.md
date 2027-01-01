@@ -42,7 +42,7 @@ search-backed country dropdown, and the backend surface.
 ## Tab inventory
 
 The 8 tabs are declared as a single static array in
-[`components/gov-chat-frontend/src/components/UserProfileComponent.vue:403-411`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-frontend/src/components/UserProfileComponent.vue#L403):
+[`components/gov-chat-frontend/src/components/UserProfileComponent.vue:403-411`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-frontend/src/components/UserProfileComponent.vue#L403-L411):
 
 ```javascript
 tabs: [

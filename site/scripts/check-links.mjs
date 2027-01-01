@@ -37,7 +37,11 @@
  * exist, be in range and carry the substring, so a line shift in the cited
  * file fails the checker and forces a re-pin instead of silently stranding
  * the citation. And a blob link to this project without a line pin still
- * claims the file — the file must exist in the tree.
+ * claims the file — the file must exist in the tree.  A labeled blob link
+ * whose LABEL carries a line pin states that pin twice — in the label and
+ * in the `#L` anchor — and the two spellings must agree: prose states no
+ * expected line content, so label/anchor agreement is the honest invariant
+ * a prose blob anchor carries (#3378).
  *
  * Usage:  node scripts/check-links.mjs [--fix] [--config <file>] [--repo-root <dir>] [contentDir]
  * Exit code 0 = all links resolve to a published URL, 1 = problems found.
@@ -499,6 +503,7 @@ const brokenRelrefs = [];
 const redirected = [];
 const wrongHost = [];
 const sourcePathProblems = [];
+const anchorMismatches = [];
 
 // ------------------------------------------------------------------ source paths
 
@@ -600,6 +605,18 @@ const ANCHORLESS_BLOB = new RegExp(
 // The paths the scoped SOURCE_PATH scan follows; it checks their existence
 // whether they carry a pin or not, so the anchorless scan skips them.
 const SOURCE_PATH_FAMILY = new RegExp(String.raw`^${SOURCE_PATH_FAMILY_SRC}/`);
+// A Markdown link whose href is a blob link to this project (either origin)
+// ending in an #L anchor, captured with its label: when the label carries a
+// line pin the link states that pin twice, and the two spellings must agree
+// (#3378).  The label may carry Markdown (backticks) around the path, the
+// ref stays single-segment, and a query string may sit between the path and
+// the anchor.  The anchor must be the href's last element — GitLab writes
+// nothing after it — which keeps a `#L434?x=1` shape out of the comparison
+// (the range check above remains its only validation).
+const LABELED_BLOB_ANCHOR = new RegExp(
+  String.raw`\[([^\]]+)\]\([^)\s]*(?:${BLOB_ORIGINS_SRC})/-/blob/[^)\s]*#L(\d+(?:-L?\d+)?)\)`,
+  'g'
+);
 
 // Schemes whose run is never a document reference: the text after the scheme
 // is an address or a number, not a path any scan can check (#3369).  The list
@@ -677,6 +694,11 @@ function parsePins(spec) {
       const [start, end] = part.split('-');
       return [Number(start), Number(end ?? start)];
     });
+}
+
+/** Render parsed pins back to the docs' spelling, for a disagreement report. */
+function fmtPins(pins) {
+  return pins.map(([start, end]) => (start === end ? `${start}` : `${start}-${end}`)).join(', ');
 }
 
 const fileTextCache = new Map();
@@ -802,6 +824,34 @@ function checkSourcePaths(file, lineNo, text) {
     // With no pin spec the shared entry reports exactly the one claim this
     // shape makes: the file exists (a directory target is silently fine).
     checkSourcePath(report, path, join(REPO_ROOT, path), undefined);
+  }
+  // A labeled blob link to this project whose LABEL carries a line pin
+  // states that pin twice — in the label and in the #L anchor — and the two
+  // spellings must agree (#3378).  Prose states no expected line content
+  // (the front-matter pins are the content-claim mechanism), so agreement is
+  // the one honest invariant a prose blob anchor carries; a label without a
+  // line has nothing to compare, and the anchor's range check above remains
+  // its only validation.  The LABELED_BLOB_ANCHOR pattern itself names this
+  // project's origins, so a fork's or a mirror's copy never enters here.
+  // A link written inside a code span is a sample of markup, not a citation.
+  const spans = codeRanges(text);
+  const inSpan = (index) => spans.some(([from, to]) => index >= from && index < to);
+  for (const m of text.matchAll(LABELED_BLOB_ANCHOR)) {
+    if (inSpan(m.index)) continue;
+    const labelPin = LINE_PIN.exec(m[1]);
+    if (!labelPin) continue;
+    const label = parsePins(labelPin[0]);
+    const anchor = parsePins(`#L${m[2]}`);
+    const same =
+      label.length === anchor.length && label.every(([s, e], i) => anchor[i][0] === s && anchor[i][1] === e);
+    if (!same) {
+      anchorMismatches.push({
+        file: relFile,
+        line: lineNo,
+        label: m[1],
+        reason: `label cites ${fmtPins(label)} but the #L anchor targets ${fmtPins(anchor)}`
+      });
+    }
   }
 }
 
@@ -1055,6 +1105,7 @@ const problems =
   wrongHost.length +
   configViolations.length +
   sourcePathProblems.length +
+  anchorMismatches.length +
   pinClaims.length;
 
 if (problems === 0) {
@@ -1127,6 +1178,16 @@ if (sourcePathProblems.length) {
   );
   for (const s of sourcePathProblems) {
     console.error(`  ${s.file}:${s.line}  ${s.path} — ${s.reason}`);
+  }
+  console.error('');
+}
+
+if (anchorMismatches.length) {
+  console.error(
+    `check-links: ${anchorMismatches.length} prose blob anchor(s) disagree with their link label:\n`
+  );
+  for (const a of anchorMismatches) {
+    console.error(`  ${a.file}:${a.line}  [${a.label}] — ${a.reason}`);
   }
   console.error('');
 }

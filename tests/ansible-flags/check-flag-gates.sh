@@ -54,8 +54,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=18
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2, "rocm_pooling": 2}'
+EXPECTED_EXPRESSIONS=21
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "rocm_pooling": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -491,6 +491,10 @@ fi
 #    spellings — the unquoted 0 used to leave the profile ON), and the
 #    retired legacy-query profile must never render (the legacy family is
 #    deleted, #3142).
+#    The switch flags are probed in a THIRD spelling — the YAML boolean the
+#    operator writes unquoted (`okf_enabled: true`), which the validation
+#    play accepts for the switches (#3362): the profile must follow the flag
+#    whichever spelling the operator wrote.
 # ---------------------------------------------------------------------------
 cat > "$TMP/profile.yml" <<YAML
 - name: GENIE.AI compose-profile render
@@ -517,16 +521,31 @@ python3 - "$TMP" <<'PYEOF'
 import json, os, sys
 tmp = sys.argv[1]
 cases = []
-for spelling in ("quoted", "unquoted"):
+for spelling in ("quoted", "unquoted", "boolean"):
     def value(on):
-        return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
+        # the boolean spelling is the YAML-idiomatic one the operator writes
+        # unquoted (`okf_enabled: true`): the validation play accepts it for
+        # the switches (#3362), so the profile list must read it the way the
+        # .env rows do — the profile follows the flag, whichever spelling
+        # the operator wrote.
+        if spelling == "quoted":
+            return "1" if on else "0"
+        if spelling == "unquoted":
+            return 1 if on else 0
+        return True if on else False
+    def count_value(on):
+        # a count is not a switch: the boolean spelling is not a count, so
+        # the count flag keeps its integer spelling in every case.
+        if spelling == "quoted":
+            return "1" if on else "0"
+        return 1 if on else 0
     for name, (okf_on, opea_on, websearch_on) in (("okf-on", (True, True, False)),
                                                    ("okf-off", (False, True, False)),
                                                    ("opea-off", (False, False, False)),
                                                    ("websearch-on", (False, True, True))):
-        cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
+        cases.append({"name": name + ("" if spelling == "quoted" else "-" + spelling),
                       "okf_enabled": value(okf_on),
-                      "deploy_opea": value(opea_on),
+                      "deploy_opea": count_value(opea_on),
                       "agent_web_search_enabled": value(websearch_on),
                       "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
@@ -537,23 +556,23 @@ ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" 
   > "$TMP/profile.log" 2>&1 ||
   { tail -20 "$TMP/profile.log" >&2; fail "profile render failed"; }
 
-for case in okf-on-quoted okf-on-unquoted; do
+for case in okf-on-quoted okf-on-unquoted okf-on-boolean; do
   grep -q -- "--profile okf" "$TMP/profile-$case.txt" ||
     fail "the okf profile is missing with okf_enabled=1 ($case)"
 done
-for case in okf-off-quoted okf-off-unquoted; do
+for case in okf-off-quoted okf-off-unquoted okf-off-boolean; do
   grep -q -- "--profile okf" "$TMP/profile-$case.txt" &&
     fail "the okf profile is present with okf_enabled=0 ($case)"
 done
-for case in opea-off-quoted opea-off-unquoted; do
+for case in opea-off-quoted opea-off-unquoted opea-off-boolean; do
   grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
     fail "the opea profile is present with deploy_opea=0 ($case)"
 done
-for case in websearch-on-quoted websearch-on-unquoted; do
+for case in websearch-on-quoted websearch-on-unquoted websearch-on-boolean; do
   grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
     fail "the agent profile is missing with agent_web_search_enabled=1 ($case)"
 done
-for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt; do
+for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt "$TMP"/profile-*-boolean.txt; do
   base=$(basename "$file")
   case "$base" in
     profile-websearch-on-*) ;;
@@ -637,25 +656,35 @@ check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling ma
   # The cases are read into a file BEFORE the generator runs: the generator
   # reads its own program from stdin, so it cannot also read the cases there.
   cat > "$TMP/env-row-cases.txt"
-  python3 - "$ENVJ2" "$TMP" "$flag" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
-import json, os, sys, yaml
+  python3 - "$ENVJ2" "$TMP" "$flag" "$variable" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
+import json, os, re, sys, yaml
 
-envj2, tmp, flag, cases_file = sys.argv[1:5]
+envj2, tmp, flag, variable, cases_file = sys.argv[1:6]
 lines = open(envj2).read().split("\n")
 start = None
+# The row is the line that EMITS the variable and reads the flag. It may
+# open a block (`{% if ... %}KEY=...` — the whole block is rendered) or be
+# a single inline row (`KEY={{ ... }}` — rendered on its own).
 for i, line in enumerate(lines):
-    if "{% if" in line and flag in line and not line.strip().startswith("#"):
+    stripped = line.strip()
+    if stripped.startswith("#"):
+        continue
+    m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=", stripped)
+    if m and m.group(1) == variable and flag in stripped:
         start = i
         break
 if start is None:
     sys.exit("could not find the %s row in %s" % (flag, envj2))
 block = []
-for line in lines[start:]:
-    block.append(line)
-    if "{% endif %}" in line:
-        break
+if "{% if" in lines[start]:
+    for line in lines[start:]:
+        block.append(line)
+        if "{% endif %}" in line:
+            break
+    else:
+        sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
 else:
-    sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
+    block = [lines[start]]
 row = os.path.join(tmp, flag + "_row.j2")
 with open(row, "w") as fh:
     fh.write("\n".join(block) + "\n")
@@ -761,6 +790,66 @@ a quoted 0|"0"|false|accept
 # keeps the default on, and the table refuses the value outright.
 an empty string|""|absent|refuse
 an unknown value|"maybe"|true|refuse
+CASES
+
+# ---------------------------------------------------------------------------
+# 6b. The canonical 0/1 rows (#3362): okf_enabled, enable_observability and
+#     agent_web_search_enabled are SWITCHES the compose side reads as a
+#     replica count and the services read as `=== '1'`. A YAML boolean the
+#     operator wrote unquoted (`okf_enabled: true`) reaches the template as
+#     a BOOLEAN, and Jinja rendered it "True" — a spelling no consumer reads
+#     as on. The rows must emit the canonical 1/0 whatever the operator
+#     wrote, and the PII_SERVICE_ENABLED derivation must read the SAME
+#     spelling as the row it derives from (a flag and its derivation that
+#     disagree park the sidecar while the tier is up).
+#     The rows are extracted from env.j2 and rendered through a real ansible
+#     run, and the validation table is judged on the same values.
+# ---------------------------------------------------------------------------
+check_env_row okf_enabled OKF_ENABLED \
+  "the compose replica count and the backend's strict '1' read the canonical spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+# An unset flag keeps the deployment's own default (0).
+an unset flag|unset|0|-
+# The table refuses what the row is never asked to render.
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+check_env_row enable_observability ENABLE_OBSERVABILITY \
+  "the observability SDKs compare against '1', so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+check_env_row agent_web_search_enabled AGENT_WEB_SEARCH_ENABLED \
+  "the compose replica count reads the canonical spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
 CASES
 
 # ---------------------------------------------------------------------------

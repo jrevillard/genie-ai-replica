@@ -568,6 +568,70 @@ describeRender('Empty-string group-var fallback gate — flag rows (#3359)', () 
   });
 });
 
+describeRender('Boolean flag spelling gate (#3362)', () => {
+  // An operator writing the YAML-idiomatic boolean (okf_enabled: true)
+  // hands the template a BOOLEAN, and Jinja renders it "True" — a spelling
+  // no consumer reads as on (the backend's `=== '1'`, the frontend's strict
+  // '1', the compose replica count). The rows must emit the canonical 1/0
+  // whatever the operator wrote, and the DERIVED PII flag must read the
+  // same spelling as the row it derives from — a flag and its derivation
+  // that disagree are the defect (#3362).
+  const ON = ['true', '"true"', '1'];
+  const OFF = ['false', '"false"', '0'];
+
+  test.each(ON)('okf_enabled=%s renders the canonical on and drags the PII sidecar up', (spelling) => {
+    const text = renderCase('nvidia', 'env', [`okf_enabled=${spelling}`]);
+    expect(variable(text, 'OKF_ENABLED')).toBe('1');
+    expect(variable(text, 'PII_SERVICE_ENABLED')).toBe('1');
+  });
+
+  test.each(OFF)('okf_enabled=%s renders the canonical off and parks the PII sidecar', (spelling) => {
+    const text = renderCase('nvidia', 'env', [`okf_enabled=${spelling}`]);
+    expect(variable(text, 'OKF_ENABLED')).toBe('0');
+    expect(variable(text, 'PII_SERVICE_ENABLED')).toBe('0');
+  });
+
+  test.each(ON)('enable_observability=%s renders the canonical on', (spelling) => {
+    const text = renderCase('nvidia', 'env', [`enable_observability=${spelling}`]);
+    expect(variable(text, 'ENABLE_OBSERVABILITY')).toBe('1');
+  });
+
+  test.each(OFF)('enable_observability=%s renders the canonical off', (spelling) => {
+    const text = renderCase('nvidia', 'env', [`enable_observability=${spelling}`]);
+    expect(variable(text, 'ENABLE_OBSERVABILITY')).toBe('0');
+  });
+
+  test.each(ON)('agent_web_search_enabled=%s renders the canonical on and drags the PII sidecar up', (spelling) => {
+    const text = renderCase('nvidia', 'env', [`agent_web_search_enabled=${spelling}`]);
+    expect(variable(text, 'AGENT_WEB_SEARCH_ENABLED')).toBe('1');
+    expect(variable(text, 'PII_SERVICE_ENABLED')).toBe('1');
+  });
+
+  test.each(OFF)('agent_web_search_enabled=%s renders the canonical off', (spelling) => {
+    const text = renderCase('nvidia', 'env', [`agent_web_search_enabled=${spelling}`]);
+    expect(variable(text, 'AGENT_WEB_SEARCH_ENABLED')).toBe('0');
+    expect(variable(text, 'PII_SERVICE_ENABLED')).toBe('0');
+  });
+
+  test('the PII derivation follows EITHER consumer, and the flag rows never split', () => {
+    // The derivation reads the OKF flag and the web-search flag: one of
+    // them on is enough for the sidecar.
+    const okf = renderCase('nvidia', 'env', ['okf_enabled=true']);
+    const web = renderCase('nvidia', 'env', ['agent_web_search_enabled=true']);
+    expect(variable(okf, 'PII_SERVICE_ENABLED')).toBe('1');
+    expect(variable(web, 'PII_SERVICE_ENABLED')).toBe('1');
+    expect(variable(okf, 'OKF_ENABLED')).toBe(variable(okf, 'PII_SERVICE_ENABLED'));
+    expect(variable(web, 'AGENT_WEB_SEARCH_ENABLED')).toBe(variable(web, 'PII_SERVICE_ENABLED'));
+  });
+
+  test('email_secure renders the canonical lowercase boolean', () => {
+    // The Keycloak realm's `ssl:` and the compose SMTP pin read a lowercase
+    // boolean; "True" is a spelling neither compares against.
+    expect(variable(renderCase('nvidia', 'env', ['email_secure=true']), 'EMAIL_SECURE')).toBe('true');
+    expect(variable(renderCase('nvidia', 'env', ['email_secure=false']), 'EMAIL_SECURE')).toBe('false');
+  });
+});
+
 describeRender('Empty-string group-var fallback gate — observability block (#3359)', () => {
   // The enable_observability-block rows (#3359 review census) fall back
   // on an empty group var like the retention/timeout rows already do.

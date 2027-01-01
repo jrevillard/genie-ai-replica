@@ -276,7 +276,7 @@ in silence:
 
 | Flag | Accepted values |
 |------|-----------------|
-| `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
+| `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
 | `deploy_opea`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
 | `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
 | `chat_streaming_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
@@ -284,6 +284,12 @@ in silence:
 
 An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
 value is refused like any other unreadable value.
+
+The switch flags accept the YAML-idiomatic boolean the operator wrote
+unquoted (`okf_enabled: true`): the deployment renders the CANONICAL
+`1` / `0` into the `.env`, the spelling every consumer compares against,
+and the `.env` row and the `PII_SERVICE_ENABLED` derivation read the same
+spelling — a flag and its derivation cannot disagree.
 
 Set them to one of the accepted values in `group_vars/<env>/vars.yml`.
 The Compose side reads some of these same variables as a REPLICA count
@@ -607,11 +613,12 @@ Three facts the operator needs:
 
 ### OKF Tier (knowledge base)
 
-The OKF tier is dark by default; `okf_enabled: "1"` turns it on.
+The OKF tier is dark by default; `okf_enabled: "1"` (or `okf_enabled: true`)
+turns it on.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `okf_enabled` | `"0"` | Run the OKF tier (okf-server, ragas-service; the PII sidecar runs when this OR `agent_web_search_enabled` is `"1"`) |
+| `okf_enabled` | `"0"` | Run the OKF tier (okf-server, ragas-service; the PII sidecar runs when this OR `agent_web_search_enabled` is on) |
 
 **The compose profile follows the flag, exactly like the agent tier.**
 The tier's services are `profiles: [okf]`, and `docker compose config`

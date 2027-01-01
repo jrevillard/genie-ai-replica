@@ -55,14 +55,23 @@
     # count the compose side reads.
     profile_flag_domains:
       agent_web_search_enabled:
-        pattern: '^(0|1)$'
-        accepted: '0 (off) or 1 (on)'
+        # Same spelling contract as certbot_staging: the switch accepts the
+        # YAML-idiomatic boolean an operator writes unquoted (`true`) as well
+        # as the 1/0 pair, and the row emits the canonical 1/0 the compose
+        # replica count reads. The boolean spelling used to be REFUSED — a
+        # loud refusal, but of a value whose intent was legible — and the
+        # .env row rendered "True", a spelling no consumer reads as on
+        # (#3362).
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (on) or false (off), or 1 / 0 — quoted or not'
       enable_observability:
-        pattern: '^(0|1)$'
-        accepted: '0 (off) or 1 (on)'
+        # Same spelling contract as agent_web_search_enabled (#3362).
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (on) or false (off), or 1 / 0 — quoted or not'
       okf_enabled:
-        pattern: '^(0|1)$'
-        accepted: '0 (off) or 1 (on)'
+        # Same spelling contract as agent_web_search_enabled (#3362).
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (on) or false (off), or 1 / 0 — quoted or not'
       deploy_opea:
         pattern: '^[0-9]+$'
         accepted: 'a non-negative integer (0 = not deployed)'
@@ -393,7 +402,7 @@
         # (the bind mount's source has to exist on the node — swarmkit
         # silently creates a missing bind source ROOT-owned, and the
         # service then serves the upstream default, whose JSON API is off).
-        _deploy_files_searxng: "{{ [{'src': 'configs/agent/searxng-settings.yml', 'dest': deploy_dir + '/configs/agent/searxng-settings.yml'}] if (agent_web_search_enabled | default('0') | string | trim) == '1' else [] }}"
+        _deploy_files_searxng: "{{ [{'src': 'configs/agent/searxng-settings.yml', 'dest': deploy_dir + '/configs/agent/searxng-settings.yml'}] if (agent_web_search_enabled | default('0', true) | string | trim | lower) not in ['', 'false', '0'] else [] }}"
 
     - name: Ensure deploy directory exists
       become_user: root
@@ -446,7 +455,7 @@
         label: "{{ item.src }}"
 
     - name: Download Grafana dashboards (observability)
-      when: (enable_observability | default('0') | string | trim) == '1'
+      when: (enable_observability | default('0', true) | string | trim | lower) not in ['', 'false', '0']
       block:
         - name: Ensure grafana provisioning dir exists
           ansible.builtin.file:
@@ -905,9 +914,9 @@
         _compose_profiles: >-
           {% if (deploy_opea | default('1') | string | trim) != '0' %}--profile opea {% endif %}
           {% if (certbot_replicas | default('0') | string | trim) != '0' %}--profile letsencrypt {% endif %}
-          {% if (enable_observability | default('0') | string | trim) == '1' %}--profile observability {% endif %}
-          {% if (okf_enabled | default('0') | string | trim) == '1' %}--profile okf {% endif %}
-          {% if (agent_web_search_enabled | default('0') | string | trim) == '1' %}--profile agent {% endif %}
+          {% if (enable_observability | default('0', true) | string | trim | lower) not in ['', 'false', '0'] %}--profile observability {% endif %}
+          {% if (okf_enabled | default('0', true) | string | trim | lower) not in ['', 'false', '0'] %}--profile okf {% endif %}
+          {% if (agent_web_search_enabled | default('0', true) | string | trim | lower) not in ['', 'false', '0'] %}--profile agent {% endif %}
 
     - name: Validate compose configuration
       ansible.builtin.shell: >

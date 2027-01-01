@@ -560,12 +560,12 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // jinja's default firing on undefined only) used to flip this line.
     expect(envJ2).toMatch(/PII_SERVICE_URL=\{\{ pii_service_url \| default\('http:\/\/pii-service:8000', true\) \}\}/);
     expect(envJ2).toMatch(
-      /AGENT_WEB_SEARCH_ENABLED=\{\{ agent_web_search_enabled \| default\('0', true\) \| string \| trim \}\}/
+      /AGENT_WEB_SEARCH_ENABLED=\{\{ '1' if \(agent_web_search_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\] else '0' \}\}/
     );
     // The DERIVATION, not a passthrough: the pii service runs when EITHER
     // consumer needs it — the OKF pillar or the agent's web search.
     expect(envJ2).toMatch(
-      /PII_SERVICE_ENABLED=\{\{ '1' if \(okf_enabled \| default\('0', true\) \| string \| trim\) == '1' or \(agent_web_search_enabled \| default\('0', true\) \| string \| trim\) == '1' else '0' \}\}/
+      /PII_SERVICE_ENABLED=\{\{ '1' if \(okf_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\] or \(agent_web_search_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\] else '0' \}\}/
     );
 
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
@@ -588,7 +588,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
     const varsMatch = task.match(/vars:\n(?:(?!- name:)[\s\S])*/);
     expect(varsMatch).not.toBeNull();
     expect(varsMatch[0]).toMatch(/_deploy_files_searxng: "[^"]*configs\/agent\/searxng-settings\.yml[^"]*"/);
-    expect(varsMatch[0]).toMatch(/agent_web_search_enabled \| default\('0'\) \| string \| trim\) == '1'/);
+    expect(varsMatch[0]).toMatch(/agent_web_search_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\]/);
     expect(task).toMatch(/union\(_deploy_files_searxng \| default\(\[\]\)\)/);
   });
 

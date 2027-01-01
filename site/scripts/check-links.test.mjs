@@ -564,6 +564,97 @@ test('validates #L line pins on existing files', () => {
   assert.equal(r.out.match(/line 441 is past the end/g).length, 1, 'a blob link to the backend is reported once');
 });
 
+// #3378: a prose blob link whose LABEL carries a line pin writes the line
+// claim twice — in the label and in the #L anchor — and the two spellings
+// must agree.  Prose states no expected line content (that is the
+// front-matter pins' mechanism), so label/anchor agreement is the one
+// honest invariant a prose blob anchor carries.
+test('rejects a blob link whose label cites a different line than its #L anchor', () => {
+  const root = sourcePage(
+    '[`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L430)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /label cites 434 but the #L anchor targets 430/);
+});
+
+test('accepts a blob link whose label agrees with its #L anchor', () => {
+  // The second link's query string sits between the path and the anchor: the
+  // scan reads the anchor past it (the disagree variant below proves it).
+  const root = sourcePage(
+    '[`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434) and [`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js?ref_type=heads#L434)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('accepts a blob link whose label carries no line number', () => {
+  const root = sourcePage(
+    '[main.js](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L430)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('ignores a label whose digit run is a version, not a tail line pin', () => {
+  // `main.js:0.2.149` ends in `.149`: the tail-anchored pin read finds no
+  // `:digits` at the label's end, so the version is never taken for a line
+  // and compared against the anchor (#3378 review).
+  const root = sourcePage(
+    '[`main.js:0.2.149`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L430)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /label cites/);
+});
+
+test('compares a line RANGE between label and anchor', () => {
+  const root = sourcePage(
+    '[`main.js:434-436`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434-L436) then [`main.js:434-436`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434-435)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /label cites 434-436 but the #L anchor targets 434-435/);
+  assert.doesNotMatch(r.out, /label cites 434-436 but the #L anchor targets 434-436/);
+});
+
+test('rejects a disagreeing label on a legacy-instance blob link', () => {
+  const root = sourcePage(
+    '[`main.js:434`](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L430)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /label cites 434 but the #L anchor targets 430/);
+});
+
+test('checks the agreement after a query string in the blob link', () => {
+  const root = sourcePage(
+    '[`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js?ref_type=heads#L430)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /label cites 434 but the #L anchor targets 430/);
+});
+
+test('ignores a disagreeing label on a fork whose blob URL names another repository', () => {
+  const root = sourcePage(
+    '[`main.js:434`](https://gitlab.com/someone/other/-/blob/main/components/gov-chat-backend/src/host/main.js#L430)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('ignores a disagreeing label written inside a code span', () => {
+  // A link inside backticks is a sample of markup, not a citation — the
+  // same rule the link rewrite applies.
+  const root = sourcePage(
+    'Sample: `[`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L430)`.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /label cites/);
+});
+
 test('resolves backend-relative src paths against the backend root', () => {
   const root = sourcePage('Live `src/host/main.js:440` and dead `src/host/missing.js`.\n');
   const r = run(root, { repoRoot: root });

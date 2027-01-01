@@ -69,7 +69,7 @@ The 12 DS components live in
 (`tag="router-link"`). When the tag is **not** `<button>`, the disabled
 state uses `aria-disabled="true"` instead of the `disabled` attribute
 (disabling an `<a>` would break navigation). See
-[`DsButton.vue:6-7`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-frontend/src/components/ds/Button.vue#L6).
+[`DsButton.vue:6-7`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-frontend/src/components/ds/Button.vue#L6-L7).
 
 ## Dialog patterns
 

@@ -13,6 +13,8 @@ pins:
   - "genie-ai-overlay/core/model_cache.py:46: one attempt per window"
   - "genie-ai-overlay/core/model_cache.py:56: float|None"
   - "genie-ai-overlay/core/model_cache.py:69: _WARNED_MISSING_MODEL"
+  - "genie-ai-overlay/core/model_cache.py:347: def get_model_id"
+  - "genie-ai-overlay/core/model_cache.py:266: def _cached_field"
 ---
 
 > **For backend developers and operators.** The
@@ -87,32 +89,23 @@ from core.model_cache import get_model_id, clear_cache
 ```
 
 `get_model_id(endpoint_url, ttl_seconds=None)` is the main entry
-point. The logic, line by line
-([`model_cache.py:69-105`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/core/model_cache.py#L69)):
+point — a thin wrapper over the shared field accessor
+([`model_cache.py:347`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/core/model_cache.py#L347)):
 
 ```python
 def get_model_id(endpoint_url, ttl_seconds=None):
-    if not endpoint_url:
-        return None
-    now = time.monotonic()
-    ttl = _resolve_ttl(ttl_seconds)            # explicit > env > 60s
-    entry = _cache.get(endpoint_url)
-
-    if entry and (now - entry["ts"]) < ttl:
-        return entry["model_id"]               # cache HIT
-
-    # Cache miss or expired — re-probe.
-    model_id = _probe(endpoint_url)
-    if model_id is not None:
-        _cache[endpoint_url] = {"model_id": model_id, "ts": now}
-        return model_id
-
-    # Probe failed. Return stale value if available (stale > broken).
-    if entry:
-        return entry["model_id"]
-
-    return None                                # never seen before, still failing
+    return _cached_field(endpoint_url, ttl_seconds, "model_id")
 ```
+
+The cache logic lives in `_cached_field`
+([`model_cache.py:266`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/core/model_cache.py#L266)):
+within the TTL it answers from the cache without probing; on expiry it
+re-probes once and refreshes every cached field from the same payload; on
+probe failure it serves the stale cached value when one exists (stale >
+broken), else `None`. The window fields (`max_model_len` and the per-model
+windows map) are additionally negative-cached for `NEGATIVE_CACHE_TTL`
+seconds so an unreachable endpoint costs one probe per window; `model_id`
+consumers keep retrying on every call.
 
 The cache is a process-local dict — not shared across the OPEA services
 or across container restarts. Each service has its own cache; the TTL

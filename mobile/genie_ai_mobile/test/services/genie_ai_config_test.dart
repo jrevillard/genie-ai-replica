@@ -1,9 +1,157 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/services/genie_ai_config.dart';
 
+import '../helpers/debug_print_capture.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  Map<String, dynamic> configWithButtons(dynamic buttons) => {
+    'features': {
+      'chat': {
+        'quickHelp': {'buttons': buttons},
+      },
+    },
+  };
+
+  // Every test runs without a deployment to fetch from: the runtime
+  // fetch is pinned to a deterministic answer per test (null = the
+  // bundled fallback), and the service's statics reset between tests
+  // (a singleton's load-once guard must not leak one test's document
+  // into the next).
+  setUp(() {
+    GenieAiConfig.reset();
+    GenieAiConfig.fetchRuntimeConfig = () async => null;
+  });
+
+  group('validateQuickHelpButtons', () {
+    // The report channel is the app's log surface (debugPrint — the
+    // same channel every other configuration problem surfaces on, the
+    // mobile twin of the web's console.warn).
+    late DebugPrintCapture capture;
+    late List<String> reports;
+
+    setUp(() {
+      capture = captureDebugPrints();
+      reports = capture.messages;
+    });
+
+    tearDown(() => capture.restore());
+
+    test('a string-typed hidden flag is reported, named by the button id', () {
+      validateQuickHelpButtons(
+        configWithButtons([
+          {
+            'id': 'gone',
+            'title': {'en': 'Hidden'},
+            'hidden': 'false',
+          },
+        ]),
+      );
+
+      expect(reports, hasLength(1));
+      expect(reports.single, contains('"gone"'));
+      // The shape (not the truthiness) is the defect: the message names
+      // the type, the value, and the verdict the truthiness reached —
+      // a quoted "false" HIDES the card, the web's own rule.
+      expect(reports.single, contains('String'));
+      expect(reports.single, contains('"false"'));
+      expect(reports.single, contains('truthiness decides (hidden)'));
+    });
+
+    test('a numeric falsy flag is reported with the shown verdict', () {
+      validateQuickHelpButtons(
+        configWithButtons([
+          {
+            'id': 'num',
+            'title': {'en': 'Shown'},
+            'hidden': 0,
+          },
+        ]),
+      );
+
+      expect(reports, hasLength(1));
+      expect(reports.single, contains('"num"'));
+      expect(reports.single, contains('truthiness decides (shown)'));
+    });
+
+    test('a boolean flag is never reported', () {
+      validateQuickHelpButtons(
+        configWithButtons([
+          {
+            'id': 'bool-true',
+            'title': {'en': 'A'},
+            'hidden': true,
+          },
+          {
+            'id': 'bool-false',
+            'title': {'en': 'B'},
+            'hidden': false,
+          },
+        ]),
+      );
+
+      expect(reports, isEmpty);
+    });
+
+    test('an absent or null flag is never reported', () {
+      validateQuickHelpButtons(
+        configWithButtons([
+          {
+            'id': 'no-flag',
+            'title': {'en': 'A'},
+          },
+          {
+            'id': 'null-flag',
+            'title': {'en': 'B'},
+            'hidden': null,
+          },
+        ]),
+      );
+
+      expect(reports, isEmpty);
+    });
+
+    test('an entry without a usable id is reported by its position', () {
+      validateQuickHelpButtons(
+        configWithButtons([
+          {
+            'title': {'en': 'No id'},
+            'hidden': 'false',
+          },
+        ]),
+      );
+
+      expect(reports, hasLength(1));
+      expect(reports.single, contains('#0'));
+      expect(reports.single, contains('truthiness decides (hidden)'));
+    });
+
+    test('a missing or malformed section is a no-op', () {
+      validateQuickHelpButtons(<String, dynamic>{});
+      validateQuickHelpButtons(configWithButtons('not-a-list'));
+      validateQuickHelpButtons(configWithButtons(['a stray string']));
+
+      expect(reports, isEmpty);
+    });
+
+    test('a well-formed entry beside a stray one is still reported', () {
+      // A non-map entry is skipped (the parse's own rule), but a map
+      // entry with a malformed flag reports like any other.
+      validateQuickHelpButtons(
+        configWithButtons([
+          'a stray string',
+          {'id': 'stray', 'hidden': 'false'},
+        ]),
+      );
+
+      expect(reports, hasLength(1));
+      expect(reports.single, contains('"stray"'));
+    });
+  });
 
   group('GenieAiConfig', () {
     group('default values', () {
@@ -13,7 +161,20 @@ void main() {
       });
 
       test('iconPath has correct default', () {
-        expect(GenieAiConfig.iconPath, isNotEmpty);
+        // #1724: the default must name an asset the bundle SHIPS. The
+        // pre-fix default ("images/genie-ai-icon-light.svg") was a bare
+        // path no bundle key can resolve, so a config-load failure (or a
+        // config without app.icon) rendered the errorBuilder glyph
+        // instead of branding on the nav bar and the login screen.
+        expect(GenieAiConfig.iconPath, 'assets/images/genie-ai-icon-light.svg');
+      });
+
+      test('the default iconPath resolves in the bundle', () async {
+        // The default is not merely a non-empty string: the asset key
+        // must LOAD, or the errorBuilder fallback renders on every
+        // config-load failure. Mirrors the web's config-assets test.
+        final data = await rootBundle.load(GenieAiConfig.iconPath);
+        expect(data, isNotNull);
       });
     });
 
@@ -37,12 +198,21 @@ void main() {
         expect(data, isNotNull);
       });
 
-      test('load is idempotent', () async {
+      test('load is idempotent — the fetch runs once', () async {
+        // The load-once guard's cost is a duplicate network fetch at
+        // startup; the pinned fetcher counts its calls so a removed
+        // guard is a RED test, not a same-value re-read.
+        var fetches = 0;
+        GenieAiConfig.fetchRuntimeConfig = () async {
+          fetches += 1;
+          return null; // bundled fallback answers
+        };
         await GenieAiConfig.load();
         final firstTitle = GenieAiConfig.title;
 
         await GenieAiConfig.load();
         expect(GenieAiConfig.title, firstTitle);
+        expect(fetches, 1);
       });
     });
 
@@ -94,6 +264,229 @@ void main() {
         GenieAiConfig.iconPath = 'test/icon.svg';
         expect(GenieAiConfig.iconPath, 'test/icon.svg');
       });
+    });
+
+    group('runtime configuration (#1211)', () {
+      // The report channel, captured like the validator group above.
+      late DebugPrintCapture capture;
+      late List<String> reports;
+
+      setUp(() {
+        capture = captureDebugPrints();
+        reports = capture.messages;
+      });
+
+      tearDown(() => capture.restore());
+
+      test('a served runtime config wins over the bundled copy', () async {
+        GenieAiConfig.fetchRuntimeConfig = () async =>
+            jsonEncode(<String, dynamic>{
+              'app': {
+                'title': 'Served',
+                'icon': {'type': 'file', 'value': '/config/genie-ai-icon.svg'},
+              },
+              'features': {
+                'chat': {
+                  'welcomeMessage': {'en': 'Served welcome'},
+                },
+              },
+            });
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.title, 'Served');
+        // The adopted document is exposed whole: the theme, the welcome
+        // message and the Quick Help section all read from it — the
+        // same one-fetch-per-session model the web runs.
+        expect(
+          GenieAiConfig.config['features']['chat']['welcomeMessage']['en'],
+          'Served welcome',
+        );
+        expect(GenieAiConfig.isLoaded, isTrue);
+      });
+
+      test('a transport failure falls back to the bundled copy', () async {
+        // fetchRuntimeConfig pinned to null by the suite setUp.
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.title, 'GENIE.AI');
+        expect(GenieAiConfig.config['app']['title'], 'GENIE.AI');
+        expect(GenieAiConfig.isLoaded, isTrue);
+      });
+
+      test('a fetch that throws falls back to the bundled copy', () async {
+        GenieAiConfig.fetchRuntimeConfig = () async {
+          throw Exception('network unreachable');
+        };
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.title, 'GENIE.AI');
+        expect(GenieAiConfig.config['app']['title'], 'GENIE.AI');
+      });
+
+      test('a malformed runtime body falls back to the bundled copy', () async {
+        // The web's own rule: a served file that does not decode (a
+        // hand-edit gone wrong) is adopted by NEITHER platform — the
+        // bundled copy answers instead.
+        GenieAiConfig.fetchRuntimeConfig = () async => '{not json';
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.title, 'GENIE.AI');
+        expect(GenieAiConfig.config['app']['title'], 'GENIE.AI');
+      });
+
+      test(
+        'load reports a served document with a malformed hidden flag',
+        () async {
+          // The wiring: the validator runs on the ADOPTED document — the
+          // runtime config a deployment serves is exactly the artifact a
+          // hand-edit can break (#1360's mobile half).
+          GenieAiConfig.fetchRuntimeConfig = () async => jsonEncode(
+            configWithButtons([
+              {
+                'id': 'gone',
+                'title': {'en': 'Hidden'},
+                'hidden': 'false',
+              },
+            ]),
+          );
+
+          await GenieAiConfig.load();
+
+          expect(reports, hasLength(1));
+          expect(reports.single, contains('"gone"'));
+        },
+      );
+
+      test(
+        'a served icon basename resolves under the bundled config dir',
+        () async {
+          // The served value names the deployment's /config/ directory
+          // (the web's own shape). The basename, under the bundled
+          // config-asset directory, is the mobile copy — the same rule
+          // the Quick Help resolver applies to a card icon.
+          GenieAiConfig.fetchRuntimeConfig = () async => jsonEncode(
+            <String, dynamic>{
+              'app': {
+                'title': 'Served',
+                'icon': {'type': 'file', 'value': '/config/genie-ai-icon.svg'},
+              },
+            },
+          );
+
+          await GenieAiConfig.load();
+
+          expect(GenieAiConfig.iconPath, 'assets/config/genie-ai-icon.svg');
+          final data = await rootBundle.load(GenieAiConfig.iconPath);
+          expect(data, isNotNull);
+        },
+      );
+
+      test(
+        'a value naming a bundled asset outside assets/config resolves directly',
+        () async {
+          // The pre-#1724 reading survives: a config may name any
+          // bundled asset by its key (leading slash stripped). The
+          // basename rule is the SECOND reading, for served `/config/`
+          // values — it must not orphan a direct bundled key.
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {
+                  'title': 'Served',
+                  'icon': {
+                    'type': 'file',
+                    'value': '/assets/images/genie_ai_icon.png',
+                  },
+                },
+              });
+
+          await GenieAiConfig.load();
+
+          expect(GenieAiConfig.iconPath, 'assets/images/genie_ai_icon.png');
+          final data = await rootBundle.load(GenieAiConfig.iconPath);
+          expect(data, isNotNull);
+        },
+      );
+
+      test(
+        'a slash-prefixed bundled key wins over its config-dir basename twin',
+        () async {
+          // BOTH spellings exist in the bundle for this icon (the
+          // direct key and its basename twin under assets/config/):
+          // the direct-key reading wins, because it names the file the
+          // config author pointed at. Pins the probe ORDER for
+          // non-served shapes (basename-first is the /config/ shape's
+          // rule only).
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {
+                  'title': 'Served',
+                  'icon': {
+                    'type': 'file',
+                    'value': '/assets/images/genie-ai-icon-light.svg',
+                  },
+                },
+              });
+
+          await GenieAiConfig.load();
+
+          expect(
+            GenieAiConfig.iconPath,
+            'assets/images/genie-ai-icon-light.svg',
+          );
+        },
+      );
+
+      test('a bare relative bundled key resolves directly', () async {
+        // The pre-#1724 reading covers BARE relative keys too (the old
+        // code used the value as-is): the basename rule must not
+        // orphan a config that names a bundled asset without a leading
+        // slash.
+        GenieAiConfig.fetchRuntimeConfig = () async =>
+            jsonEncode(<String, dynamic>{
+              'app': {
+                'title': 'Served',
+                'icon': {
+                  'type': 'file',
+                  'value': 'assets/images/genie_ai_icon.png',
+                },
+              },
+            });
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.iconPath, 'assets/images/genie_ai_icon.png');
+        final data = await rootBundle.load(GenieAiConfig.iconPath);
+        expect(data, isNotNull);
+      });
+
+      test(
+        'a served icon the bundle does not carry falls back to the default',
+        () async {
+          // The web config ships icons the mobile does not bundle
+          // (huduma-icon.svg among them): an unresolvable value must
+          // land on the bundled default, never on a path the errorBuilder
+          // glyph answers (#1724's served-config widening).
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {
+                  'title': 'Served',
+                  'icon': {'type': 'file', 'value': '/config/huduma-icon.svg'},
+                },
+              });
+
+          await GenieAiConfig.load();
+
+          expect(
+            GenieAiConfig.iconPath,
+            'assets/images/genie-ai-icon-light.svg',
+          );
+          final data = await rootBundle.load(GenieAiConfig.iconPath);
+          expect(data, isNotNull);
+        },
+      );
     });
   });
 }

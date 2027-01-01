@@ -1509,7 +1509,7 @@ tier_flags() {
 expect_env_values "the RERANKING_STRATEGY override reaches the lane that reads it" \
   test-genieai-umbrella-retrievalservice RERANKING_STRATEGY threshold \
   -- $(tier_flags) --set retrieval.server.env.RERANKING_STRATEGY=threshold
-#     a3) the reader rows derive from observability.logs.tenantId (#3348):
+#     b) the reader rows derive from observability.logs.tenantId (#3348):
 #        the same override that moves the collector's write headers and
 #        the Grafana datasource moves BOTH readers — the derivation the
 #        static values rows used to pin at "0:0".
@@ -1517,7 +1517,7 @@ expect_env_values "the derived reader rows move with the tenantId override" \
   test-genieai-umbrella-backend VICTORIALOGS_TENANT_ID "42:7" \
   test-genieai-umbrella-documentrepository VICTORIALOGS_TENANT_ID "42:7" \
   -- $(valid_flags) --set observability.logs.tenantId=42:7
-#     a2) the embedding query instruction is one key (#2451): the
+#     c) the embedding query instruction is one key (#2451): the
 #        retrieval service the agent reads through renders
 #        opea.models.embedding.queryInstructions, the same key the
 #        compose lane's EMBEDDING_QUERY_INSTRUCTIONS row tunes;

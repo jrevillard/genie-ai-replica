@@ -236,7 +236,9 @@ so the `int` conversion only ever sees a regex-passed ≤10-digit string.
 
 The render fails BY NAME on any of these, wherever the value is
 consumed — including renders where the collector CR is skipped (no
-operator CRD) but the Grafana datasource still queries.
+operator CRD) but the Grafana datasource still queries. The helm error
+reports whichever consumer's include ran first (any of the four files);
+the knob name in the message is the stable identifier, not the file.
 */}}
 {{- define "genieai-umbrella.vlTenantParts" -}}
 {{- $obs := .Values.observability | default dict -}}

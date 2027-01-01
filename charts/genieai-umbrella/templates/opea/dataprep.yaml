@@ -19,10 +19,6 @@
   default and the Python fallback wins), and emits the operator
   override via `| quote` so a multi-line prompt stays a single valid
   YAML scalar.
-
-  The guardrail is not rendered by this chart; `GUARDRAIL_URL` carries
-  the image default (`http://guardrail:9090/v1/guardrails`) and the
-  service tolerates an unreachable guardrail.
 */}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaDataprep := $opea.dataprep | default dict -}}
@@ -52,7 +48,6 @@ Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
 {{- $tuningEnv := list
     (dict "name" "DATAPREP_COMPONENT_NAME" "value" ($opeaDataprep.dataprepComponentName | default "GENIE_DATAPREP_ARANGODB" | toString))
     (dict "name" "DATAPREP_INGEST_CONCURRENCY" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepIngestConcurrency "default" "1")))
-    (dict "name" "VLLM_MAX_MODEL_LEN" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepVllmMaxModelLen "default" "65536")))
     (dict "name" "DATAPREP_MAX_MODEL_LEN" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepMaxModelLen "default" "0")))
     (dict "name" "DATAPREP_EMBED_MAX_INPUT_LENGTH" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepEmbedMaxInputLength "default" "0")))
     (dict "name" "DATAPREP_RECOVERY_MAX_ATTEMPTS" "value" "30")
@@ -88,10 +83,8 @@ Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
     (dict "name" "CONTEXTUAL_LABEL_RAW" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaDataprep.contextualLabelRaw "default" true)))
     (dict "name" "VLLM_MODEL_ID" "value" ($opeaModelsLlm.modelId | default "ibm-granite/granite-4.1-8b" | toString))
     (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
-    (dict "name" "GPU_NODE_HOST" "value" (include "genieai-umbrella.opeaGpuHostname" .))
     (dict "name" "TEI_EMBEDDING_ENDPOINT" "value" $embeddingEndpoint)
     (dict "name" "DOCLING_DEVICE" "value" ($opeaDataprep.doclingDevice | default "cuda" | toString))
-    (dict "name" "GUARDRAIL_URL" "value" ($opeaDataprep.guardrailUrl | default "http://guardrail:9090/v1/guardrails" | toString))
     (dict "name" "DOCUMENT_REPOSITORY_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "document-repository" "port" 80)))
     (dict "name" "BACKEND_SERVICE_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "backend" "port" 80)))
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))

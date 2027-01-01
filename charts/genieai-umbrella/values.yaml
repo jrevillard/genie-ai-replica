@@ -1873,7 +1873,6 @@ opea:
     arangoGraphName: "GRAPH"              # ARANGO_GRAPH_NAME
     dataprepMaxConcurrentBatches: "20"    # DATAPREP_MAX_CONCURRENT_BATCHES
     dataprepIngestConcurrency: "1"        # DATAPREP_INGEST_CONCURRENCY (per-file ingest workers)
-    dataprepVllmMaxModelLen: "65536"      # VLLM_MAX_MODEL_LEN (the window the doc-budget derivation reads)
     # The serving-model window, STATED by the operator (0/unset = discover
     # it from the endpoint's /v1/models — what dataprep does). The only
     # lever on a strict OpenAI-compatible provider whose /v1/models carries
@@ -1914,7 +1913,7 @@ opea:
     contentExtractionMethod: "docling"    # CONTENT_EXTRACTION_METHOD
     doclingDevice: "cuda"                 # DOCLING_DEVICE
     dataprepContextualModel: ""           # DATAPREP_CONTEXTUAL_MODEL; empty = reuse the chat LLM
-    dataprepContextualDocBudget: "0"      # DATAPREP_CONTEXTUAL_DOC_BUDGET (0 = derive from VLLM_MAX_MODEL_LEN)
+    dataprepContextualDocBudget: "0"      # DATAPREP_CONTEXTUAL_DOC_BUDGET (0 = derive from the served window dataprep discovers from VLLM_ENDPOINT, #1182)
     dataprepContextualDocBudgetDocLevel: "100000"  # DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL
     dataprepContextualMaxTokens: "512"    # DATAPREP_CONTEXTUAL_MAX_TOKENS
     contextualStrategy: "per_chunk"       # CONTEXTUAL_STRATEGY: per_chunk | doc_level
@@ -1923,7 +1922,6 @@ opea:
     kcDataprepClientId: "dataprep-service-client"  # KC_DATAPREP_CLIENT_ID
     kcRealm: ""                           # KC_REALM; empty = follow data.keycloak.realm
     keycloakSslSkipVerify: "0"            # KEYCLOAK_SSL_SKIP_VERIFY (env string: "0"/"1")
-    guardrailUrl: "http://guardrail:9090/v1/guardrails"  # GUARDRAIL_URL (guardrail tier is disabled)
     logLevel: "info"                      # LOG_LEVEL
     # Boolean knobs the template exports as env strings (typed by the
     # bools gate — see the chatqna note).

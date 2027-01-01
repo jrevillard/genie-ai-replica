@@ -27,11 +27,9 @@ const { createRepoConversionOps } = require('./repo-conversion-ops');
 const COLLECTION = 'okf_repositories';
 
 function createProducerDocumentsStore({ getDb }) {
-  const {
-    patchConversionReturningOld,
-    upsertSourceDocuments,
-    fetchDuplicateContentRow
-  } = createRepoConversionOps({ getDb });
+  const { patchConversionReturningOld, upsertSourceDocuments, fetchDuplicateContentRow } = createRepoConversionOps({
+    getDb
+  });
 
   async function closeConversionIfOwned(repoId, startedAt, patch, restore, now) {
     const db = await getDb();

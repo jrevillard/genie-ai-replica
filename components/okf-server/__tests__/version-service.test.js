@@ -429,11 +429,7 @@ describe('versionService.mintVersion — review fixes (2026-08-17)', () => {
   // proven alive, whichever writer wrote it.
   test.each([
     ['a live CRAWL record (fresh lease)', { status: 'adding', bytes_done: 10, pages_done: 2 }, true],
-    [
-      'a live crawl record whose lease write never landed',
-      { status: 'adding', bytes_done: 10, pages_done: 2 },
-      false
-    ]
+    ['a live crawl record whose lease write never landed', { status: 'adding', bytes_done: 10, pages_done: 2 }, false]
   ])('D1: %s — defers only when its lease proves the holder alive', async (_label, conversion, leased) => {
     seedRepo({
       version: 2,

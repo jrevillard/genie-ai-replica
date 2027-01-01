@@ -88,8 +88,7 @@ const ledgerTrunc = (v) => (typeof v === 'string' && v.length > LEDGER_TEXT_CAP 
  *   window (the mint's in-flight signal, issue #1731).
  */
 function createVersionService(deps) {
-  const { store, logger, withSpan, audit, conceptMeta, backingFiles, recordOp, nowIso, fingerprintOf, runLease } =
-    deps;
+  const { store, logger, withSpan, audit, conceptMeta, backingFiles, recordOp, nowIso, fingerprintOf, runLease } = deps;
   assertPort(store, 'version-store', PORT_MEMBERS);
 
   /** The fingerprint of the concepts as they stand RIGHT NOW (live meta rows). */

@@ -582,7 +582,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
         return { all: async () => (dupRow ? [dupRow] : []) };
       }
       if (t.includes('RETURN OLD.conversion')) {
-        return { all: async () => (returnOld || []) };
+        return { all: async () => returnOld || [] };
       }
       if (upsertError && t.includes('APPEND(kept, @docs)')) {
         throw upsertError;
@@ -610,9 +610,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     await startJob();
     await waitForTerminal();
 
-    const upserts = mockDb.query.mock.calls.filter(
-      ([t]) => typeof t === 'string' && t.includes('APPEND(kept, @docs)')
-    );
+    const upserts = mockDb.query.mock.calls.filter(([t]) => typeof t === 'string' && t.includes('APPEND(kept, @docs)'));
     expect(upserts.length).toBe(1);
     const bind = upserts[0][1];
     expect(bind.docs).toHaveLength(1);
@@ -635,7 +633,9 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // Before this fix the crawl path never ASKED: a document corpus and a
     // crawled corpus could hold the same content. The gate is the documents
     // path's own query — the refusal mirrors its message and code.
-    const restore = installGate({ dupRow: { repo_id: 'r-other', name: 'Other Repo', dupFiles: [{ file_id: 'x', file_name: 'dup.md' }] } });
+    const restore = installGate({
+      dupRow: { repo_id: 'r-other', name: 'Other Repo', dupFiles: [{ file_id: 'x', file_name: 'dup.md' }] }
+    });
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
       data: { file: { file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' } }

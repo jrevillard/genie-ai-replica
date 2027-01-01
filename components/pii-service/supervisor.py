@@ -87,9 +87,9 @@ def read_cgroup_memory_limit(v2_path: str = V2_MEMORY_MAX, v1_path: str = V1_MEM
 def read_oom_kill_count(v2_path: str = V2_MEMORY_EVENTS, v1_path: str = V1_MEMORY_EVENTS) -> int:
     """The cgroup's cumulative `oom_kill` counter, 0 when absent/unreadable.
 
-    Read around a death window: a positive delta over that window means the
-    kernel OOM-killed something in this cgroup. Cumulative, so the absolute
-    value says nothing — only the delta around the death does.
+    Read once per supervisor tick (the end-of-tick snapshot) and once more
+    when a tick carries a reaped death. Cumulative, so the absolute value
+    says nothing — only the delta against the previous snapshot does.
     """
     for path in (v2_path, v1_path):
         try:
@@ -181,9 +181,16 @@ def instrumented_keep_subprocess_alive(self) -> None:
     start_times = getattr(self, "_pii_start_times", None)
     if start_times is None:
         start_times = self._pii_start_times = {}
-    if dying:
+    # Our 0.1 s ping can time out on a busy-but-alive worker the stock
+    # method's own 5 s ping then finds alive (it never reaped it, so its
+    # exitcode is still None). Reporting it would fabricate a death line AND
+    # reset the slot's elapsed clock — exactly under the load this shim
+    # watches. Only a reaped child (exitcode set by the stock kill+join) is
+    # a death.
+    dead = [process for process in dying if process.process.exitcode is not None]
+    if dead:
         current = read_oom_kill_count()
-        for process in dying:
+        for process in dead:
             _report_child_death(process, baseline, current, start_times, now)
             # Drop the dead slot's start stamp so a respawned (or pid-reused)
             # process is timed from its own start, not its predecessor's.

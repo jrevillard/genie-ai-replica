@@ -179,8 +179,10 @@ def patch_original(monkeypatch):
 def oom_counter(monkeypatch):
     """read_oom_kill_count returning queued values, one per read.
 
-    A dying tick reads twice (the death's current reading, then the
-    end-of-tick snapshot); a quiet tick reads once (the snapshot only).
+    A tick with a reaped death reads twice (the death's current reading,
+    then the end-of-tick snapshot); a quiet tick — or one whose only
+    "deaths" turned out to be false positives the stock method kept alive —
+    reads once (the snapshot only).
     """
 
     def _queue(values):
@@ -329,6 +331,53 @@ def test_wrapper_lazy_initializes_start_times(caplog, patch_original, oom_counte
     # Created on first use; the dead slot stays popped and the respawn is
     # stamped from its own (new) start.
     assert set(mp._pii_start_times) == {61}
+
+
+def test_wrapper_skips_false_positive_when_stock_keeps_the_worker_alive(
+    caplog, patch_original, oom_counter, install_baseline
+):
+    """Our 0.1 s ping can time out on a busy-but-alive worker the stock
+    method's 5 s ping then finds alive (never reaped: exitcode stays None).
+    No death line may be fabricated and the slot's elapsed clock must NOT
+    reset — the false positive fires exactly under the load the shim
+    watches."""
+    patch_original(lambda mp: None)  # the stock method keeps the worker
+    install_baseline(4)
+    oom_counter([4])  # snapshot read only: no death => no current reading
+    started = time.monotonic() - 55
+    mp = FakeMultiprocess([FakeSupervisorProcess(70, alive=False, exitcode=None)], start_times={70: started})
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        supervisor.instrumented_keep_subprocess_alive(mp)
+
+    assert "pii child death" not in caplog.text
+    assert mp._pii_start_times[70] == started  # the elapsed clock survived
+
+
+def test_wrapper_shared_window_two_deaths_one_tick(caplog, patch_original, oom_counter, install_baseline):
+    """Two workers reaped in the same tick share one window (and one delta)
+    — documented contract, pinned so a per-death split cannot creep in
+    silently."""
+
+    def respawn_both(mp):
+        mp.processes[0] = FakeSupervisorProcess(13, alive=True)
+        mp.processes[1] = FakeSupervisorProcess(14, alive=True)
+
+    patch_original(respawn_both)
+    install_baseline(2)
+    oom_counter([5, 5])  # current 5, snapshot 5: +3 over the window
+    mp = FakeMultiprocess(
+        [
+            FakeSupervisorProcess(10, alive=False, exitcode=-9),
+            FakeSupervisorProcess(11, alive=False, exitcode=-9),
+        ]
+    )
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        supervisor.instrumented_keep_subprocess_alive(mp)
+
+    deaths = [line for line in caplog.text.splitlines() if "pii child death" in line]
+    assert len(deaths) == 2
+    assert all("pid=10" in line or "pid=11" in line for line in deaths)
+    assert all("oom_delta(window)=+3" in line for line in deaths)
 
 
 def test_wrapper_requires_install():

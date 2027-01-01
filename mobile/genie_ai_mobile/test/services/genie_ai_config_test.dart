@@ -46,6 +46,12 @@ void main() {
     });
   }
 
+  /// The gate-refusal matcher, written once: the validator must throw a
+  /// FormatException whose message carries [fragment].
+  Matcher throwsRefusalWith(Matcher fragment) => throwsA(
+    isA<FormatException>().having((e) => e.message, 'message', fragment),
+  );
+
   group('validateQuickHelpButtons', () {
     // The report channel is the app's log surface (debugPrint — the
     // same channel every other configuration problem surfaces on, the
@@ -157,13 +163,7 @@ void main() {
       for (final config in [idLess, blank, nonString]) {
         expect(
           () => validateQuickHelpButtons(config),
-          throwsA(
-            isA<FormatException>().having(
-              (e) => e.message,
-              'message',
-              contains('has no valid "id"'),
-            ),
-          ),
+          throwsRefusalWith(contains('has no valid "id"')),
           reason: 'the id rules refuse the load before any report',
         );
       }
@@ -177,26 +177,14 @@ void main() {
             {'id': 'civil'},
           ]),
         ),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('duplicates the id "civil" of button #0'),
-          ),
-        ),
+        throwsRefusalWith(contains('duplicates the id "civil" of button #0')),
       );
     });
 
     test('a non-list buttons block refuses the load, like the web gate', () {
       expect(
         () => validateQuickHelpButtons(configWithButtons('not-a-list')),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('must be an array of buttons'),
-          ),
-        ),
+        throwsRefusalWith(contains('must be an array of buttons')),
       );
     });
 
@@ -206,13 +194,7 @@ void main() {
       // rule could ever see it.
       expect(
         () => validateQuickHelpButtons(configWithButtons(['a stray string'])),
-        throwsA(
-          isA<FormatException>().having(
-            (e) => e.message,
-            'message',
-            contains('has no valid "id"'),
-          ),
-        ),
+        throwsRefusalWith(contains('has no valid "id"')),
       );
     });
 

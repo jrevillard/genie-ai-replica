@@ -47,6 +47,16 @@ const shippedFiles = (source) =>
 // tests share.
 const buttonsOf = (cfg) => cfg?.features?.chat?.quickHelp?.buttons || [];
 
+// The buttons' schema block of one served document — the descent both
+// schema tests share.
+const buttonsItemsOf = (cfg) =>
+  cfg?.properties?.features?.properties?.chat?.properties?.quickHelp?.properties?.buttons?.items;
+
+// The WEB source, by LABEL: a source inserted at 0 or a reorder must
+// not silently walk the wrong platform's files. Truthiness asserted at
+// the call site.
+const webSource = () => SOURCES.find((s) => s.label.startsWith('web'));
+
 const assertFileHonoursContract = (dir, name) => {
   try {
     validateQuickHelpButtons(readJson(path.join(dir, name)));
@@ -120,7 +130,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
   it('web: the just-chat entry is the composer, and the schema declares the placement enum', () => {
     // By LABEL, not by index: a source inserted at 0 or a reorder must
     // not silently walk the wrong platform's files.
-    const source = SOURCES.find((s) => s.label.startsWith('web'));
+    const source = webSource();
     expect(source).toBeTruthy();
 
     // One assertion per clause across the whole source, with the
@@ -144,9 +154,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
         wrongPlacement.push(`${name} = ${JSON.stringify(justChat.placement)}`);
       }
 
-      const placementSchema =
-        cfg?.properties?.features?.properties?.chat?.properties?.quickHelp?.properties?.buttons?.items?.properties
-          ?.placement;
+      const placementSchema = buttonsItemsOf(cfg)?.properties?.placement;
       if (!placementSchema) {
         missingSchema.push(name);
       } else if (
@@ -181,7 +189,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
     (_label, source) => {
       for (const name of shippedFiles(source)) {
         const cfg = readJson(path.join(source.dir, name));
-        const items = cfg?.properties?.features?.properties?.chat?.properties?.quickHelp?.properties?.buttons?.items;
+        const items = buttonsItemsOf(cfg);
         expect(Array.isArray(items?.required)).toBe(true);
         expect(items.required).not.toContain('title');
       }
@@ -195,7 +203,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
   // schema block is inert metadata the mobile never compiles — so the
   // schema-verdict assertion would test nothing there.
   it('web: a title-less button still validates — the runtime gate owns the failure', () => {
-    const source = SOURCES.find((s) => s.label.startsWith('web'));
+    const source = webSource();
     expect(source).toBeTruthy();
     for (const name of shippedFiles(source)) {
       const cfg = readJson(path.join(source.dir, name));

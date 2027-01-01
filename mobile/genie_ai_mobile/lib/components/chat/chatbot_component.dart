@@ -676,21 +676,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // CACHED parse instead of re-reading the source — the same rule
       // the web states for its own re-resolve. A failed first load
       // caches nothing, so its retry re-reads.
-      final Map<String, dynamic> config =
-          _cachedConfig ??
-          (GenieAiConfig.isLoaded
-              ? GenieAiConfig.config
-              // The not-adopted fallback reads the bundled asset RAW —
-              // outside the load gate's authority (the gate lives in
-              // GenieAiConfig._adopt, #3383): a bundled asset whose Quick
-              // Help ids break the contract would parse and render here
-              // ungated. The build-time contract tests (the web's
-              // config-quickhelp-contract walk AND this app's
-              // quick_help_config_contract_test) refuse such an asset at
-              // build time, so no shipped bundle carries one.
-              : jsonDecode(
-                  await rootBundle.loadString(GenieAiConfig.bundledConfigAsset),
-                ));
+      Map<String, dynamic> config;
+      if (_cachedConfig != null) {
+        config = _cachedConfig!;
+      } else if (GenieAiConfig.isLoaded) {
+        config = GenieAiConfig.config;
+      } else {
+        // The not-adopted fallback reads the bundled asset RAW — outside
+        // the load gate's authority (the gate lives in
+        // GenieAiConfig._adopt, #3383). Gate it HERE: the runtime must
+        // not render, through this second read path, the very document
+        // the gate just refused. The throw lands in the catch below as
+        // a failed load (a retry on the next dependency change) — never
+        // ungated cards.
+        config = jsonDecode(
+          await rootBundle.loadString(GenieAiConfig.bundledConfigAsset),
+        );
+        validateQuickHelpButtons(config);
+      }
       // A setState after dispose is a FlutterError in debug and E2E runs
       // — the same guard the other async loaders carry. A locale switch
       // can start this load and unmount the screen before it lands.

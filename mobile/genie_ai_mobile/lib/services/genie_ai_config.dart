@@ -47,11 +47,13 @@ void validateQuickHelpButtons(Map<String, dynamic> config) {
   }
   final seen = <String, int>{};
   for (var index = 0; index < buttons.length; index++) {
-    final button = buttons[index];
     // The web's gate reads `button?.id` on EVERY entry: a non-map entry
     // carries no id and refuses the document here, before the parse's
-    // own skip rule could ever see it.
-    final rawId = button is Map<String, dynamic> ? button['id'] : null;
+    // own skip rule could ever see it. configMapOf is the ONE container
+    // guard every config read uses — a non-map entry degrades to the
+    // empty map, whose 'id' is null.
+    final button = configMapOf(buttons[index]);
+    final rawId = button['id'];
     if (rawId is! String || rawId.trim().isEmpty) {
       throw FormatException(
         'genie-ai-config.json: Quick Help button #$index has no valid "id" '

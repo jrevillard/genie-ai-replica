@@ -379,13 +379,17 @@ void main() {
     },
   );
 
-  testWidgets('a rebuild during the in-flight resolution does not refetch', (
+  testWidgets('a rebuild during either in-flight window does not refetch', (
     tester,
   ) async {
-    // The requested-set guard is the I2 fix: hold the card future pending
-    // across rebuilds and the fetch count must stay at one.
-    final held = fake.holdCard('svc');
+    // The requested-set guard holds TWO windows: the repository RESOLUTION
+    // leg (keyed by the row's raw identity) and the card FETCH leg (keyed
+    // by the resolved identity the graft shifts the row to). Both are held
+    // pending and rebuilt through explicitly — the fake's resolve is
+    // otherwise instant, and a green run could not discriminate the two
+    // guards.
     fake.repoByConcept['svc'] = 'repo-9';
+    final heldResolve = fake.holdResolve('svc');
     final doc = {
       'source': 'okf-concept',
       'concept_id': 'svc',
@@ -393,16 +397,34 @@ void main() {
     };
     await pumpSidebar(tester, documents: [doc]);
     await tester.pump(const Duration(milliseconds: 50));
-    expect(fake.cardCalls, 1);
 
-    // Rebuilds during the window (FAQ translation setStates fire here in
-    // production) re-run _sourcesFor — the guard fires nothing.
+    // Window 1: the resolve leg pending. FORCED rebuilds (production gets
+    // them from the FAQ block's setStates; here they are deterministic)
+    // re-run _sourcesFor — the raw-identity key must hold.
+    final sidebarElement = tester.element(find.byType(RightSidebarComponent));
     for (var i = 0; i < 3; i++) {
+      sidebarElement.markNeedsBuild();
       await tester.pump(const Duration(milliseconds: 50));
     }
-    expect(fake.cardCalls, 1, reason: 'the in-flight guard held');
+    expect(fake.cardCalls, 0, reason: 'the resolve-leg window held');
+    expect(fake.resolveCalls, 1, reason: 'the resolution fired once');
 
-    held.complete(
+    // Resolve answers; the card fetch registers BEFORE the resolver's
+    // microtask reaches it (hold-then-complete, never the reverse).
+    final heldCard = fake.holdCard('svc');
+    heldResolve.complete('repo-9');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fake.cardCalls, 1);
+
+    // Window 2: the card fetch pending, the row grafted to repo-9 — the
+    // resolved-identity key must hold.
+    for (var i = 0; i < 3; i++) {
+      sidebarElement.markNeedsBuild();
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(fake.cardCalls, 1, reason: 'the fetch-leg window held');
+
+    heldCard.complete(
       ConceptCard(
         repoId: 'repo-9',
         conceptId: 'svc',

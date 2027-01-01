@@ -784,6 +784,7 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
     // rebuild during the fetch window re-fires nothing (one fetch per
     // concept identity).
     if (_originSourcesRequested.contains(conceptRef.openKey)) return null;
+    _originSourcesRequested.add(conceptRef.openKey);
     _resolveOriginSources(doc, conceptRef);
     return null;
   }
@@ -802,7 +803,6 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
     OkfConceptRef conceptRef,
   ) async {
     final conceptId = conceptRef.conceptId;
-    _originSourcesRequested.add(conceptId);
     List<Map<String, dynamic>> sources = const [];
     try {
       final repository = ref.read(conceptBrowserRepositoryProvider);
@@ -815,6 +815,10 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
         try {
           doc['repo_id'] = repoId;
         } catch (_) {}
+        // The graft shifts the row's identity ('/svc' -> 'repo-9/svc'): a
+        // rebuild re-derives the ref from the grafted doc, so the resolved
+        // key must be held too or the mid-window leg refetches.
+        _originSourcesRequested.add('$repoId/$conceptId');
         final card = await repository.fetchCard(repoId, conceptId);
         sources = [
           for (final s in card.sources)
@@ -848,9 +852,9 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
       );
     }
     if (!mounted) return;
-    // A failure caches under the ROW's own identity key: a repo-carrying
-    // row re-reads it (absent rows, no refire); a repo-less row's failure
-    // is held by the requested-set instead.
+    // A failure caches the empty list under the row's OWN identity key —
+    // the same key the lookup reads — so the next render hits the cache
+    // (absent rows, no refire) whether or not the row carried a repo.
     setState(() => _originSourcesByConcept[conceptRef.openKey] = sources);
   }
 

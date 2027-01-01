@@ -1215,9 +1215,6 @@ services:
       # default here and in Compose); a deployment whose GPU node serves
       # a self-signed certificate sets 0, exactly as Compose does.
       NODE_TLS_REJECT_UNAUTHORIZED: "1"
-      # VictoriaLogs tenancy and query budget for the admin log views.
-      VICTORIALOGS_TENANT_ID: "0:0"
-      VL_QUERY_TIMEOUT_MS: "30000"
     secrets: []
     pvc:
       enabled: true                     # rendered as PVC by the doc-repo template

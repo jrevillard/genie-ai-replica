@@ -159,6 +159,16 @@ describe('the canonical form of a lease-bearing clause set', () => {
       '(d.a == 1 ? true : false) && d.x == 1'
     );
   });
+  test('a ternary operand in redundant parentheses states the same form (#2785)', () => {
+    // The ternary binds looser than `&&`, so the parentheses around its
+    // condition carry no meaning: both spellings state one predicate.
+    expect(canonicalClauseSet('FILTER (d.a && d.b) ? d.c : d.d')).toBe(
+      canonicalClauseSet('FILTER d.a && d.b ? d.c : d.d')
+    );
+    expect(canonicalClauseSet('FILTER (d.a && d.b) ? d.c : d.d')).toBe('(d.a && d.b ? d.c : d.d)');
+    expect(canonicalClauseSet('FILTER d.a ? (d.b) : d.c')).toBe(canonicalClauseSet('FILTER d.a ? d.b : d.c'));
+  });
+
   test('a ? inside a regex literal is not a ternary', () => {
     expect(wholeFilter('FILTER d.name =~ /a?b/ && d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 && d.name =~ /a?b/'));
     expect(wholeFilter('FILTER d.name =~ /a?b/ || d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 || d.name =~ /a?b/'));
@@ -181,6 +191,26 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate('FILTER r.`x\\`y` == 1 && d.liveness == null', 'd.liveness')).not.toBe(null);
     // A name with an escaped backtick does not swallow the literal after it.
     expect(canonicalClauseSet('FILTER d.`x\\`y` == "q"')).toBe(canonicalClauseSet("FILTER d.`x\\`y` == 'q'"));
+  });
+
+  test('a same-named attribute of another path does not name a qualified field (#2788)', () => {
+    // `x.d.liveness` reads the attribute `d.liveness` of `x` — not the
+    // variable `d`'s field. The token before the field's first dot is not
+    // the field's own variable, so the clause does not name the field.
+    expect(leasePredicate('FILTER x.d.liveness == null', 'd.liveness')).toBe(null);
+    expect(leasePredicate('FILTER x.d.liveness == null && d.liveness == null', 'd.liveness')).toBe(
+      'd.liveness == null'
+    );
+    // A bare field is attribute-relative: any variable's attribute of that
+    // name still names it.
+    expect(leasePredicate('FILTER x.liveness == null', 'liveness')).not.toBe(null);
+  });
+
+  test('a backtick name is compared as the identifier it spells (#2788)', () => {
+    // The quoted name is literal: ` d.liveness ` (with spaces) is a
+    // DIFFERENT identifier from `d.liveness`, not a spelling of it.
+    expect(leasePredicate('FILTER r.` d.liveness ` == null', 'd.liveness')).toBe(null);
+    expect(leasePredicate('FILTER r.`d.liveness` == null', 'd.liveness')).not.toBe(null);
   });
 
   test('a literal compares by its value, not by the quote style it is spelled with', () => {

@@ -84,8 +84,9 @@ fetchRepositoryFile({
       // exactly these two) — the unavailable notice.
       _notice(context, tr('chatbot.sourceUnavailable'));
     } else if (response.statusCode == 401) {
-      // Bare-client fallback only (the header explains): an interceptor
-      // client reaches the AuthException catch instead.
+      // Bare-client or tokenless-interceptor fallback (the header
+      // explains): a token-holding interceptor client reaches the
+      // AuthException catch instead.
       _notice(context, tr('auth.sessionExpired'));
     } else {
       _notice(context, tr('sidebar.documentOpenError'));

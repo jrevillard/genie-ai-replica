@@ -109,13 +109,13 @@ See [Remote GPU Node](#remote-gpu-node) for the remote GPU wiring.
 On the **manager node**:
 
 ```bash
-docker swarm init --advertise-addr <manager-ip>
+docker swarm init --advertise-addr 192.0.2.10
 ```
 
 The output includes a join token. On each **worker**:
 
 ```bash
-docker swarm join --token <token> <manager-ip>:2377
+docker swarm join --token SWMTKN-1-change-me-join-token 192.0.2.10:2377
 ```
 
 Verify the cluster from the manager:
@@ -131,14 +131,14 @@ Apply labels to the appropriate nodes:
 ```bash
 # Gateway node (nginx, kong, kong-migrations, kong-config, postgres, postgres-init,
 # keycloak, keycloak-config, certbot — all share `node.labels.gateway == true`)
-docker node update --label-add gateway=true <gateway-node>
+docker node update --label-add gateway=true gateway-node
 
 # GENIE.AI app node (frontend, backend, db-migrations, document-repository,
 # arango-vector-db, redis-cache, clamav + observability services)
-docker node update --label-add genieai=true <genieai-node>
+docker node update --label-add genieai=true genieai-node
 
 # GPU node (vLLM, TEI, dataprep, …)
-docker node update --label-add gpu=true <gpu-node>
+docker node update --label-add gpu=true gpu-node
 ```
 
 `otel-collector` has **no placement constraint** (it runs in `mode: global` on
@@ -321,29 +321,29 @@ Set **all required secrets** — see `env` Section 1 (DB + cache), Section 2 (SM
 
 ```bash
 # Section 1 — Secrets (REQUIRED)
-ARANGO_PASSWORD=<strong-password>
-TRANSLATION_CACHE_PASSWORD=<strong-password>
-POSTGRES_PASSWORD=<strong-password>
-KONG_DB_PASSWORD=<strong-password>
+ARANGO_PASSWORD=change-me-strong-password
+TRANSLATION_CACHE_PASSWORD=change-me-strong-password
+POSTGRES_PASSWORD=change-me-strong-password
+KONG_DB_PASSWORD=change-me-strong-password
 
 # Section 2 — Email Configuration (REQUIRED for user verification / password reset)
 EMAIL_HOST=smtp.example.com
 EMAIL_PORT=587
 # EMAIL_SECURE=false
 EMAIL_USER=your@email.com
-EMAIL_PASSWORD=<smtp-password>
+EMAIL_PASSWORD=change-me-smtp-password
 EMAIL_FROM=noreply@example.com
 
 # Section 3 — External API keys
-HUGGING_FACE_HUB_TOKEN=<hf-token>
+HUGGING_FACE_HUB_TOKEN=your-huggingface-token
 
 # Section 9 — Keycloak / GENIE realm (REQUIRED)
-KEYCLOAK_DB_PASSWORD=<strong-password>
-KEYCLOAK_ADMIN_PASSWORD=<strong-password>
-KEYCLOAK_CLIENT_SECRET=<strong-random-string>
-KEYCLOAK_PROXY_CLIENT_SECRET=<strong-random-string>
-KC_DATAPREP_CLIENT_SECRET=<strong-random-string>
-GENIE_ADMIN_PASSWORD=<strong-password>
+KEYCLOAK_DB_PASSWORD=change-me-strong-password
+KEYCLOAK_ADMIN_PASSWORD=change-me-strong-password
+KEYCLOAK_CLIENT_SECRET=change-me-long-random-string
+KEYCLOAK_PROXY_CLIENT_SECRET=change-me-long-random-string
+KC_DATAPREP_CLIENT_SECRET=change-me-long-random-string
+GENIE_ADMIN_PASSWORD=change-me-strong-password
 GENIE_ADMIN_EMAIL=admin@example.com
 ```
 
@@ -378,9 +378,9 @@ To enable the observability stack:
 ```bash
 ENABLE_OBSERVABILITY=1
 GRAFANA_ADMIN_USER=admin
-GRAFANA_ADMIN_PASSWORD=<strong-password>
+GRAFANA_ADMIN_PASSWORD=change-me-strong-password
 KC_GRAFANA_CLIENT_ID=grafana
-KC_GRAFANA_CLIENT_SECRET=<strong-secret>
+KC_GRAFANA_CLIENT_SECRET=change-me-long-random-string
 ```
 
 **Note:** `ENABLE_OBSERVABILITY` must be `0` or `1`, not `true` / `false`.
@@ -740,8 +740,8 @@ Key points:
 ### Service keeps restarting
 
 ```bash
-docker service ps genieai_<service-name> --no-trunc
-docker service logs genieai_<service-name> --tail 50
+docker service ps genieai_backend --no-trunc
+docker service logs genieai_backend --tail 50
 ```
 
 Common causes:
@@ -754,7 +754,7 @@ Common causes:
 ### GPU services not scheduling
 
 ```bash
-docker node inspect <gpu-node> --format '{{.Spec.Labels}}'
+docker node inspect gpu-node --format '{{.Spec.Labels}}'
 docker run --rm --gpus all nvidia/cuda:12.0-base nvidia-smi
 ```
 
@@ -839,9 +839,9 @@ flowchart LR
 Set in the **app node's** `.env` (Section 14):
 
 ```bash
-GPU_NODE_HOST=<gpu-node-host>       # GPU node IP or hostname
+GPU_NODE_HOST=gpu.example.com       # GPU node IP or hostname
 GPU_MODEL_REPLICAS=0                # Skip local GPU containers
-VLLM_API_KEY=<your-api-key>         # API key from GPU node admin (Authorization: Bearer)
+VLLM_API_KEY=change-me-gpu-api-key         # API key from GPU node admin (Authorization: Bearer)
 MODEL_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
 ```
 

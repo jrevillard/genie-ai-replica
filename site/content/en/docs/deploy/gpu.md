@@ -580,7 +580,7 @@ pods need:
 
 ```bash
 # the NVIDIA device plugin must be installed on the cluster
-kubectl label node <gpu-node> gpu=true
+kubectl label node gpu-node gpu=true
 ```
 
 If your cluster uses the NVIDIA GPU Feature Discovery labels instead

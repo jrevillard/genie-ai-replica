@@ -471,7 +471,7 @@ curl -sI http://localhost:3001/health
 
 **ClamAV operational note:** the container shells out to `clamdscan` via
 `clamav-node.sh`. After every image rebuild, verify with
-`docker exec <doc-repo> clamdscan --version` — `clamav-daemon` must be
+`docker compose exec document-repository clamdscan --version` — `clamav-daemon` must be
 installed at runtime.
 
 ---
@@ -889,7 +889,7 @@ lsof -i :3000
 sudo lsof -i :3000            # If lsof returns no PID, the port may be
                               # held by a system process — try sudo or
                               # `fuser 3000/tcp`
-kill -9 <PID>
+kill -9 $(lsof -t -i :3000)
 
 # macOS
 sudo lsof -i :3000
@@ -929,7 +929,7 @@ DATAPREP_CONTEXTUAL_MAX_TOKENS=512   # default in `env`
 Verify the daemon is installed in the deployed image:
 
 ```bash
-docker exec <doc-repo> clamdscan --version
+docker compose exec document-repository clamdscan --version
 ```
 
 If it returns `command not found`, `clamav-daemon` was dropped by

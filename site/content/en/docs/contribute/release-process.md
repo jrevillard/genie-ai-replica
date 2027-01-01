@@ -65,7 +65,7 @@ Fix on `main` first, cherry-pick to `release/X.Y`:
 
 ```bash
 # 1. Fix on main
-git checkout -b fix/<desc>
+git checkout -b fix/your-description
 # ... fix, add changelog under [Unreleased] ...
 # Merge MR
 

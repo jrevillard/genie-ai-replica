@@ -231,12 +231,12 @@ flowchart LR
 
 ```bash
 # On manager
-docker swarm init --advertise-addr <mgr-ip>
-docker node update --label-add gateway=true <mgr>
-docker node update --label-add genieai=true <mgr>
+docker swarm init --advertise-addr 192.0.2.10
+docker node update --label-add gateway=true manager-1
+docker node update --label-add genieai=true manager-1
 
 # On worker (after `docker swarm join --token ...`)
-docker node update --label-add gpu=true <worker>
+docker node update --label-add gpu=true worker-1
 
 # On manager: deploy
 set -a && source .env && set +a
@@ -274,16 +274,16 @@ flowchart LR
 
 ```bash
 # Manager
-docker swarm init --advertise-addr <mgr-ip>
-docker node update --label-add gateway=true <mgr>
+docker swarm init --advertise-addr 192.0.2.10
+docker node update --label-add gateway=true manager-1
 
 # Worker-1
-docker swarm join --token <token> <mgr-ip>:2377
-docker node update --label-add genieai=true <worker-1>
+docker swarm join --token SWMTKN-1-change-me-join-token 192.0.2.10:2377
+docker node update --label-add genieai=true worker-1
 
 # Worker-2
-docker swarm join --token <token> <mgr-ip>:2377
-docker node update --label-add gpu=true <worker-2>
+docker swarm join --token SWMTKN-1-change-me-join-token 192.0.2.10:2377
+docker node update --label-add gpu=true worker-2
 
 # Manager: deploy
 set -a && source .env && set +a
@@ -342,7 +342,7 @@ App node `.env`:
 ```bash
 GPU_NODE_HOST=gpu.example.com
 GPU_MODEL_REPLICAS=0
-VLLM_API_KEY=<api-key-from-gpu-node-admin>
+VLLM_API_KEY=change-me-gpu-api-key
 MODEL_SSL_SKIP_VERIFY=1     # only if GPU node uses self-signed certs
 ```
 
@@ -412,9 +412,9 @@ Required additional vars:
 ```bash
 ENABLE_OBSERVABILITY=1
 GRAFANA_ADMIN_USER=admin
-GRAFANA_ADMIN_PASSWORD=<strong-password>
+GRAFANA_ADMIN_PASSWORD=change-me-strong-password
 KC_GRAFANA_CLIENT_ID=grafana
-KC_GRAFANA_CLIENT_SECRET=<strong-secret>
+KC_GRAFANA_CLIENT_SECRET=change-me-long-random-string
 ```
 
 Nine pre-built dashboards are auto-provisioned from
@@ -547,12 +547,12 @@ docker service ps genieai_vllm --format "{{.Node}} {{.Name}}"
 The service is pinned to a label the host does not have.
 
 ```bash
-docker service ps genieai_<service> --no-trunc
+docker service ps genieai_backend --no-trunc
 # "no suitable node" → the target node lacks the required label.
 
-docker node inspect <node> --format '{{.Spec.Labels}}'
+docker node inspect gpu-node --format '{{.Spec.Labels}}'
 # Add the missing label:
-docker node update --label-add <label>=true <node>
+docker node update --label-add gpu=true gpu-node
 ```
 
 ### Profile works in `docker compose up` but not in Swarm

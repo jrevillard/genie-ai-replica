@@ -73,6 +73,14 @@ describe('api-client adapter', () => {
     });
   });
 
+  it('degrades an explicit null query to no params', async () => {
+    await apiClient.read('users', null);
+
+    expect(axiosInstance.get).toHaveBeenCalledWith('https://api.example.com/api/users', {
+      params: null
+    });
+  });
+
   it('creates a resource at the base URL', async () => {
     await apiClient.create('queries', { text: 'hi' }, { headers: { 'X-Test': '1' } });
 

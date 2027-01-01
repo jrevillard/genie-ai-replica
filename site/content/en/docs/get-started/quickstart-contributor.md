@@ -52,16 +52,16 @@ git remote add upstream https://gitlab.com/international-telecommunications-unio
 ```bash
 git checkout main
 git pull upstream main
-git checkout -b docs/<your-handle>/one-typo-fix
+git checkout -b docs/your-handle/one-typo-fix
 ```
 
 Make a one-line typo fix in any `.md` file under `docs/` or `site/content/`.
 Save it. Stage and commit:
 
 ```bash
-git add site/content/en/docs/<file>.md
+git add site/content/en/docs/your-file.md
 git commit -m "docs: fix typo in <page>"
-git push -u origin docs/<your-handle>/one-typo-fix
+git push -u origin docs/your-handle/one-typo-fix
 ```
 
 **Verify** — the push succeeds and the URL `https://gitlab.com/<you>/genie-ai/-/tree/docs/<your-handle>/one-typo-fix`

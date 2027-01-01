@@ -141,7 +141,7 @@ between the old and new engines (nothing in the shipped fixture corpus
 differs):
 
 ```bash
-node components/okf-server/scripts/audit-yaml11-12.js <dir-of-md-files>
+node components/okf-server/scripts/audit-yaml11-12.js site/content/en/docs
 ```
 
 ### Paths resolve from the containing directory (§6)

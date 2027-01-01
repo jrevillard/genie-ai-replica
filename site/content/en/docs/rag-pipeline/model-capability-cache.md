@@ -15,6 +15,8 @@ pins:
   - "genie-ai-overlay/core/model_cache.py:69: _WARNED_MISSING_MODEL"
   - "genie-ai-overlay/core/model_cache.py:347: def get_model_id"
   - "genie-ai-overlay/core/model_cache.py:266: def _cached_field"
+  - "genie-ai-overlay/core/model_cache.py:178: def _resolve_ttl"
+  - "genie-ai-overlay/core/model_cache.py:185: def _probe"
 ---
 
 > **For backend developers and operators.** The
@@ -67,8 +69,8 @@ With the cache:
 Set `MODEL_DETECT_TTL` for each service that imports
 `core/model_cache.py` (dataprep, and any other consumer of the overlay core). The env template does
 **not** currently declare a `MODEL_DETECT_TTL` entry; it is a Python-side
-env var consumed by `core/model_cache.py` (`_resolve_ttl`,
-`genie-ai-overlay/core/model_cache.py:36-43`). To set it, add the line to
+env var consumed by `core/model_cache.py` (the `_resolve_ttl` helper in
+`genie-ai-overlay/core/model_cache.py`). To set it, add the line to
 your deployment's `.env`:
 
 ```bash
@@ -113,23 +115,46 @@ keeps them roughly in sync.
 
 ## Probe behaviour
 
-`_probe(endpoint_url)` ([`model_cache.py:46`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/core/model_cache.py#L46))
-makes one HTTPS call:
+`_probe(endpoint_url)` (the `_probe` helper in
+`genie-ai-overlay/core/model_cache.py`) makes one HTTPS call:
 
 ```python
-resp = httpx.get(f"{endpoint_url}/v1/models", headers=headers, timeout=10, verify=verify)
-resp.raise_for_status()
-models = resp.json()
-if models.get("data"):
-    return models["data"][0]["id"]
+headers = endpoint_auth_headers()
+# Explicit verify so the probe is correct regardless of the global
+# genie_ssl_patch.py state (installed via the zz_genie_startup.pth hook).
+verify = endpoint_verify()
+try:
+    resp = httpx.get(
+        f"{endpoint_url}/v1/models",
+        headers=headers,
+        timeout=PROBE_TIMEOUT_SECONDS,
+        verify=verify,
+    )
+    resp.raise_for_status()
+    models = resp.json()
+    if models.get("data"):
+        windows = {
+            entry["id"]: _coerce_max_model_len(entry.get("max_model_len"))
+            for entry in models["data"]
+            if isinstance(entry, dict) and entry.get("id")
+        }
+        entry = models["data"][0]
+        if isinstance(entry, dict):
+            entry["_windows"] = windows
+            return entry
+        return {"id": entry, "_windows": windows}
+    logger.warning("model_cache: no models returned by %s/v1/models", endpoint_url)
+except Exception as e:  # noqa: BLE001 — broad catch is intentional: any probe failure is non-fatal
+    logger.warning("model_cache: probe failed for %s: %s", endpoint_url, e)
+return None
 ```
 
 | Probe outcome | Cache state |
 |---------------|-------------|
-| 200 with `data: [{id: "…"}, …]` | Cache updated with the first model ID. |
+| 200 with `data: [{id: "…"}, …]` | Cache updated with the first entry — every field it exposes plus the `_windows` per-model window map. |
 | 200 with empty `data: []` | Probe treated as failure (warning logged). |
 | 4xx / 5xx / network error | Probe treated as failure; stale value served if available. |
-| Timeout (10 s) | Probe treated as failure; stale value served if available. |
+| Timeout (`PROBE_TIMEOUT_SECONDS`, 10 s by default) | Probe treated as failure; stale value served if available. |
 
 The first entry in `data` is always the one cached. vLLM serves the
 loaded model first; the rest are reserved slots in the model store.
@@ -223,7 +248,7 @@ process has never probed successfully), not an exception.
 | Every call takes ~100 ms (no cache) | The probe is bypassing the cache | The probe path uses `endpoint_url` as the cache key — confirm all callers pass the **same** URL string (no trailing slash, no query params). `_cache.get(endpoint_url)` is exact-string matched. |
 | `stale value served` warning logs but services keep working | vLLM is briefly down; the cache continues serving the last known model | Expected behaviour ("stale > broken"). Investigate vLLM only if the warning persists past `MODEL_DETECT_TTL × 2`. |
 | `clear_cache()` does not take effect | `clear_cache` clears the dict but the next call will probe immediately | That **is** the intended behaviour. If you want to suppress the probe, set `MODEL_DETECT_TTL=999999` instead. |
-| Probe fails with TLS error on self-signed GPU cert | `MODEL_SSL_SKIP_VERIFY=1` is not set | Set the env var. The `verify` argument is derived from it: `_probe` honours `MODEL_SSL_SKIP_VERIFY != "1"` as `True` (verify on) and `== "1"` as `False` (verify off) (`genie-ai-overlay/core/model_cache.py:56`). |
+| Probe fails with TLS error on self-signed GPU cert | `MODEL_SSL_SKIP_VERIFY=1` is not set | Set the env var. The `verify` flag comes from `endpoint_verify()` in `genie-ai-overlay/core/model_http_policy.py`, which honours `MODEL_SSL_SKIP_VERIFY` (or the `OPEA_SSL_SKIP_VERIFY` fallback) `!= "1"` as `True` (verify on) and `== "1"` as `False` (verify off). |
 | Two OPEA services disagree about the current model | Each service has its own process-local cache | Within `MODEL_DETECT_TTL` seconds the two will align naturally (the one that probes first updates first; the other will update on its own next probe). For immediate consistency, restart the lagging service. |
 
 ## Operational playbook

@@ -14,7 +14,7 @@ pins:
 
 ## Overview
 
-This guide walks deployment technicians through shipping a new institutional build of the GENIE.AI mobile app. Each deployment produces a dedicated build with its own app ID, Keycloak client, backend URL, deep-link scheme, and asset-link fingerprints — all wired at build time via Flutter flavors.
+This guide walks deployment technicians through shipping a new institutional build of the GENIE.AI mobile app. Each deployment produces a dedicated build with its own app ID, Keycloak client, backend URL, deep-link scheme, and asset-link fingerprints — all wired at build time via Flutter flavors. The commands use `acme` as the example institution name — substitute your institution's flavor name throughout (the file-content blocks keep the `<institution>` spelling as the template form).
 
 **Audience:** Deployment technicians familiar with Flutter, Gradle, Xcode, and Docker.
 
@@ -66,11 +66,11 @@ Add two required variables to the deployment `.env` file:
 # Mobile OIDC client for institutional deployments (Flutter app)
 # Public client with PKCE — no client secret required (RFC 8252).
 # REQUIRED — no default. Omitting causes silent keycloak-config-cli failure.
-KC_MOBILE_CLIENT_ID=genie-mobile-<institution>
+KC_MOBILE_CLIENT_ID=genie-mobile-acme
 
 # Mobile app custom URL scheme for OIDC callback redirect.
 # REQUIRED — no default. Omitting causes silent keycloak-config-cli failure.
-KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
+KC_MOBILE_REDIRECT_SCHEME=com.acme.genieai
 ```
 
 > **Warning:** `KC_MOBILE_CLIENT_ID` and `KC_MOBILE_REDIRECT_SCHEME` have **no defaults** (unlike `KC_CLIENT_ID` which defaults to `genie-app`). Omitting them does not produce an error — `keycloak-config-cli` silently skips client creation and the app fails to authenticate at runtime.
@@ -150,13 +150,13 @@ The OIDC redirect scheme must match across **5 layers**. A mismatch between any 
 
 ```bash
 # Android — check the registered scheme after install
-adb shell dumpsys package <applicationId> | grep "Scheme:"
-# Expected: Scheme: "com.<institution>.genieai"
+adb shell dumpsys package com.acme.genieai | grep "Scheme:"
+# Expected: Scheme: "com.acme.genieai"
 # If empty: the app is not installed as a release build, or the manifestPlaceholders
 # weren't applied — re-run Step 4 Layer 3 and rebuild.
 
 # iOS — confirm all 3 XCConfig files use the same scheme
-grep APP_AUTH_REDIRECT_SCHEME mobile/genie_ai_mobile/ios/Flutter/*-<name>.xcconfig
+grep APP_AUTH_REDIRECT_SCHEME mobile/genie_ai_mobile/ios/Flutter/*-acme.xcconfig
 # Expected: all 3 files show the same scheme
 # If they diverge: edit the file that drifted and rebuild.
 ```
@@ -171,7 +171,7 @@ Copy the template and fill in the values:
 
 ```bash
 cp mobile/genie_ai_mobile/lib/config/flavors/template.dart \
-   mobile/genie_ai_mobile/lib/config/flavors/<institution>.dart
+   mobile/genie_ai_mobile/lib/config/flavors/acme.dart
 ```
 
 Edit `lib/config/flavors/<institution>.dart`:
@@ -342,8 +342,8 @@ Generate a keystore if one doesn't exist:
 
 ```bash
 keytool -genkeypair -v \
-  -keystore <institution>-release.keystore \
-  -alias <institution> \
+  -keystore acme-release.keystore \
+  -alias acme \
   -keyalg RSA \
   -keysize 2048 \
   -validity 10000
@@ -374,16 +374,16 @@ Per-institution flavors must also be added as a case in `getConfig()` (`lib/conf
 cd mobile/genie_ai_mobile
 
 # Android APK (debug)
-flutter build apk --flavor <institution> --debug --dart-define=FLAVOR=<institution>
+flutter build apk --flavor acme --debug --dart-define=FLAVOR=acme
 
 # Android APK (release)
-flutter build apk --flavor <institution> --release --dart-define=FLAVOR=<institution>
+flutter build apk --flavor acme --release --dart-define=FLAVOR=acme
 
 # Android App Bundle (for Google Play)
-flutter build appbundle --flavor <institution> --release --dart-define=FLAVOR=<institution>
+flutter build appbundle --flavor acme --release --dart-define=FLAVOR=acme
 
 # iOS IPA (macOS only)
-flutter build ipa --flavor <institution> --dart-define=FLAVOR=<institution>
+flutter build ipa --flavor acme --dart-define=FLAVOR=acme
 ```
 
 For detailed build and run instructions, see `mobile/genie_ai_mobile/CLAUDE.md`.
@@ -431,10 +431,10 @@ curl -sk "$KEYCLOAK_URL/admin/realms/genie/clients?clientId=$KC_MOBILE_CLIENT_ID
 ### 7.2 Verify scheme registered (Android)
 
 ```bash
-adb install -r build/app/outputs/flutter-apk/app-<institution>-release.apk
+adb install -r build/app/outputs/flutter-apk/app-acme-release.apk
 # applicationId = base applicationId + flavor applicationIdSuffix (if any)
-adb shell dumpsys package <applicationId> | grep "Scheme:"
-# Expected: Scheme: "com.<institution>.genieai"
+adb shell dumpsys package com.acme.genieai | grep "Scheme:"
+# Expected: Scheme: "com.acme.genieai"
 # Empty: scheme not registered — re-run Step 4 Layer 3, rebuild, reinstall
 ```
 
@@ -629,7 +629,7 @@ To obtain the SHA-256 fingerprint:
 keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep SHA256
 
 # Release certificate (production builds)
-keytool -list -v -keystore <path-to-keystore> -alias <alias> | grep SHA256
+keytool -list -v -keystore acme-release.keystore -alias acme | grep SHA256
 ```
 
 #### Android App Links wiring
@@ -666,10 +666,10 @@ The `Cache-Control` header caps client caching at one hour — long enough to av
 
 ```bash
 # Force re-verification of App Links
-adb shell pm verify-app-links --re-verify <application_id>
+adb shell pm verify-app-links --re-verify com.acme.genieai
 
 # Check verification status
-adb shell pm get-app-links <application_id>
+adb shell pm get-app-links com.acme.genieai
 # Expected: all domains show "approved"
 
 # Test a password reset URL
@@ -687,10 +687,10 @@ adb shell am start -a android.intent.action.VIEW \
 **Nginx (both platforms):**
 
 ```bash
-curl -s https://<keycloak-domain>/.well-known/assetlinks.json | python3 -m json.tool
+curl -s https://keycloak.acme.int/.well-known/assetlinks.json | python3 -m json.tool
 # Expected: valid JSON array with your app's package_name and fingerprint
 
-curl -s https://<keycloak-domain>/.well-known/apple-app-site-association | python3 -m json.tool
+curl -s https://keycloak.acme.int/.well-known/apple-app-site-association | python3 -m json.tool
 # Expected: valid JSON with applinks.details array
 ```
 
@@ -724,15 +724,15 @@ adb shell "echo '10.0.0.100 keycloak.<institution>.int api.<institution>.int' >>
 
 ```bash
 # Modern systemd (v237+)
-sudo resolvectl dns <iface> 10.0.0.100
-sudo resolvectl domain <iface> ~<institution>.int
+sudo resolvectl dns eth0 10.0.0.100
+sudo resolvectl domain eth0 ~acme.int
 
 # Legacy systemd
-sudo systemd-resolve --interface=<iface> --set-dns=10.0.0.100
-sudo systemd-resolve --interface=<iface> --set-domain=~<institution>.int
+sudo systemd-resolve --interface=eth0 --set-dns=10.0.0.100
+sudo systemd-resolve --interface=eth0 --set-domain=~acme.int
 ```
 
-Verify with `resolvectl status <iface>` or `systemd-resolve --status <iface>`.
+Verify with `resolvectl status eth0` or `systemd-resolve --status eth0` (your interface name may differ).
 
 **Option C — `nmcli` (NetworkManager-based Linux host):**
 
@@ -746,8 +746,8 @@ The `ipv4.ignore-auto-dns yes` flag prevents DHCP from re-adding the ISP DNS on 
 **Verify resolution before testing:**
 
 ```bash
-ping -c 2 keycloak.<institution>.int
-nslookup keycloak.<institution>.int
+ping -c 2 keycloak.acme.int
+nslookup keycloak.acme.int
 # Both should return 10.0.0.100 (or your configured IP)
 ```
 
@@ -866,8 +866,8 @@ Each institutional deployment publishes to its own app store listing (distinct `
 3. **Do not reuse version codes** — once submitted, a code is consumed. If a build is retracted, the next build must still use a higher code.
 4. **For CI/CD**, automate the bump — derive `+N` from the CI build number or a counter stored outside the repo, then inject at build time via `--build-name` and `--build-number`:
    ```bash
-   flutter build appbundle --flavor <institution> --release \
-     --dart-define=FLAVOR=<institution> \
+   flutter build appbundle --flavor acme --release \
+     --dart-define=FLAVOR=acme \
      --build-name 1.0.0 --build-number 42
    ```
    This overrides `pubspec.yaml` for that single build without modifying the file.
@@ -922,13 +922,13 @@ git commit -m "revert: remove <institution> deployment flavor"
 grep KC_MOBILE_REDIRECT_SCHEME .env
 
 # Check Dart config
-grep redirectScheme mobile/genie_ai_mobile/lib/config/flavors/<name>.dart
+grep redirectScheme mobile/genie_ai_mobile/lib/config/flavors/acme.dart
 
 # Check Gradle
 grep appAuthRedirectScheme mobile/genie_ai_mobile/android/app/build.gradle
 
 # Check iOS XCConfig
-grep APP_AUTH_REDIRECT_SCHEME mobile/genie_ai_mobile/ios/Flutter/*-<name>.xcconfig
+grep APP_AUTH_REDIRECT_SCHEME mobile/genie_ai_mobile/ios/Flutter/*-acme.xcconfig
 
 # Check Keycloak client
 curl -sk "$KEYCLOAK_URL/admin/realms/genie/clients?clientId=$KC_MOBILE_CLIENT_ID" \
@@ -1008,8 +1008,8 @@ The fork does not affect production builds (production uses CA-signed certs and 
    ```
 2. **Network / proxy issues** — corporate proxy or firewall blocks pub.dev or GitHub:
    ```bash
-   export https_proxy=http://proxy.<institution>.int:8080
-   export http_proxy=http://proxy.<institution>.int:8080
+   export https_proxy=http://proxy.acme.int:8080
+   export http_proxy=http://proxy.acme.int:8080
    flutter pub get
    ```
    For Git-hosted dependencies (e.g. `flutter_appauth` local fork referenced via `path:`), ensure Git can reach its remotes.

@@ -5591,6 +5591,7 @@ chart:lint:
     # more than the chart changes:
     # the rules fire on any change under charts/**, scripts/**,
     # configs/keycloak/**, configs/grafana/**, configs/agent/**,
+    # configs/otel/**,
     # components/agent-service/agent/kernel_contracts.py or .gitlab-ci.yml,
     # so a one-line edit to a script pays the whole history too, and the
     # gate then answers "no chart commits in this change — nothing to

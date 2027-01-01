@@ -60,13 +60,15 @@ def _agent_cr():
     return _cr_doc("genieai-agent", {"otlphttp/gateway": _exporter(_retry())}, mode="daemonset")
 
 
-def _run(tmp_path, compose_docs, render_docs):
-    compose = tmp_path / "collector-config.yaml"
-    render = tmp_path / "rendered.yaml"
-    compose.write_text(yaml.safe_dump_all(compose_docs))
-    render.write_text(yaml.safe_dump_all(render_docs))
+def _passing_render():
+    # The green backdrop most tests need: the gateway collector capped,
+    # the agent's exception in place.
+    return [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}), _agent_cr()]
+
+
+def _spawn(compose_path, render_path):
     return subprocess.run(
-        [sys.executable, str(SCRIPT), str(compose), str(render)],
+        [sys.executable, str(SCRIPT), str(compose_path), str(render_path)],
         capture_output=True,
         text=True,
         timeout=60,
@@ -74,37 +76,42 @@ def _run(tmp_path, compose_docs, render_docs):
     )
 
 
+def _run(tmp_path, compose_docs, render_docs):
+    compose = tmp_path / "collector-config.yaml"
+    render = tmp_path / "rendered.yaml"
+    compose.write_text(yaml.safe_dump_all(compose_docs))
+    render.write_text(yaml.safe_dump_all(render_docs))
+    return _spawn(compose, render)
+
+
 def test_a_capped_exporter_passes(tmp_path):
-    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}), _agent_cr()]
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], render)
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], _passing_render())
     assert result.returncode == 0, result.stdout + result.stderr
     assert "compose otlp_http: max_elapsed_time 300s" in result.stdout
 
 
 def test_a_retrying_exporter_without_a_cap_fails(tmp_path):
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry())})], [])
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry())})], _passing_render())
     assert result.returncode == 1
-    assert "FAIL compose otlp_http" in result.stdout
+    assert "FAIL: compose otlp_http" in result.stdout
     assert "without max_elapsed_time" in result.stdout
 
 
 def test_a_cap_other_than_the_pinned_300s_fails(tmp_path):
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("60s"))})], [])
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("60s"))})], _passing_render())
     assert result.returncode == 1
-    assert "FAIL compose otlp_http" in result.stdout
+    assert "FAIL: compose otlp_http" in result.stdout
     assert "60s, expected 300s" in result.stdout
 
 
 def test_an_exporter_that_does_not_retry_is_not_judged(tmp_path):
-    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}), _agent_cr()]
-    result = _run(tmp_path, [_compose_doc({"nop": _exporter()})], render)
+    result = _run(tmp_path, [_compose_doc({"nop": _exporter()})], _passing_render())
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
 
 
 def test_a_retry_block_disabled_is_not_judged(tmp_path):
-    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}), _agent_cr()]
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled=False))})], render)
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled=False))})], _passing_render())
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
 
@@ -112,71 +119,43 @@ def test_a_retry_block_disabled_is_not_judged(tmp_path):
 def test_a_retry_block_with_enabled_omitted_is_judged(tmp_path):
     # The collector's own default for a PRESENT retry_on_failure block is
     # enabled: the block is a retry stance even without the key.
-    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))})]
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter({"initial_interval": "5s", "max_interval": "30s"})})], render)
+    result = _run(
+        tmp_path,
+        [_compose_doc({"otlp_http": _exporter({"initial_interval": "5s", "max_interval": "30s"})})],
+        _passing_render(),
+    )
     assert result.returncode == 1
-    assert "FAIL compose otlp_http" in result.stdout
+    assert "FAIL: compose otlp_http" in result.stdout
 
 
 def test_a_quoted_enabled_true_is_judged(tmp_path):
     # A quoted "true" is a spelling the repo has shipped elsewhere; the
     # gate must read it as enabled, not skip it.
-    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))})]
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled="true"))})], render)
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled="true"))})], _passing_render())
     assert result.returncode == 1
-    assert "FAIL compose otlp_http" in result.stdout
+    assert "FAIL: compose otlp_http" in result.stdout
 
 
 def test_a_quoted_enabled_false_is_not_judged(tmp_path):
-    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}), _agent_cr()]
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled="false"))})], render)
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled="false"))})], _passing_render())
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FAIL" not in result.stdout
 
 
-def test_an_allowlist_row_matching_no_exporter_fails_loudly(tmp_path):
-    # A stale row (the CR renamed, the exporter rekeyed) must FAIL, not
-    # rot: the operator either re-points it or deletes it.
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], [])
-    assert result.returncode == 1
-    assert "FAIL allowlist chart genieai-agent otlphttp/gateway" in result.stdout
-
-
-def test_a_collector_cr_without_an_exporters_block_fails_loudly(tmp_path):
-    result = _run(
-        tmp_path,
-        [_compose_doc({"otlp_http": _exporter(_retry("300s"))})],
-        [{"apiVersion": "opentelemetry.io/v1beta1", "kind": "OpenTelemetryCollector", "metadata": {"name": "genieai-collector"}, "spec": {"mode": "deployment", "config": {"receivers": {}}}}],
-    )
-    assert result.returncode == 1
-    assert "FAIL chart genieai-collector: the collector CR carries no exporters block" in result.stdout
-
-
-def test_an_unreadable_compose_input_fails_cleanly(tmp_path):
-    # Stack noise (a traceback) is not the gate's diagnosis: an
-    # unreadable input must produce the gate's own one-line FAIL.
-    compose = tmp_path / "collector-config.yaml"
-    compose.write_text('retry: "unclosed quote')
-    render = tmp_path / "rendered.yaml"
-    render.write_text("")
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(compose), str(render)],
-        capture_output=True, text=True, timeout=60, check=False,
-    )
-    assert result.returncode == 1
-    assert "FAIL compose: unreadable input" in result.stdout
-    assert "Traceback" not in result.stderr
+def test_an_int_enabled_zero_is_not_judged(tmp_path):
+    # The collector's confmap weak-decodes an int 0 to false: the gate
+    # must read the same stance, not demand a cap on a non-retrying
+    # exporter.
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled=0))})], _passing_render())
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAIL" not in result.stdout
 
 
 def test_the_agent_gateway_exception_is_allowed_explicitly(tmp_path):
     # The chart agent's uncapped otlphttp/gateway is the ONE live
     # exception (#3358): it must ride an explicit allowlist row, never a
     # silent skip.
-    result = _run(
-        tmp_path,
-        [_compose_doc({"otlp_http": _exporter(_retry("300s"))})],
-        [_cr_doc("genieai-agent", {"otlphttp/gateway": _exporter(_retry())}, mode="daemonset")],
-    )
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], [_agent_cr()])
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ALLOWED chart genieai-agent otlphttp/gateway" in result.stdout
     assert "#3358" in result.stdout
@@ -189,7 +168,7 @@ def test_a_chart_exporter_without_a_cap_fails(tmp_path):
         [_cr_doc("genieai-collector", {"otlphttp/unknown-sink": _exporter(_retry())})],
     )
     assert result.returncode == 1
-    assert "FAIL chart genieai-collector otlphttp/unknown-sink" in result.stdout
+    assert "FAIL: chart genieai-collector otlphttp/unknown-sink" in result.stdout
 
 
 def test_a_chart_cap_other_than_the_pinned_300s_fails(tmp_path):
@@ -211,14 +190,7 @@ def test_both_lanes_are_judged_in_one_invocation(tmp_path):
         "prometheusremotewrite": _exporter(_retry("300s")),
         "nop": _exporter(),
     }
-    result = _run(
-        tmp_path,
-        [_compose_doc(compose)],
-        [
-            _cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}),
-            _cr_doc("genieai-agent", {"otlphttp/gateway": _exporter(_retry())}, mode="daemonset"),
-        ],
-    )
+    result = _run(tmp_path, [_compose_doc(compose)], _passing_render())
     assert result.returncode == 0, result.stdout + result.stderr
     for line in (
         "compose otlp_http: max_elapsed_time 300s",
@@ -247,14 +219,45 @@ def test_a_render_without_a_collector_fails_loudly(tmp_path):
     assert "no OpenTelemetryCollector" in result.stdout
 
 
-def test_an_int_enabled_zero_is_not_judged(tmp_path):
-    # The collector's confmap weak-decodes an int 0 to false: the gate
-    # must read the same stance, not demand a cap on a non-retrying
-    # exporter.
-    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}), _agent_cr()]
-    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled=0))})], render)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "FAIL" not in result.stdout
+def test_a_collector_cr_without_an_exporters_block_fails_loudly(tmp_path):
+    result = _run(
+        tmp_path,
+        [_compose_doc({"otlp_http": _exporter(_retry("300s"))})],
+        [
+            {
+                "apiVersion": "opentelemetry.io/v1beta1",
+                "kind": "OpenTelemetryCollector",
+                "metadata": {"name": "genieai-collector"},
+                "spec": {"mode": "deployment", "config": {"receivers": {}}},
+            }
+        ],
+    )
+    assert result.returncode == 1
+    assert "FAIL: chart genieai-collector: the collector CR carries no exporters block" in result.stdout
+
+
+def test_an_allowlist_row_matching_no_exporter_fails_loudly(tmp_path):
+    # A stale row (the CR renamed, the exporter rekeyed) must FAIL, not
+    # rot: the operator either re-points it or deletes it — and the
+    # failure line carries the row's REASON, so the governing decision
+    # (#3358) is visible at the point of confusion.
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], [])
+    assert result.returncode == 1
+    assert "FAIL: allowlist chart genieai-agent otlphttp/gateway" in result.stdout
+    assert "#3358" in result.stdout
+
+
+def test_an_unreadable_compose_input_fails_cleanly(tmp_path):
+    # Stack noise (a traceback) is not the gate's diagnosis: an
+    # unreadable input must produce the gate's own one-line FAIL.
+    compose = tmp_path / "collector-config.yaml"
+    compose.write_text('retry: "unclosed quote')
+    render = tmp_path / "rendered.yaml"
+    render.write_text("")
+    result = _spawn(compose, render)
+    assert result.returncode == 1
+    assert "FAIL: compose: unreadable input" in result.stdout
+    assert "Traceback" not in result.stderr
 
 
 def test_a_binary_input_fails_cleanly(tmp_path):
@@ -264,10 +267,7 @@ def test_a_binary_input_fails_cleanly(tmp_path):
     compose.write_bytes(b"\x00\xff\xfe binary \x80")
     render = tmp_path / "rendered.yaml"
     render.write_text("")
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(compose), str(render)],
-        capture_output=True, text=True, timeout=60, check=False,
-    )
+    result = _spawn(compose, render)
     assert result.returncode == 1
-    assert "FAIL compose: unreadable input" in result.stdout
+    assert "FAIL: compose: unreadable input" in result.stdout
     assert "Traceback" not in result.stderr

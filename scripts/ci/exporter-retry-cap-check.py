@@ -80,20 +80,21 @@ def _retrying(exporter):
     return enabled is not False
 
 
-def _judge_exporter(lane, owner, name, body, allowed, failures):
-    """ONE verdict for both lanes: the pinned cap, or an explicit
-    allowlist row, or a failure naming lane, owner and exporter."""
-    key = (lane, owner, name)
-    cap = (body or {}).get("retry_on_failure", {}).get("max_elapsed_time")
-    if cap == PIN:
-        owner_part = f"{owner} " if owner != "-" else ""
-        print(f"{lane} {owner_part}{name}: max_elapsed_time {PIN}")
-    elif key in ALLOWLIST:
-        allowed.append(key)
-    else:
-        detail = "without max_elapsed_time" if cap is None else f"max_elapsed_time {cap}, expected {PIN}"
-        owner_part = f"{owner} " if owner != "-" else ""
-        failures.append(f"FAIL {lane} {owner_part}{name}: retry_on_failure enabled {detail}")
+def _judge_exporters(lane, owner, exporters, allowed, failures):
+    """ONE judging loop for both lanes; the label is the lane, the CR
+    name on the chart lane, nothing on the compose lane."""
+    owner_part = f"{owner} " if owner != "-" else ""
+    for name, body in exporters.items():
+        if not _retrying(body):
+            continue
+        cap = (body or {}).get("retry_on_failure", {}).get("max_elapsed_time")
+        if cap == PIN:
+            print(f"{lane} {owner_part}{name}: max_elapsed_time {PIN}")
+        elif (lane, owner, name) in ALLOWLIST:
+            allowed.append((lane, owner, name))
+        else:
+            detail = "without max_elapsed_time" if cap is None else f"max_elapsed_time {cap}, expected {PIN}"
+            failures.append(f"FAIL: {lane} {owner_part}{name}: retry_on_failure enabled {detail}")
 
 
 def _load(path, lane, failures):
@@ -101,7 +102,7 @@ def _load(path, lane, failures):
         with open(path) as handle:
             return list(yaml.load_all(handle, Loader=LOADER))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-        failures.append(f"FAIL {lane}: unreadable input ({exc})")
+        failures.append(f"FAIL: {lane}: unreadable input ({exc})")
         return None
 
 
@@ -110,14 +111,11 @@ def _judge_compose(path, allowed, failures):
     if docs is None:
         return
     config = docs[0] if docs else None
-    exporters = (config or {}).get("exporters") if isinstance(config, dict) else None
+    exporters = config.get("exporters") if isinstance(config, dict) else None
     if not isinstance(exporters, dict):
-        failures.append("FAIL compose: no exporters block - the gate judges nothing")
+        failures.append("FAIL: compose: no exporters block - the gate judges nothing")
         return
-    for name, body in exporters.items():
-        if not _retrying(body):
-            continue
-        _judge_exporter("compose", "-", name, body, allowed, failures)
+    _judge_exporters("compose", "-", exporters, allowed, failures)
 
 
 def _judge_chart(path, allowed, failures):
@@ -126,20 +124,16 @@ def _judge_chart(path, allowed, failures):
         return
     collectors = [doc for doc in docs if isinstance(doc, dict) and doc.get("kind") == "OpenTelemetryCollector"]
     if not collectors:
-        failures.append("FAIL chart: no OpenTelemetryCollector in the render - the gate judges nothing")
+        failures.append("FAIL: chart: no OpenTelemetryCollector in the render - the gate judges nothing")
         return
     for cr in collectors:
         name = (cr.get("metadata") or {}).get("name", "?")
-        spec = cr.get("spec") or {}
-        config = spec.get("config") or {}
+        config = (cr.get("spec") or {}).get("config")
         exporters = config.get("exporters") if isinstance(config, dict) else None
         if not isinstance(exporters, dict):
-            failures.append(f"FAIL chart {name}: the collector CR carries no exporters block")
+            failures.append(f"FAIL: chart {name}: the collector CR carries no exporters block")
             continue
-        for exporter, body in exporters.items():
-            if not _retrying(body):
-                continue
-            _judge_exporter("chart", name, exporter, body, allowed, failures)
+        _judge_exporters("chart", name, exporters, allowed, failures)
 
 
 def main(argv):
@@ -151,9 +145,12 @@ def main(argv):
     _judge_chart(argv[2], allowed, failures)
     for key in ALLOWLIST:
         if key not in allowed:
-            failures.append(f"FAIL allowlist {key[0]} {key[1]} {key[2]}: the row matched no exporter on this run - delete it or re-point it")
+            failures.append(
+                f"FAIL: allowlist {key[0]} {key[1]} {key[2]} ({ALLOWLIST[key]}): "
+                "the row matched no exporter on this run - delete it or re-point it"
+            )
     for key in allowed:
-        print(f"ALLOWED {'chart' if key[0] == 'chart' else 'compose'} {key[1]} {key[2]}: {ALLOWLIST[key]}")
+        print(f"ALLOWED {key[0]} {key[1]} {key[2]}: {ALLOWLIST[key]}")
     for line in failures:
         print(line)
     print(f"exporter-retry-cap: {len(allowed)} allowed, {len(failures)} failed")

@@ -239,12 +239,14 @@ void main() {
         // The resolver maps a served `/config/...` value to its basename
         // under the bundled config-asset directory — the served file's
         // icon must be one the mobile carries, or the branding falls
-        // back to the default (#1724).
+        // back to the default (#1724). The load is AWAITED: a missing
+        // asset surfaces asynchronously, and a synchronous closure over
+        // the un-awaited future can never fail.
         final value = served['app']['icon']['value'] as String;
         final basename = value.split('/').last;
-        expect(
-          () => rootBundle.load('assets/config/$basename'),
-          returnsNormally,
+        await expectLater(
+          rootBundle.load('assets/config/$basename'),
+          completes,
           reason:
               'the served app icon "$value" has no bundled copy under '
               'assets/config/',

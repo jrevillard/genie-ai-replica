@@ -377,6 +377,32 @@ void main() {
       );
 
       test(
+        'a value naming a bundled asset outside assets/config resolves directly',
+        () async {
+          // The pre-#1724 reading survives: a config may name any
+          // bundled asset by its key (leading slash stripped). The
+          // basename rule is the SECOND reading, for served `/config/`
+          // values — it must not orphan a direct bundled key.
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {
+                  'title': 'Served',
+                  'icon': {
+                    'type': 'file',
+                    'value': '/assets/images/genie_ai_icon.png',
+                  },
+                },
+              });
+
+          await GenieAiConfig.load();
+
+          expect(GenieAiConfig.iconPath, 'assets/images/genie_ai_icon.png');
+          final data = await rootBundle.load(GenieAiConfig.iconPath);
+          expect(data, isNotNull);
+        },
+      );
+
+      test(
         'a served icon the bundle does not carry falls back to the default',
         () async {
           // The web config ships icons the mobile does not bundle

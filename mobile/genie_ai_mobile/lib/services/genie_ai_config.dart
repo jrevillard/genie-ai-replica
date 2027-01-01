@@ -68,7 +68,10 @@ class GenieAiConfig {
   /// fallback. Every consumer (theme, welcome message, Quick Help,
   /// branding) reads THIS map, so a deployment's change reaches the
   /// installed app at its next start — the web client's own model.
-  /// Empty when neither source answered.
+  /// Whether a document was adopted at all is [isLoaded]'s answer (an
+  /// empty served document is a legal bare deployment, adopted as {});
+  /// when no source answered, this stays empty and consumers fall back
+  /// to their own defaults.
   static Map<String, dynamic> config = const {};
 
   /// The runtime fetch of the deployment's configuration. A static
@@ -100,6 +103,13 @@ class GenieAiConfig {
       if (response.statusCode == 200 && response.body.isNotEmpty) {
         return response.body;
       }
+      // A silent non-200 would make a wrong deployment origin (one that
+      // does not route /config/ to the frontend) invisible: #1211 would
+      // be inert with no evidence anywhere. Name the status and URL.
+      debugPrint(
+        '[CONFIG] Runtime config fetch answered ${response.statusCode} '
+        'for $uri — using the bundled copy',
+      );
       return null;
     } catch (e) {
       debugPrint(
@@ -176,26 +186,32 @@ class GenieAiConfig {
     }
   }
 
-  /// Resolves a configuration icon value to a bundled asset key. The
-  /// served value names a file under the deployment's `/config/`
-  /// directory (the web's own shape); the basename under the bundled
-  /// config-asset directory is the mobile copy — the same rule the
-  /// Quick Help resolver applies to a card icon. A value the bundle
-  /// cannot serve (not a string, no basename, or a name the app does
-  /// not carry — the web config ships icons the mobile does not bundle)
-  /// falls back to [defaultIconPath]: never a path the errorBuilder
-  /// glyph answers (#1724's served-config widening).
+  /// Resolves a configuration icon value to a bundled asset key, in TWO
+  /// readings: the value as a bundled key with a leading slash stripped
+  /// (the pre-#1724 reading — a config may name any bundled asset,
+  /// e.g. `assets/images/genie_ai_icon.png`), then the served shape: the
+  /// basename under the bundled config-asset directory, the same rule
+  /// the Quick Help resolver applies to a card icon (`/config/...`
+  /// values). A value the bundle cannot serve in either form (not a
+  /// string, no basename, or a name the app does not carry — the web
+  /// config ships icons the mobile does not bundle) falls back to
+  /// [defaultIconPath]: never a path the errorBuilder glyph answers.
   static Future<String> _resolveIconAsset(dynamic value) async {
     if (value is! String) return defaultIconPath;
-    final basename = value.split('/').last;
-    if (basename.isEmpty) return defaultIconPath;
-    final candidate = 'assets/config/$basename';
-    try {
-      await rootBundle.load(candidate);
-      return candidate;
-    } catch (_) {
-      return defaultIconPath;
+    final candidates = <String>[
+      if (value.startsWith('/')) value.substring(1),
+      if (value.split('/').last.isNotEmpty)
+        'assets/config/${value.split('/').last}',
+    ];
+    for (final candidate in candidates) {
+      try {
+        await rootBundle.load(candidate);
+        return candidate;
+      } catch (_) {
+        // Not bundled under this reading — try the next, else default.
+      }
     }
+    return defaultIconPath;
   }
 
   /// Clears every static back to its pre-load state — the tests'

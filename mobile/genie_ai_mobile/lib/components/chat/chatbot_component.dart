@@ -587,9 +587,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   String _getConfigWelcomeMessage() {
     // The rule lives in the config layer, where it is unit-tested: a
     // configuration that declares no usable message leaves the built-in
-    // greeting in place.
+    // greeting in place. The ADOPTED runtime config is the fallback
+    // while the widget's own cache is still cold (#1211): the startup
+    // load is gated before the first frame, so the configured greeting
+    // is on screen at the FIRST render — the web is config-ready at
+    // mount, and a runtime-declared message must not flash past a
+    // built-in one.
     final resolved = resolveWelcomeMessage(
-      _cachedConfig ?? const {},
+      _cachedConfig ?? GenieAiConfig.config,
       _currentLocale,
     );
     return resolved ?? tr('chatbot.welcomeMessage');
@@ -664,16 +669,18 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     try {
       // The RUNTIME configuration wins when the startup load adopted
       // one (#1211): the deployment's served file, fetched once, is
-      // what the web re-resolves too. The bundled asset is the offline
-      // fallback — an empty runtime map means the fetch never answered
-      // (or nothing was adopted), and the bundled copy is read as
-      // before. A reload (a locale drift) re-resolves the CACHED parse
-      // instead of re-reading the source — the same rule the web
-      // states for its own re-resolve. A failed first load caches
-      // nothing, so its retry re-reads.
+      // what the web re-resolves too. The adoption test is the load
+      // having SUCCEEDED (isLoaded), not the map being non-empty: an
+      // empty served document is a legal bare deployment, and the
+      // bundled cards must not resurface behind it. The bundled asset
+      // is the fallback for the not-adopted case (transport failure,
+      // offline start). A reload (a locale drift) re-resolves the
+      // CACHED parse instead of re-reading the source — the same rule
+      // the web states for its own re-resolve. A failed first load
+      // caches nothing, so its retry re-reads.
       final Map<String, dynamic> config =
           _cachedConfig ??
-          (GenieAiConfig.config.isNotEmpty
+          (GenieAiConfig.isLoaded
               ? GenieAiConfig.config
               : jsonDecode(
                   await rootBundle.loadString(

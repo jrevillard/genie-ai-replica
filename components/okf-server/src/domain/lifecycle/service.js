@@ -233,9 +233,24 @@ function createLifecycle({
    *     Error / doc gone.
    * GATE SCOPE (the trap): the repo's OWN bundle zip is itself a doc-repo file
    * reporting 'Ingested' + is_bundle=true — the gate reads the repo's
-   * source_documents[] list EXCLUSIVELY (never okf_repo_id scans), so crawl
-   * repos (no source_documents) are structurally unaffected.
+   * source_documents[] list EXCLUSIVELY (never okf_repo_id scans). The list
+   * is the RETAINED durable record (#1793): it spans EVERY import into the
+   * repository — the documents imports' entries AND, since #1791, the
+   * crawl's own source entry — so the gate answers "do the sources THIS
+   * repository still own still serve?" over all of them.
    */
+  /** THE GATE'S REFUSAL NAMES THE IMPORT (issue #1814): the retained
+   * durable list (#1793) spans every import into the repository, so a
+   * blocking file may predate the transition the steward just asked for —
+   * the entry's imported_at stamp says which import brought it. An entry
+   * without the marker (a pre-marker retention) stays bare: the date is
+   * additive, never invented. */
+  function nameWithImport(name, entry) {
+    const stamp = entry && entry.imported_at;
+    const day = typeof stamp === 'string' && !Number.isNaN(Date.parse(stamp)) ? stamp.slice(0, 10) : null;
+    return day ? `${name} (imported ${day})` : String(name);
+  }
+
   async function sourcesBusyBlocker(repo) {
     const sources = (repo && Array.isArray(repo.source_documents) && repo.source_documents) || [];
     if (sources.length === 0) return null;
@@ -259,7 +274,7 @@ function createLifecycle({
           .toLowerCase()
           .trim();
         if (status === 'ingesting' || status === 'ingested' || status === 'ingested with warnings') {
-          serving.push(f.file_name || s.file_name || s.file_id);
+          serving.push(nameWithImport(f.file_name || s.file_name || s.file_id, s));
           if (serving.length > 0) break; // one serving source blocks — don't pay N×timeout on the rest
         }
       } catch (err) {
@@ -282,7 +297,7 @@ function createLifecycle({
         // FAIL-CLOSED: if doc-repo cannot tell us the status, treat the source
         // as still serving (a transient outage must not double-serve content).
         logger.warn('SOURCES-BUSY re-check failed (fail-closed)', { file_id: s.file_id, error: err.message });
-        serving.push(s.file_name || s.file_id);
+        serving.push(nameWithImport(s.file_name || s.file_id, s));
         break; // fail-closed already decided the outcome — cap the transition latency
       }
     }

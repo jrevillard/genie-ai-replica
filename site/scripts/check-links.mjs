@@ -27,8 +27,9 @@
  * section slug, the published URL of a page is simply its content path, and
  * the URL family cannot move.
  *
- * Finally it rejects a link to the project on the wrong GitLab host: the
- * repository is self-hosted, and a `gitlab.com` link to it answers 403.
+ * Finally it rejects a link to the project on the frozen legacy GitLab
+ * instance: the repository moved to gitlab.com (2026-12-04), and the
+ * pre-migration self-hosted copy no longer follows this tree.
  *
  * It also validates what a page CLAIMS about a line pin. A front-matter
  * `pins:` list of rows `"path:line: expected substring"` (the path written
@@ -513,7 +514,10 @@ const sourcePathProblems = [];
 //
 //   - SOURCE_PATH follows every path under the backend and the shared
 //     library, pinned or not, and the backend-relative `src/...` and
-//     `shared/lib/...` shorthands.
+//     `shared/lib/...` shorthands — but only when the URL that carries the
+//     path (if any) names this project: a fork's or a mirror's copy must not
+//     be validated against this tree.  GitLab's `?ref_type=heads` query
+//     string between the path and the pin is tolerated (#3229).
 //   - PINNED_REPO_PATH follows a line pin on any other path written from the
 //     repository root, or named by a GitLab blob link to this project (read
 //     as a path of this repository).
@@ -545,22 +549,55 @@ const PROJECT_WEB_PATH = 'international-telecommunications-union/genie-ai';
 const BLOB_LINK_PATH = new RegExp(`^.*${PROJECT_WEB_PATH}/-/blob/[^/]+/`);
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
+// GitLab appends a query string to a blob URL when the address bar sits on a
+// branch (`/-/blob/main/env?ref_type=heads#L12`), so a pin may be separated
+// from its path by one.  The fragment is non-capturing and sits between the
+// path and the pin in every scan that reads a pin; the character set is a
+// query's own (`key=value&…`), so a `:12` pin right after the query is still
+// read as a pin, not swallowed (#3229).
+const QUERY = String.raw`(?:\?[\w=&.%-]*)?`;
 // The path families the scoped scan follows, as one regex fragment: the
 // SOURCE_PATH scan and the anchorless scan's skip rule must stay the same
 // list, so both are built from this one copy.
 const SOURCE_PATH_FAMILY_SRC = String.raw`(?:components/gov-chat-backend|components/shared/lib|shared/lib|src/(?:host|domain|adapters|ports))`;
 const SOURCE_PATH = new RegExp(
-  String.raw`(${SOURCE_PATH_FAMILY_SRC}/[A-Za-z0-9_./@+~%-]+)(?:(${LINE_PIN.source}))?`,
+  String.raw`(${SOURCE_PATH_FAMILY_SRC}/[A-Za-z0-9_./@+~%-]+)${QUERY}(?:(${LINE_PIN.source}))?`,
   'g'
 );
-const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)(${LINE_PIN.source})`, 'g');
+const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)${QUERY}(${LINE_PIN.source})`, 'g');
 // A blob link to this project: its path follows the single-segment ref after
 // `/-/blob/`. Used for the anchorless shape (no line pin), whose only claim
 // is that the file exists — the pinned shapes above carry the pin checks.
-const ANCHORLESS_BLOB = new RegExp(`${PROJECT_WEB_PATH}/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%#-]+)`, 'g');
+// The captured path carries the query string and any pin that follows it,
+// so the pin test below sees a pin written after a query string and leaves
+// the link to the pinned scans.
+const ANCHORLESS_BLOB = new RegExp(
+  `${PROJECT_WEB_PATH}/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%#-]+${QUERY}(?:${LINE_PIN.source})?)`,
+  'g'
+);
 // The paths the scoped SOURCE_PATH scan follows; it checks their existence
 // whether they carry a pin or not, so the anchorless scan skips them.
 const SOURCE_PATH_FAMILY = new RegExp(String.raw`^${SOURCE_PATH_FAMILY_SRC}/`);
+
+/**
+ * True when the position sits inside a URL that does not name this project
+ * (#3236): the path it carries is another repository's copy — a fork, a
+ * mirror — and must not be validated against this tree.  The scan follows
+ * paths in prose too, so the test is whether the match sits inside a URL,
+ * not whether the text is a link.  A URL names the project the same way
+ * BLOB_LINK_PATH reads one: its text carries PROJECT_WEB_PATH.
+ */
+function insideForeignUrl(text, at) {
+  let start = at;
+  while (start > 0 && !/\s/.test(text[start - 1])) start -= 1;
+  let end = at;
+  while (end < text.length && !/\s/.test(text[end])) end += 1;
+  const run = text.slice(start, end);
+  const scheme = /[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(run);
+  if (!scheme || scheme.index > at - start) return false;
+  return !run.includes(PROJECT_WEB_PATH);
+}
+
 const statCache = new Map();
 const lineCountCache = new Map();
 
@@ -651,6 +688,7 @@ function checkSourcePaths(file, lineNo, text) {
   const report = (path, reason) => sourcePathProblems.push({ file: relFile, line: lineNo, path, reason });
   const scoped = [...text.matchAll(SOURCE_PATH)];
   for (const m of scoped) {
+    if (insideForeignUrl(text, m.index)) continue;
     const matched = m[1];
     if (matched.includes('node_modules')) continue;
     if (matched.includes('...') || matched.includes('…')) continue;
@@ -696,8 +734,12 @@ function checkSourcePaths(file, lineNo, text) {
   // not an entry of the checkout (a local-only `.env*`) cannot be checked
   // against it.
   for (const m of text.matchAll(ANCHORLESS_BLOB)) {
-    // A bare-form path in prose carries the sentence's punctuation with it.
-    const path = m[2].split('#')[0].replace(/[.,;:]+$/, '');
+    // A bare-form path in prose carries the sentence's punctuation with it,
+    // and the capture carries GitLab's query string when the URL has one.
+    const path = m[2]
+      .split('#')[0]
+      .split('?')[0]
+      .replace(/[.,;:]+$/, '');
     if (LINE_PIN.test(m[2])) continue;
     if (SOURCE_PATH_FAMILY.test(path)) continue;
     if (path.includes('...') || path.includes('node_modules')) continue;
@@ -708,8 +750,16 @@ function checkSourcePaths(file, lineNo, text) {
   }
 }
 
-// The repository is self-hosted: a link to it on gitlab.com answers 403.
-const WRONG_HOST_PREFIXES = ['http://gitlab.com/un/itu/', 'https://gitlab.com/un/itu/'];
+// The project moved to gitlab.com on 2026-12-04; the legacy self-hosted
+// instance is frozen.  A link to the project there strands the reader on a
+// stale copy, so that host is the wrong-host family the rule flags.  The
+// prefixes cannot derive from PROJECT_WEB_PATH: the legacy instance carried
+// the project under `un/itu/genie-ai`, a path the gitlab.com group path does
+// not contain.
+const WRONG_HOST_PREFIXES = [
+  'http://opensource.unicc.org/un/itu/genie-ai',
+  'https://opensource.unicc.org/un/itu/genie-ai'
+];
 
 function isWrongHost(target) {
   const lower = target.toLowerCase();

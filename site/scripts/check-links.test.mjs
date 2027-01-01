@@ -241,20 +241,20 @@ test('ignores a relative link to a file', () => {
   assert.equal(r.code, 0, r.out);
 });
 
-test('rejects a link to the project on the wrong GitLab host', () => {
+test('rejects a link to the project on the frozen legacy GitLab instance', () => {
   const root = fixture();
   writeFileSync(
     join(root, 'docs/operate/page.md'),
-    '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://gitlab.com/un/itu/genie-ai/-/blob/main/x.js)\n'
+    '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/x.js)\n'
   );
   const r = run(root);
   assert.equal(r.code, 1);
   assert.match(r.out, /wrong GitLab host/);
-  assert.match(r.out, /gitlab\.com\/un\/itu\/genie-ai/);
+  assert.match(r.out, /opensource\.unicc\.org\/un\/itu\/genie-ai/);
   assert.ok(r.out.includes('use https://gitlab.com/international-telecommunications-union/genie-ai'), r.out);
 });
 
-test('accepts a link to the project on the self-hosted GitLab', () => {
+test('accepts a link to the project on its gitlab.com host', () => {
   const root = fixture();
   write(root, 'x.js', 'x\n');
   writeFileSync(
@@ -275,11 +275,21 @@ test('treats a link with an uppercase scheme as an absolute URL', () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test('accepts the pre-migration path on gitlab.com — the rule guards the frozen legacy instance, not the old path', () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n[old](https://gitlab.com/un/itu/genie-ai/-/blob/main/x.js)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
+
 test('rejects the wrong GitLab host whatever the case of the host', () => {
   const root = fixture();
   writeFileSync(
     join(root, 'docs/operate/page.md'),
-    '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://GitLab.com/un/itu/genie-ai/-/blob/main/x.js)\n'
+    '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://OpenSource.UNICC.org/un/itu/genie-ai/-/blob/main/x.js)\n'
   );
   const r = run(root);
   assert.equal(r.code, 1);
@@ -551,6 +561,60 @@ test('rejects a dead source path inside a GitLab blob link', () => {
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /src\/host\/removed\.js/);
+});
+
+test('rejects a line pin written after a query string on a shared-library path', () => {
+  const root = sourcePage('See `components/shared/lib/logger.js?ref_type=heads#L999999`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('components/shared/lib/logger.js#L999999'), r.out);
+});
+
+test('rejects a line pin written after a query string on a repository-rooted path', () => {
+  const root = rootedPage('Range `env?ref_type=heads#L999999`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('env#L999999'), r.out);
+});
+
+test('rejects a line pin written after a query string in a GitLab blob link, once', () => {
+  const root = rootedPage(
+    '[env](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/env?ref_type=heads#L999999)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.equal(r.out.match(/past the end/g).length, 1, r.out);
+});
+
+test('accepts a valid line pin written after a query string', () => {
+  const root = sourcePage('Live `components/shared/lib/logger.js?ref_type=heads#L1`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('ignores a backend path inside a URL that names another repository', () => {
+  const root = sourcePage(
+    'See https://gitlab.com/someone/other/-/blob/main/components/gov-chat-backend/src/host/main.js#L9999 in a fork.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('ignores a backend path in a Markdown link to another repository', () => {
+  const root = sourcePage(
+    '[fork](https://gitlab.com/someone/other/-/blob/main/components/gov-chat-backend/src/host/main.js#L9999)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('ignores a backend-relative src path inside a foreign URL', () => {
+  const root = sourcePage('At https://example.com/mirror/src/host/main.js#L9999.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
 });
 
 test('ignores source placeholders and paths inside fenced code blocks', () => {
@@ -827,6 +891,25 @@ test('accepts an anchorless blob link whose file exists', () => {
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+});
+
+test('accepts an anchorless blob link that carries a query string', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[readme](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/README.md?ref_type=heads)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('reports a pinned blob link with a query string once — the pin scan owns it', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[gone](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/GONE.md?ref_type=heads#L2)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.equal(r.out.match(/GONE\.md/g).length, 1, r.out);
 });
 
 test('reports a pinned blob link once — the pin scan owns it, not the anchorless scan', () => {

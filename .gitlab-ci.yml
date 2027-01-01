@@ -5910,6 +5910,20 @@ chart:lint:
       assert '/app/dist/config' not in dump, 'the DEFAULT render mounts over the baked config'
       print('frontend branding: the default render carries no branding plumbing')
       PY
+    # The collector exporters' retry-cap gate (#3360): every exporter
+    # block with retry_on_failure enabled must carry the pinned
+    # max_elapsed_time 300s (!1862) on BOTH lanes — the compose config
+    # AND the rendered collector CRs above — with deliberate exceptions
+    # on an explicit allowlist (today: the agent's otlphttp/gateway,
+    # #3358). !1862 closed the lone forever-retry outlier by hand;
+    # without this gate a future exporter added without a cap re-opens
+    # the wedge silently. The gate's body lives in
+    # scripts/ci/exporter-retry-cap-check.py; its branches run in the
+    # pytest sibling, the way arango-credential-check.py's do: a gate
+    # that stops catching a forever-retry exporter is a silently
+    # weaker audit.
+    - python3 scripts/ci/exporter-retry-cap-check.py configs/otel/otel-collector-config.yaml /tmp/rendered-full.yaml
+    - python3 -m pytest scripts/ci/test_exporter_retry_cap_check.py -q
     # Production topology render. The GPU node host is the SAME in every
     # CI render (https://gpu.ci-render.local:444 — see
     # charts/ci/README.md): this job's prod render and chart:crd-validate's
@@ -6265,6 +6279,11 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        # The collector exporters' retry-cap gate (#3360) reads the
+        # compose collector config: a change to it must rerun the gate
+        # that holds it to the pinned cap, or the drift it exists to
+        # catch lands unnoticed.
+        - configs/otel/**/*
         # The tool-catalog pin reads the kind vocabulary from the loader's
         # own type: a ToolKind change must rerun the gate that holds the
         # catalog to it, or the drift it exists to catch ships silently.
@@ -6277,6 +6296,9 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        # The retry-cap gate's compose input (see the MR-event rule
+        # above) — the two lists must judge the same surface.
+        - configs/otel/**/*
         - configs/agent/**/*
         - components/agent-service/agent/kernel_contracts.py
         - .gitlab-ci.yml

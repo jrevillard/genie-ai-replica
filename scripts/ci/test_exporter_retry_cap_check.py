@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests for the exporter retry-cap gate (#3360).
+
+The gate answers ONE question per collector exporter on BOTH lanes
+(the compose collector config and the chart's rendered
+OpenTelemetryCollector CRs): does a retrying exporter stop retrying at
+the pinned 300s? A retrying exporter with no cap, or a cap other than
+300s, FAILS unless it sits on the gate's explicit allowlist (today:
+the chart agent's otlphttp/gateway — #3358). Non-retrying exporters
+are not judged. A lane the gate cannot see exporters on fails loudly —
+a vacuous pass is a false pass.
+
+The gate is a hyphenated script, so the tests drive it as the pipeline
+does — a subprocess over temp files — and assert its exit code and its
+own words.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+SCRIPT = Path(__file__).with_name("exporter-retry-cap-check.py")
+
+
+def _retry(cap=None, enabled=True):
+    block = {"enabled": enabled, "initial_interval": "5s", "max_interval": "30s"}
+    if cap is not None:
+        block["max_elapsed_time"] = cap
+    return block
+
+
+def _exporter(retry=None):
+    body = {"endpoint": "http://sink.example/insert"}
+    if retry is not None:
+        body["retry_on_failure"] = retry
+    return body
+
+
+def _compose_doc(exporters):
+    return {"exporters": exporters}
+
+
+def _cr_doc(name, exporters, mode="deployment"):
+    return {
+        "apiVersion": "opentelemetry.io/v1beta1",
+        "kind": "OpenTelemetryCollector",
+        "metadata": {"name": name},
+        "spec": {"mode": mode, "config": {"exporters": exporters}},
+    }
+
+
+def _run(tmp_path, compose_docs, render_docs):
+    compose = tmp_path / "collector-config.yaml"
+    render = tmp_path / "rendered.yaml"
+    compose.write_text(yaml.safe_dump_all(compose_docs))
+    render.write_text(yaml.safe_dump_all(render_docs))
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), str(compose), str(render)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_a_capped_exporter_passes(tmp_path):
+    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))})]
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], render)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "compose otlp_http: max_elapsed_time 300s" in result.stdout
+
+
+def test_a_retrying_exporter_without_a_cap_fails(tmp_path):
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry())})], [])
+    assert result.returncode == 1
+    assert "FAIL compose otlp_http" in result.stdout
+    assert "without max_elapsed_time" in result.stdout
+
+
+def test_a_cap_other_than_the_pinned_300s_fails(tmp_path):
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("60s"))})], [])
+    assert result.returncode == 1
+    assert "FAIL compose otlp_http" in result.stdout
+    assert "60s, expected 300s" in result.stdout
+
+
+def test_an_exporter_that_does_not_retry_is_not_judged(tmp_path):
+    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))})]
+    result = _run(tmp_path, [_compose_doc({"nop": _exporter()})], render)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAIL" not in result.stdout
+
+
+def test_a_retry_block_disabled_is_not_judged(tmp_path):
+    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))})]
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled=False))})], render)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAIL" not in result.stdout
+
+
+def test_the_agent_gateway_exception_is_allowed_explicitly(tmp_path):
+    # The chart agent's uncapped otlphttp/gateway is the ONE live
+    # exception (#3358): it must ride an explicit allowlist row, never a
+    # silent skip.
+    result = _run(
+        tmp_path,
+        [_compose_doc({"otlp_http": _exporter(_retry("300s"))})],
+        [_cr_doc("genieai-agent", {"otlphttp/gateway": _exporter(_retry())}, mode="daemonset")],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ALLOWED chart genieai-agent otlphttp/gateway" in result.stdout
+    assert "#3358" in result.stdout
+
+
+def test_a_chart_exporter_without_a_cap_fails(tmp_path):
+    result = _run(
+        tmp_path,
+        [_compose_doc({"otlp_http": _exporter(_retry("300s"))})],
+        [_cr_doc("genieai-collector", {"otlphttp/unknown-sink": _exporter(_retry())})],
+    )
+    assert result.returncode == 1
+    assert "FAIL chart genieai-collector otlphttp/unknown-sink" in result.stdout
+
+
+def test_a_chart_cap_other_than_the_pinned_300s_fails(tmp_path):
+    result = _run(
+        tmp_path,
+        [_compose_doc({"otlp_http": _exporter(_retry("300s"))})],
+        [_cr_doc("genieai-collector", {"otlphttp/unknown-sink": _exporter(_retry("5m"))})],
+    )
+    assert result.returncode == 1
+    assert "5m, expected 300s" in result.stdout
+
+
+def test_both_lanes_are_judged_in_one_invocation(tmp_path):
+    # The pipeline's real call shape: the compose config and the rendered
+    # chart (gateway collector capped, the agent's exception allowed).
+    compose = {
+        "otlp_http": _exporter(_retry("300s")),
+        "otlp_http/victoriatraces": _exporter(_retry("300s")),
+        "prometheusremotewrite": _exporter(_retry("300s")),
+        "nop": _exporter(),
+    }
+    result = _run(
+        tmp_path,
+        [_compose_doc(compose)],
+        [
+            _cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}),
+            _cr_doc("genieai-agent", {"otlphttp/gateway": _exporter(_retry())}, mode="daemonset"),
+        ],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    for line in (
+        "compose otlp_http: max_elapsed_time 300s",
+        "compose otlp_http/victoriatraces: max_elapsed_time 300s",
+        "compose prometheusremotewrite: max_elapsed_time 300s",
+        "chart genieai-collector otlphttp/victorialogs: max_elapsed_time 300s",
+        "ALLOWED chart genieai-agent otlphttp/gateway",
+    ):
+        assert line in result.stdout, line
+
+
+def test_a_vacuous_compose_lane_fails_loudly(tmp_path):
+    # A compose file without an exporters block judges nothing: the gate
+    # must refuse the vacuous pass, not read it as OK.
+    result = _run(tmp_path, [{"receivers": {"otlp": {}}}], [])
+    assert result.returncode == 1
+    assert "no exporters block" in result.stdout
+
+
+def test_a_render_without_a_collector_fails_loudly(tmp_path):
+    # The render is expected to carry the collector CRs (the pipeline's
+    # full render always does); a render without one judges nothing and
+    # must fail loudly rather than pass vacuously.
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], [{"kind": "Service"}])
+    assert result.returncode == 1
+    assert "no OpenTelemetryCollector" in result.stdout

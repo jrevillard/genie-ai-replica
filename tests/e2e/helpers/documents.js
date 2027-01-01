@@ -225,7 +225,18 @@ async function sweepDeleteOneFile(request, file, token) {
   try {
     let res = await attempt();
     if (res.status === 409 && res.data && res.data.code === 'STILL_SERVING') {
-      const retractRes = await request('POST', `/api/files/${file_id}/retract`, { headers });
+      // The retract is a POST: outside RFC 7231 idempotency, so the
+      // edge-reset retry is per-call, not method-wide (#1892 — inventory
+      // entry 4 in tests/e2e/CLAUDE.md). Its effect converges: retracting
+      // an already-retracted file is a no-op at the chunk level, and the
+      // sweep dedupes its candidates by id. Without the opt-in, up to 20
+      // retract legs per sweep ride the bare transport, and the venue's
+      // once-per-load edge reset converts a transport artifact into a
+      // spurious cleanup failure.
+      const retractRes = await request('POST', `/api/files/${file_id}/retract`, {
+        headers,
+        edgeResetRetry: true
+      });
       if (retractRes.status < 200 || retractRes.status >= 300) {
         // A 401 on this leg is the same token-expiry diagnosis the delete
         // legs produce (verdict + expiry label), not a generic detail —

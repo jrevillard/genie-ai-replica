@@ -1,6 +1,7 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
 const { withWelcomeSession, withComposerSession, DEFAULT_SESSION, DEFAULT_VIEWPORT } = require('./welcome');
 const chatbot = require('./chatbot');
 
@@ -197,6 +198,24 @@ test('the session viewport is a COPY of the default viewport, not the shared obj
   expect(DEFAULT_SESSION.viewport, 'the copy carries the default values').toEqual(DEFAULT_VIEWPORT);
 });
 
+test('the compositing settle gate polls on the cadence its doc block claims (#1905)', () => {
+  // `expect.poll` reads `intervals` (an ARRAY) and silently ignores an
+  // `interval` key — the pre-#1905 code asked for a flat 250 ms and got
+  // the default 100/250/500/1000 ramp, with no warning on either side.
+  // No offline behavioral pin can see the difference (the wrong key
+  // fails nothing, and the cadence lives in Playwright's own poller), so
+  // the option NAME is the contract, and the source read is the cheapest
+  // independent guard (the documents.spec.js precedent): it fails when
+  // the key regresses and survives an identifier-only refactor. The
+  // accepted trade-off: hoisting the cadence into a named constant (a
+  // behavior-preserving change) also turns this red — the pin reads the
+  // literal because the literal IS the contract; update the pin with
+  // such a refactor, do not delete it.
+  const source = fs.readFileSync(require.resolve('./welcome'), 'utf8');
+  expect(source, 'the settle gate asks for the flat 250 ms cadence').toMatch(/intervals: \[250\]/);
+  expect(source, 'the ignored singular key is gone').not.toMatch(/\binterval: 250\b/);
+});
+
 test.describe('the welcome session closes itself', () => {
   test('a body that succeeds returns its value, and the context is closed once', async () => {
     const { browser, log } = fakeBrowser();
@@ -246,6 +265,101 @@ test.describe('the welcome session closes itself', () => {
     expect(caught, 'the body failure is still the verdict').toBe(bodyError);
     expect(caught.message, 'the close failure joins the body failure').toContain('the body failed');
     expect(caught.message, 'the close failure is named').toContain('the context refused to close');
+    expect(log.closes, 'the close was attempted').toBe(1);
+  });
+
+  test('a body that throws a STRING keeps the verdict and the close failure joins it (#1906)', async () => {
+    // A thrown primitive is not a mutable Error: the pre-#1906 in-place
+    // adornment on it is a sloppy-mode silent no-op — the close failure
+    // was swallowed ENTIRELY, the opposite of the loud-cleanup contract.
+    // The verdict now travels as a wrapped Error: the original throw is
+    // its cause, the close failure joins its message.
+    const { browser, log } = fakeBrowser({ closeFails: true });
+
+    const caught = await rejection(
+      withWelcomeSession(browser, {}, async () => {
+        throw 'the body failed as a string';
+      })
+    );
+
+    expect(caught, 'the verdict is an Error, not the bare primitive').toBeInstanceOf(Error);
+    expect(caught.message, 'the string throw is named').toContain('the body failed as a string');
+    expect(caught.message, 'the close failure is named').toContain('the context refused to close');
+    expect(caught.cause, 'the original throw is kept as the cause').toBe('the body failed as a string');
+    expect(log.closes, 'the close was attempted').toBe(1);
+  });
+
+  test('a body that throws NULL keeps the verdict and the close failure joins it (#1906)', async () => {
+    // The sharpest pre-#1906 arm: adorning null threw a TypeError out of
+    // the cleanup, which REPLACED the verdict — the runner then diagnosed
+    // the teardown instead of the cause, the exact failure the helper
+    // exists to prevent. The wrap keeps the original (null) as the cause.
+    const { browser, log } = fakeBrowser({ closeFails: true });
+
+    const caught = await rejection(
+      withWelcomeSession(browser, {}, async () => {
+        throw null;
+      })
+    );
+
+    expect(caught, 'the verdict is an Error, not a TypeError from the cleanup').toBeInstanceOf(Error);
+    expect(caught.message, 'the cleanup TypeError did not replace the verdict').not.toContain(
+      'Cannot set properties of null'
+    );
+    expect(caught.message, 'the close failure is named').toContain('the context refused to close');
+    expect(caught.cause, 'the original throw is kept as the cause').toBeNull();
+    expect(log.closes, 'the close was attempted').toBe(1);
+  });
+
+  test('a body that throws a FROZEN Error still gets the close failure joined (#1906)', async () => {
+    // The adornment's write is verified, not assumed: a frozen Error
+    // makes the in-place write a sloppy-mode silent no-op — the same
+    // swallow the wrap path exists to prevent, one trigger narrower.
+    // The wrap carries the verdict instead: the frozen error is the
+    // cause, its message and the close failure's are both on the wrap.
+    const { browser, log } = fakeBrowser({ closeFails: true });
+    const frozenError = Object.freeze(new Error('the body failed frozen'));
+
+    const caught = await rejection(
+      withWelcomeSession(browser, {}, async () => {
+        throw frozenError;
+      })
+    );
+
+    expect(caught, 'the frozen error cannot carry the suffix — the wrap does').not.toBe(frozenError);
+    expect(caught.message, 'the body failure is named').toContain('the body failed frozen');
+    expect(caught.message, 'the close failure is named').toContain('the context refused to close');
+    expect(caught.cause, 'the original error is kept as the cause').toBe(frozenError);
+    expect(log.closes, 'the close was attempted').toBe(1);
+  });
+
+  test('a body that throws an object with a THROWING message getter keeps the verdict (#1906)', async () => {
+    // The message READ rides the same try as the write: a hostile
+    // object whose getter throws must not throw out of the cleanup
+    // either — that would replace the verdict with the getter's
+    // TypeError, the same verdict-stealing class the wrap path exists
+    // to prevent. The wrap carries the verdict; the getter's text never
+    // surfaces and the hostile object stays the cause.
+    const { browser, log } = fakeBrowser({ closeFails: true });
+    const hostile = {
+      get message() {
+        throw new TypeError('the getter refuses');
+      }
+    };
+
+    const caught = await rejection(
+      withWelcomeSession(browser, {}, async () => {
+        throw hostile;
+      })
+    );
+
+    expect(caught, 'the verdict is the wrap, not the getter TypeError').toBeInstanceOf(Error);
+    expect(caught.message, 'the getter throw did not replace the verdict').not.toContain('the getter refuses');
+    expect(caught.message, 'the unobtainable message is named honestly, never as a literal undefined').toContain(
+      'the body failure has no readable message'
+    );
+    expect(caught.message, 'the close failure is named').toContain('the context refused to close');
+    expect(caught.cause, 'the hostile object is kept as the cause').toBe(hostile);
     expect(log.closes, 'the close was attempted').toBe(1);
   });
 });

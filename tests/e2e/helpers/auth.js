@@ -43,9 +43,12 @@ function isEdgeResetReply(status, bodyText) {
  *  or the race landed before any headers (a raw ECONNRESET — Node does
  *  not distinguish a mid-body reset, which an idempotent re-issue also
  *  survives; the bound and the verbatim rethrow keep either shape
- *  honest). */
-function isEdgeResetRetryEligible(method, error) {
-  if (!IDEMPOTENT_METHODS.includes(method) || !error) {
+ *  honest). `mayRetry` is the admission decision, computed ONCE in
+ *  `request()` — RFC 7231 idempotent methods, plus the one sanctioned
+ *  convergent POST (the sweep's retract) when its caller asks for it —
+ *  so the two arms can never disagree about who may retry. */
+function isEdgeResetRetryEligible(mayRetry, error) {
+  if (!mayRetry || !error) {
     return false;
   }
   if (error.code === 'ECONNRESET') {
@@ -59,9 +62,9 @@ function isEdgeResetRetryEligible(method, error) {
  *  is that text — the rejection arm never fires for that caller. A JSON
  *  content type is the endpoint's OWN verdict (a product envelope can
  *  quote the reset text verbatim) and is never retried. */
-function isRawEdgeReset(method, res) {
+function isRawEdgeReset(mayRetry, res) {
   return (
-    IDEMPOTENT_METHODS.includes(method) &&
+    mayRetry &&
     isEdgeResetReply(res.status, res.data) &&
     !/json/i.test(String((res.headers && res.headers['content-type']) || ''))
   );
@@ -72,9 +75,17 @@ function isRawEdgeReset(method, res) {
  * @param {string} method - HTTP method
  * @param {string} path - URL path
  * @param {object} [options] - Additional options (headers, body, raw,
- *   contentType, timeoutMs) — `timeoutMs` overrides the 30 s transport
- *   budget for a caller whose leg is legitimately slower (the venue
- *   profile's agent posture probe); expiry stays the failure.
+ *   contentType, timeoutMs, edgeResetRetry) — `timeoutMs` overrides the
+ *   30 s transport budget for a caller whose leg is legitimately slower
+ *   (the venue profile's agent posture probe); expiry stays the failure.
+ *   `edgeResetRetry: true` admits the POST (and only a POST) into the
+ *   bounded edge-reset retry — a per-call opt-in for a POST whose effect
+ *   converges (the sweep's retract, #1892; sanctioned in
+ *   tests/e2e/CLAUDE.md's retry inventory, entry 4), never a widening of
+ *   POST at large. Any other combination — another method, or a truthy
+ *   value that is not the literal `true` — is REFUSED with a rejection
+ *   naming the option: an opt-in the mechanism cannot honour is never
+ *   silently ignored (the #1905 lesson).
  * @returns {Promise<{status: number, data: object, headers: object}>}
  */
 function request(method, path, options = {}) {
@@ -161,10 +172,40 @@ function request(method, path, options = {}) {
       req.end();
     });
 
-  // A non-idempotent method can never retry: hand it the bare transport —
-  // the gate's method set already says no, but the short-circuit makes the
-  // POST contract visible in code, not only in two predicates.
-  if (!IDEMPOTENT_METHODS.includes(method)) {
+  // The admission decision is computed ONCE here, and both retry arms
+  // read it — they can never disagree about who may retry. RFC 7231
+  // idempotent methods are admitted by the method set; a non-idempotent
+  // method only by the per-call opt-in (`edgeResetRetry: true`, #1892),
+  // whose convergence argument names the sweep's retract POST and
+  // nothing else. A flag the mechanism cannot honour — another method,
+  // or a value that is not the literal `true` — is refused LOUD: an
+  // opt-in silently absorbed is the caller believing it opted in while
+  // riding the bare transport (the #1905 lesson, one layer down).
+  const retryAllowed = options.edgeResetRetry === true && method === 'POST';
+  if (options.edgeResetRetry !== undefined && !retryAllowed) {
+    // String(), not JSON.stringify: the guard exists FOR garbage values,
+    // and a BigInt or a circular object would make the serializer throw
+    // synchronously out of request() — the helper always returns a
+    // promise, even about a bad flag. Even String() can throw (an object
+    // engineered to refuse its ToPrimitive conversion), so the rendering
+    // carries its own fallback: the refusal still names the option and
+    // the inventory entry.
+    let rendered;
+    try {
+      rendered = String(options.edgeResetRetry);
+    } catch {
+      rendered = 'an unrenderable value';
+    }
+    return Promise.reject(
+      new Error(
+        `edgeResetRetry is POST-only and literal-true: ${method} with ${rendered} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
+      )
+    );
+  }
+  const mayRetry = IDEMPOTENT_METHODS.includes(method) || retryAllowed;
+  if (!mayRetry) {
+    // Bare transport, visible in code: the gate's method set already
+    // says no, but the short-circuit makes the POST contract explicit.
     return attempt();
   }
   let attemptsLeft = EDGE_RESET_MAX_ATTEMPTS;
@@ -172,13 +213,13 @@ function request(method, path, options = {}) {
     attempt()
       .catch((error) => {
         attemptsLeft -= 1;
-        if (attemptsLeft > 0 && isEdgeResetRetryEligible(method, error)) {
+        if (attemptsLeft > 0 && isEdgeResetRetryEligible(mayRetry, error)) {
           return run();
         }
         throw error;
       })
       .then((res) => {
-        if (isRawEdgeReset(method, res)) {
+        if (isRawEdgeReset(mayRetry, res)) {
           attemptsLeft -= 1;
           if (attemptsLeft > 0) {
             return run();
@@ -369,12 +410,12 @@ const SESSION_MINT_TIMEOUT_MS = 420000;
  * left for that gap. With the login counted, 135 + 60 + 180 = 375 s,
  * inside the hook's 420 s (SESSION_MINT_TIMEOUT_MS).
  *
- * The arithmetic counts ONE attempt per call: the idempotent legs also
- * carry the sanctioned edge-reset retry (#1847, up to 3 attempts × 30 s
- * each), so a reset landing inside the sweep window can stretch it past
- * these bounds — the margins above (~60 s on the token, 45 s on the
- * hook) are what absorbs it, and the sweep reports a token-expiry 401
- * by name if they ever do not.
+ * The arithmetic counts ONE attempt per call: the idempotent legs and
+ * the sweep's retract leg (#1892) also carry the sanctioned edge-reset
+ * retry (#1847, up to 3 attempts × 30 s each), so a reset landing inside
+ * the sweep window can stretch it past these bounds — the margins above
+ * (~60 s on the token, 45 s on the hook) are what absorbs it, and the
+ * sweep reports a token-expiry 401 by name if they ever do not.
  *
  * The wave width is bounded by the BUDGET and by what a shared stack
  * can take. The engine says how the contention behaves, and both

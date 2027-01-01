@@ -79,6 +79,24 @@ in the error (never silently tolerated).
      the deadline, a permanent error thrown at once, expiry loud with the
      last observed error. Provisioning infra, not an assertion path — the
      retry never covers a spec's own verdict.
+  4. `helpers/documents.js`'s `sweepDeleteOneFile()` retract leg — the
+     sweep's `POST .../retract` remedy (#1864), admitted into the SAME
+     bounded gate as entry 1 through the per-call
+     `edgeResetRetry: true` opt-in (#1892): a bare `POST` sits outside
+     RFC 7231 idempotency, so the opt-in travels on the call, never on
+     the method set — and it admits only a POST: the convergence
+     argument names the retract, and no other method may ride the flag. What makes THIS POST honest to re-issue: its EFFECT
+     converges — retracting an already-retracted file is a no-op at the
+     chunk level, a retracted-again answer is a convergent state, and the
+     sweep dedupes its candidates by id, so concurrent doubles stay out.
+     Same signature, same three-attempt bound, no sleep, the LAST
+     observed outcome verbatim; a product refusal (dataprep's 500) is
+     still answered once. Without it, up to `SWEEP_DOCS_MAX_DELETES`
+     retract legs per sweep rode the bare transport, and the venue's
+     once-per-load edge reset (#1847) converted a transport artifact into
+     a spurious cleanup failure. Sanctioned by the W-A365 dispatch that
+     assigns #1892's own recommended option 1 (worker-recorded
+     2027-01-02).
 
   **The boundary, worked out — the refused FR-translation probe (#1984 —
   operator ruling, 2026-11-17, coordination board #1216, note 127389).** A

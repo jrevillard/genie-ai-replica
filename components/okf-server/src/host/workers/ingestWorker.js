@@ -528,7 +528,7 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
           return { claim: adopted.worker_claimed_at, attempts: adopted.ingest_attempts };
         }
         logger.warn(
-          'Ingest worker: claim stamp CAS missed after a connection failure and the stamp did not land — the row moved under this claim',
+          'Ingest worker: claim stamp CAS missed after a connection failure and the stamp did not land (the row moved under this claim, or the probe could not confirm)',
           {
             repo_id: repoId,
             concept_id: conceptId
@@ -545,6 +545,19 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
         // A conflict (the row moved) or a deterministic fault — no point
         // retrying inside the serialized claim chain; the next cycle's
         // claim-read sees the moved row.
+        // EXCEPT (#1551): a prior attempt may have committed with its ack
+        // lost — a fault THIS attempt saw does not unstamp it. Probe before
+        // the refusal, or the ghost survives behind it.
+        if (ackLost) {
+          const adoptedAfterFault = await _adoptOwnStamp(db, owner, repoId, conceptId);
+          if (adoptedAfterFault) {
+            logger.info('Ingest worker: claim stamp recovered after a lost ack — adopting this claim', {
+              repo_id: repoId,
+              concept_id: conceptId
+            });
+            return { claim: adoptedAfterFault.worker_claimed_at, attempts: adoptedAfterFault.ingest_attempts };
+          }
+        }
         // A persistent fault here (parse error, auth…) stalls EVERY FIFO
         // claim with only this line — it must not be a warn nobody greps for.
         logger.error('Ingest worker: claim stamp failed (claim refused)', {
@@ -789,6 +802,11 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
   // write. A CAS MISS is NOT retried — it is a designed outcome (the row
   // moved under the release) with its own attribution below.
   let rows;
+  // Set when a transient failure preceded the answer: a later CAS MISS then
+  // carries the lost-ack signature — the earlier attempt may have LANDED —
+  // and the miss must NOT be attributed (the refused/no_match causes would
+  // all be false for a release that in fact cleared the claim).
+  let sawTransient = false;
   for (let attempt = 1; ; attempt++) {
     try {
       rows = await (
@@ -805,6 +823,7 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     } catch (err) {
       if (!isArangoConflict(err) && !isConnectionError(err)) throw err;
       if (attempt >= CLAIM_RETRY_ATTEMPTS) throw err;
+      sawTransient = true;
       logger.warn('Ingest worker: claim release transient failure — retrying', {
         repo_id: repoId,
         concept_id: conceptId,
@@ -816,6 +835,22 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     }
   }
   if (!rows.length) {
+    if (sawTransient) {
+      // A transient failure preceded this miss: the write may have LANDED on
+      // the lost attempt (the CAS then matches nothing by its own success).
+      // Answer the miss as UNKNOWN — the refusal would claim causes that are
+      // all false for a release that in fact cleared the claim (#2949).
+      logger.warn(
+        'Ingest worker: claim release matched nothing after a transient failure — the write may have landed on the lost attempt; the miss is answered as unknown',
+        {
+          repo_id: repoId,
+          concept_id: conceptId
+        }
+      );
+      return 'unknown';
+    }
+    // The CAS matched no row. Before answering the miss, look at what the
+    // row carries NOW: a row claimed by the pre-lease code carries
     // The CAS matched no row. Before answering the miss, look at what the
     // row carries NOW: a row claimed by the pre-lease code carries
     // worker_claimed_at without a nonce, so this lease-conditional release
@@ -1334,6 +1369,27 @@ async function claimNextJobFair(db) {
     ).all();
     return rows[0] || null;
   };
+  // The lost-ack adopt (#1551): shared by BOTH fused-statement attempts —
+  // the first and the 1200 retry — so a commit whose ack died on either arm
+  // is recognized by its nonce and adopted instead of ghosting.
+  // COST NOTE (extracted to #3392): the probe is UNSCOPED (the statement's
+  // snapshot aborted with the ack, so the row is unknown) — it full-scans
+  // okf_concepts_meta on an un-indexed subattribute while the serialized
+  // claim gate is held. Rare (lost acks only) and the alternative needs
+  // schema work; measured before touching, per #3392.
+  const adoptOrThrow = async (token, cause) => {
+    const adopted = await _adoptOwnStamp(db, token);
+    if (!adopted) throw cause;
+    logger.info('Ingest worker: fair claim recovered after a lost ack — adopting this claim', {
+      repo_id: adopted.repo_id,
+      concept_id: adopted.concept_id
+    });
+    // The pre-stamp claim state is unknowable here (the statement's own
+    // snapshot aborted with the ack), so was_stale_reclaim answers TRUE —
+    // the conservative side: it only ADDS the stale-reclaim liveness
+    // probe before the retract, never skips one.
+    return Object.assign({}, adopted, { was_stale_reclaim: true });
+  };
   try {
     const out = await run(owner);
     if (!out) return null;
@@ -1357,8 +1413,14 @@ async function claimNextJobFair(db) {
         error: err.message
       });
       owner = newLeaseToken();
-      const out = await run(owner);
-      return out ? out.job : null;
+      try {
+        const out = await run(owner);
+        return out ? out.job : null;
+      } catch (retryErr) {
+        if (retryErr && retryErr.errorNum === 1200) throw retryErr; // second collision → next poll
+        if (isConnectionError(retryErr)) return await adoptOrThrow(owner, retryErr); // the retry's ack died
+        throw retryErr;
+      }
     }
     if (isConnectionError(err)) {
       // #1551 — the LOST ACK: the fused statement may have COMMITTED (the
@@ -1367,18 +1429,7 @@ async function claimNextJobFair(db) {
       // ghost claim: in-flight in the claim scans for a full window, owned
       // by nobody, carrying a phantom attempt. The nonce names the claim —
       // re-read by our own token and adopt the landed job instead.
-      const adopted = await _adoptOwnStamp(db, owner);
-      if (adopted) {
-        logger.info('Ingest worker: fair claim recovered after a lost ack — adopting this claim', {
-          repo_id: adopted.repo_id,
-          concept_id: adopted.concept_id
-        });
-        // The pre-stamp claim state is unknowable here (the statement's own
-        // snapshot aborted with the ack), so was_stale_reclaim answers TRUE —
-        // the conservative side: it only ADDS the stale-reclaim liveness
-        // probe before the retract, never skips one.
-        return Object.assign({}, adopted, { was_stale_reclaim: true });
-      }
+      return await adoptOrThrow(owner, err);
     }
     throw err;
   }

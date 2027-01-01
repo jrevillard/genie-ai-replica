@@ -34,11 +34,13 @@
 # `| string | trim` and tests `!= '0'` — and this play refuses a value
 # that spelling cannot interpret BEFORE any gate runs. A value the
 # spelling cannot read must stop the deployment, not park a tier in
-# silence: `okf_enabled: yes` is in no off-list, so the switch reads it as
-# ON — the tier up where the operator meant it off — and nothing says so.
-# The switch gates and the .env rows they gate read the SAME spelling
-# (1 / 0), so the deployment and the file it renders cannot disagree
-# about what the flag said.
+# silence: a quoted `okf_enabled: "yes"` is in no off-list, so the switch
+# would read it as ON — the tier up where the operator meant it off — and
+# the refusal is what says so. An UNQUOTED `yes` is a YAML boolean, not a
+# word: that is the boolean spelling, and reading it as ON is what the
+# operator asked for. The switch gates and the .env rows they gate read
+# the SAME spelling (1 / 0), so the deployment and the file it renders
+# cannot disagree about what the flag said.
 - name: GENIE.AI - Validate the deployment profile flags
   hosts: all
   gather_facts: false

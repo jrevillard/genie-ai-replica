@@ -67,6 +67,13 @@ EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certb
 # the boolean probe is a reviewed decision, not a derivation.
 EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "rocm_pooling"]'
 
+# The flag -> variable rows this script renders, and how many cases each
+# table carries (row renders, validation-table verdicts). PINNED for the
+# same reason: a coupling that is deleted, or a table row that is dropped,
+# narrows the coverage SILENTLY — the gate would stay green over a defect
+# it no longer probes.
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12]}'
+
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
 #    The playbook is read as YAML; the template as text. A comparison
@@ -437,19 +444,21 @@ with open(os.path.join(tmp, "probe.yml"), "w") as fh:
 # validation play refuses it there — so the count flags keep their integer
 # spelling in that case.
 domains = json.load(open(os.path.join(tmp, "domains.json")))
-# A switch is a flag whose domain pattern accepts the BOOLEAN spelling. The
-# validation play stringifies the value before matching it, and a YAML
-# boolean stringifies to "True" (and "False") — so the pattern is tested
-# against BOTH polarities: a domain that accepts one and refuses the other
-# refuses the operator's YAML boolean just as surely. A flag that stopped
-# accepting it (a dropped `(?i)`) would otherwise drop OUT of the boolean
-# probe — the third spelling would no longer be probed for that flag, and
-# the script would stay green while the play refused the operator's YAML
-# boolean. The set is therefore PINNED: it must equal the census, and a
-# flag that leaves it fails the gate loudly.
+# A switch is a flag whose domain pattern accepts the BOOLEAN spelling — the
+# capitalised form a YAML boolean takes and the lowercase form a quoted one
+# takes, in BOTH polarities: a domain that accepts one and refuses the
+# other refuses the operator's YAML boolean just as surely. The validation
+# play stringifies the value before matching it, so the pattern is tested
+# against exactly those forms. A flag that stopped accepting them (a
+# dropped `(?i)`, a narrowed pattern) would otherwise drop OUT of the
+# boolean probe — the third spelling would no longer be probed for that
+# flag, and the script would stay green while the play refused the
+# operator's YAML boolean. The set is therefore PINNED: it must equal the
+# census, and a flag that leaves it fails the gate loudly.
+BOOLEAN_SPELLINGS = ("True", "False", "true", "false")
 switches = set(f for f in flags
-               if re.match(domains[f]["pattern"], "True")
-               and re.match(domains[f]["pattern"], "False"))
+               if all(re.match(domains[f]["pattern"], spelling)
+                      for spelling in BOOLEAN_SPELLINGS))
 expected_switches = set(json.loads(sys.argv[2]))
 if switches != expected_switches:
     removed = sorted(expected_switches - switches)
@@ -457,15 +466,19 @@ if switches != expected_switches:
     problems = []
     if removed:
         problems.append(
-            "%s no longer accepts the boolean spelling — the deployment refuses "
-            "the operator's YAML boolean while this gate stays green: restore "
-            "the domain's acceptance of true/false, do NOT silence the pin"
+            "%s no longer accepts EVERY boolean spelling (the capitalised form "
+            "a YAML boolean takes and the lowercase form a quoted one takes, in "
+            "both polarities) — the deployment refuses the operator's YAML "
+            "boolean while this gate would stay green: restore the domain's "
+            "acceptance, or, if the flag is no longer a boolean switch, remove "
+            "it from EXPECTED_SWITCHES as a reviewed decision"
             % ", ".join(removed))
     if added:
         problems.append(
             "%s accepts the boolean spelling now — if it is a switch, add it to "
             "EXPECTED_SWITCHES; if it is a count, narrow the domain back, a "
-            "boolean is not a count" % ", ".join(added))
+            "boolean is not a count (a count read through `!= '0'` reads "
+            "\"false\" as ON)" % ", ".join(added))
     sys.exit("FAIL: the switch set drifted: " + "; ".join(problems))
 for spelling in ("quoted", "unquoted", "boolean"):
     def value(flag, on):
@@ -816,6 +829,7 @@ PYEOF
     [ "$verdict" = "-" ] || judged=$((judged + 1))
   done < "$TMP/env-row-cases.psv"
   echo "  $flag -> $variable: $rendered row renders and $judged validation-table verdicts asserted"
+  echo "$flag->$variable $rendered $judged" >> "$TMP/couplings.txt"
 }
 
 # The accepted spellings, the boolean ones FIRST: they are the ones the old
@@ -972,6 +986,28 @@ an unset flag|unset|0|-
 an unreadable word|"yes"|-|refuse
 an empty string|""|0|refuse
 CASES
+
+# The COUPLINGS are pinned like the expressions: the flag -> variable rows
+# this script renders, and the size of each table. Deleting a coupling, or
+# dropping the rows that pin a spelling, narrows the coverage in silence —
+# the gate stays green over a defect it no longer probes.
+python3 - "$TMP/couplings.txt" "$EXPECTED_COUPLINGS" <<'PYEOF'
+import json, sys
+seen = {}
+for line in open(sys.argv[1]):
+    name, rendered, judged = line.split()
+    seen[name] = [int(rendered), int(judged)]
+expected = json.loads(sys.argv[2])
+diffs = []
+for name in sorted(set(expected) | set(seen)):
+    want, got = expected.get(name), seen.get(name)
+    if want != got:
+        diffs.append("%s renders %s cases (pinned %s)" % (name, got, want))
+if diffs:
+    print("FAIL: the coupling census drifted — %s. Update EXPECTED_COUPLINGS in "
+          "this header with the change." % "; ".join(diffs), file=sys.stderr)
+    sys.exit(1)
+PYEOF
 
 # ---------------------------------------------------------------------------
 # 7. The agent secrets' vault assert. The agent tier is always on and its

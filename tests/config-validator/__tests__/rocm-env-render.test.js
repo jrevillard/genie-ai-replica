@@ -576,8 +576,8 @@ describeRender('Boolean flag spelling gate (#3362)', () => {
   // whatever the operator wrote, and the DERIVED PII flag must read the
   // same spelling as the row it derives from — a flag and its derivation
   // that disagree are the defect (#3362).
-  const ON = ['true', '"true"', '1'];
-  const OFF = ['false', '"false"', '0'];
+  const ON = ['true', '"true"', '1', '"True"'];
+  const OFF = ['false', '"false"', '0', '"False"'];
 
   test.each(ON)('okf_enabled=%s renders the canonical on and drags the PII sidecar up', (spelling) => {
     const text = renderCase('nvidia', 'env', [`okf_enabled=${spelling}`]);

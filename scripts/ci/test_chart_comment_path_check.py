@@ -99,9 +99,15 @@ def _run(root):
     )
 
 
-def _pointers(root):
+def _collect(root):
+    """The gate's own API: the repo paths are an explicit argument, so the
+    twin reads the same snapshot the gate would."""
     module = _load_module()
-    occurrences, _ = module.collect_pointers(root)
+    return module.collect_pointers(root, module._repo_paths(root))
+
+
+def _pointers(root):
+    occurrences, _ = _collect(root)
     return {pointer for pointer, _, _ in occurrences}
 
 
@@ -387,7 +393,7 @@ def test_the_census_pins_describe_the_shipped_tree():
     """The census is read from the gate itself (the twin must not own a
     second copy of the numbers it checks)."""
     module = _load_module()
-    occurrences, files = module.collect_pointers(REPO_ROOT)
+    occurrences, files = _collect(REPO_ROOT)
     seen = {pointer for pointer, _, _ in occurrences}
     assert len(seen) == module.EXPECTED_POINTERS
     assert len(occurrences) == module.EXPECTED_POINTER_OCCURRENCES
@@ -402,7 +408,7 @@ def test_a_narrowed_extraction_fails_the_census():
     """A scanner that stops reading the comment the required pointer sits
     in must fail, even when the counts could still balance."""
     module = _load_module()
-    occurrences, files = module.collect_pointers(REPO_ROOT)
+    occurrences, files = _collect(REPO_ROOT)
     # Drop the dataprep bools pointer: the counts could still balance if
     # another pointer took its place, so the presence pin is what catches
     # the narrowing on its own.
@@ -422,7 +428,7 @@ def test_a_moved_census_fails_every_count_pin():
     and each of them must fail when the census moves: deleting any of the
     three checks leaves this test red."""
     module = _load_module()
-    occurrences, files = module.collect_pointers(REPO_ROOT)
+    occurrences, files = _collect(REPO_ROOT)
 
     counts = {}
     for pointer, _, _ in occurrences:

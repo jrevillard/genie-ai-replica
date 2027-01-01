@@ -43,7 +43,8 @@ that a CI checkout does not, and a filesystem read would make the same
 commit pass on one and fail on the other. On a CLEAN checkout the tracked
 set is the same everywhere, so the verdict is the same everywhere; a box
 with staged work carries the state it is about to commit, which is what
-the index holds. A tree that is not a git checkout (the self-test's
+the index holds. The PATHS come from the index; the COMMENT TEXT comes
+from the working tree. A tree that is not a git checkout (the self-test's
 fixtures) falls back to a filesystem walk.
 
 THE CENSUS IS PINNED (the ansible-flags / check-smoke-routes.sh doctrine):
@@ -66,8 +67,9 @@ read. An absolute path is a path inside the image or the container, not a
 repo-relative one, and is not read. A path whose first segment is not a
 top-level entry of the repo is not read: a path inside a container or a
 package is not a claim about this repo, but a CHART-INTERNAL path
-("templates/services/backend.yaml") is one - 29 such tokens (43
-occurrences) ship, and #3366 tracks the gap.
+("templates/services/backend.yaml") is one - 43 such tokens (67
+occurrences) ship, counted as "the first segment is a directory name that
+exists under charts/", and #3366 tracks the gap.
 
 Usage:
     python3 scripts/ci/chart-comment-path-check.py [--root DIR]
@@ -443,12 +445,15 @@ def _json_comments(text, relative):
     return found
 
 
-def collect_pointers(root, repo_paths=None):
+def collect_pointers(root, repo_paths):
     """The pointers of the chart tree under `root`.
 
     Returns (occurrences, files) where an occurrence is
     (pointer, relative file, line label) and `files` is the set of
     relative files carrying at least one pointer.
+
+    `repo_paths` is the repo's tracked paths: the same set the resolution
+    judges against, so the two cannot see the repo differently.
 
     Only the TRACKED files are read: an untracked file in the chart tree
     is a local artifact, and reading it would make the census depend on
@@ -456,7 +461,7 @@ def collect_pointers(root, repo_paths=None):
     chart_dir = Path(root) / CHART_DIR
     if not chart_dir.is_dir():
         raise FileNotFoundError(f"no {CHART_DIR}/ tree under {root}")
-    tracked, _directories = repo_paths or _repo_paths(root)
+    tracked, _directories = repo_paths
     top_level = _top_level_entries(tracked)
     occurrences = []
     files = set()
@@ -491,7 +496,7 @@ def collect_pointers(root, repo_paths=None):
     return occurrences, files
 
 
-def resolution_failures(root, occurrences, repo_paths):
+def resolution_failures(occurrences, repo_paths):
     """The pointers that name a path this repo does not have.
 
     `repo_paths` is the set the collection saw: the same one, so the two
@@ -578,7 +583,7 @@ def main(argv):
     except (FileNotFoundError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
-    failures = resolution_failures(root, occurrences, repo_paths)
+    failures = resolution_failures(occurrences, repo_paths)
     # The census describes the SHIPPED tree: a run over another tree (the
     # self-test's fixtures) is judged on the resolution only.
     shipped = root == REPO_ROOT.resolve()

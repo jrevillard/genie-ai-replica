@@ -1913,7 +1913,7 @@ opea:
     contentExtractionMethod: "docling"    # CONTENT_EXTRACTION_METHOD
     doclingDevice: "cuda"                 # DOCLING_DEVICE
     dataprepContextualModel: ""           # DATAPREP_CONTEXTUAL_MODEL; empty = reuse the chat LLM
-    dataprepContextualDocBudget: "0"      # DATAPREP_CONTEXTUAL_DOC_BUDGET (0 = derive from VLLM_MAX_MODEL_LEN)
+    dataprepContextualDocBudget: "0"      # DATAPREP_CONTEXTUAL_DOC_BUDGET (0 = derive from the served window dataprep discovers from VLLM_ENDPOINT, #1182)
     dataprepContextualDocBudgetDocLevel: "100000"  # DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL
     dataprepContextualMaxTokens: "512"    # DATAPREP_CONTEXTUAL_MAX_TOKENS
     contextualStrategy: "per_chunk"       # CONTEXTUAL_STRATEGY: per_chunk | doc_level

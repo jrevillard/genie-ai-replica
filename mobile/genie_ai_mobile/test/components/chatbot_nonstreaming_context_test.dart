@@ -34,6 +34,7 @@ void main() {
     config = await chatbotConfigBytesWithButtons([tileCard]);
     autoSendConfig = await chatbotConfigBytesWithButtons(const [
       {
+        'id': 'births-card-id',
         'title': {'en': 'Births Card'},
         'category': '2',
         'serviceLabels': ['Births'],

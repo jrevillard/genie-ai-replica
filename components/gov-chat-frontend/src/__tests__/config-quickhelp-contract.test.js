@@ -18,7 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { validateQuickHelpButtons } = require('../config-loader');
+const { validateConfig, validateQuickHelpButtons } = require('../config-loader');
 
 const SOURCES = [
   {
@@ -46,6 +46,16 @@ const shippedFiles = (source) =>
 // The quickHelp buttons of one served document — the walk both placement
 // tests share.
 const buttonsOf = (cfg) => cfg?.features?.chat?.quickHelp?.buttons || [];
+
+// The buttons' schema block of one served document — the descent both
+// schema tests share.
+const buttonsItemsOf = (cfg) =>
+  cfg?.properties?.features?.properties?.chat?.properties?.quickHelp?.properties?.buttons?.items;
+
+// The WEB source, by LABEL: a source inserted at 0 or a reorder must
+// not silently walk the wrong platform's files. Truthiness asserted at
+// the call site.
+const webSource = () => SOURCES.find((s) => s.label.startsWith('web'));
 
 const assertFileHonoursContract = (dir, name) => {
   try {
@@ -120,7 +130,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
   it('web: the just-chat entry is the composer, and the schema declares the placement enum', () => {
     // By LABEL, not by index: a source inserted at 0 or a reorder must
     // not silently walk the wrong platform's files.
-    const source = SOURCES.find((s) => s.label.startsWith('web'));
+    const source = webSource();
     expect(source).toBeTruthy();
 
     // One assertion per clause across the whole source, with the
@@ -144,9 +154,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
         wrongPlacement.push(`${name} = ${JSON.stringify(justChat.placement)}`);
       }
 
-      const placementSchema =
-        cfg?.properties?.features?.properties?.chat?.properties?.quickHelp?.properties?.buttons?.items?.properties
-          ?.placement;
+      const placementSchema = buttonsItemsOf(cfg)?.properties?.placement;
       if (!placementSchema) {
         missingSchema.push(name);
       } else if (
@@ -166,5 +174,33 @@ describe('Quick Help button contract across every shipped configuration', () => 
     expect(wrongPlacement).toEqual([]);
     expect(missingSchema).toEqual([]);
     expect(schemaWithoutEnum).toEqual([]);
+  });
+
+  // The title contract (#3384), ONE test at the strongest boundary —
+  // the web loader compiling the document against its own schema. A
+  // schema-carrying configuration with a valid id and a missing title
+  // used to be refused at boot by the document's own schema (`title` in
+  // the buttons' `required`) while the runtime gate renders a per-card
+  // broken card with its caption — the module's own rule — and the
+  // mobile (which parses ungated) degrades the same way. The schema no
+  // longer requires `title`: a title-less button boots and renders
+  // broken, on both platforms. On the WEB source only: those are the
+  // files the web's loader fetches and compiles. The mobile document
+  // carries its own dialect the web never serves — its bundled file's
+  // schema block is inert metadata the mobile never compiles (#3386) —
+  // so a structural pin over both sources would duplicate this verdict
+  // on the web and guard nothing on the mobile.
+  it('web: a title-less button still validates — the runtime gate owns the failure', () => {
+    const source = webSource();
+    expect(source).toBeTruthy();
+    for (const name of shippedFiles(source)) {
+      const cfg = readJson(path.join(source.dir, name));
+      const buttons = buttonsOf(cfg);
+      expect(buttons.length).toBeGreaterThanOrEqual(1);
+      for (const button of buttons) delete button.title;
+      expect(() => validateConfig(cfg)).not.toThrow();
+      // The id contract is untouched by the title relaxation.
+      expect(() => validateQuickHelpButtons(cfg)).not.toThrow();
+    }
   });
 });

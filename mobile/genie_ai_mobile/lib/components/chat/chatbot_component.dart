@@ -250,11 +250,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   Future<void>? _enTreeFuture;
   // The identity of the Quick Help button whose scope is active — the
   // value the conversation tag carries (quickHelpButtonIdentity: the
-  // web's serviceKey rule). A tag is never a LABEL: a sidebar selection
-  // and a button can carry the same label. The restore resolves buttons
-  // by id, so a title identity still travels with the conversation but
-  // never reinstalls the button's scope — it falls to the sidebar branch,
-  // as the web's own restore does for the same tag.
+  // strict id-only rule, #3383). A tag is never a LABEL: a sidebar
+  // selection and a button can carry the same label. The restore
+  // resolves buttons by id, on both platforms.
   String? _activeQuickHelpIdentity;
   // The scope state of the ACTIVE Quick Help button against the live
   // hierarchy (stateFor's map): a restored button whose declared labels
@@ -678,13 +676,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // CACHED parse instead of re-reading the source — the same rule
       // the web states for its own re-resolve. A failed first load
       // caches nothing, so its retry re-reads.
-      final Map<String, dynamic> config =
-          _cachedConfig ??
-          (GenieAiConfig.isLoaded
-              ? GenieAiConfig.config
-              : jsonDecode(
-                  await rootBundle.loadString(GenieAiConfig.bundledConfigAsset),
-                ));
+      Map<String, dynamic> config;
+      if (_cachedConfig != null) {
+        config = _cachedConfig!;
+      } else if (GenieAiConfig.isLoaded) {
+        config = GenieAiConfig.config;
+      } else {
+        // The not-adopted fallback reads the bundled asset RAW — outside
+        // the load gate's authority (the gate lives in
+        // GenieAiConfig._adopt, #3383). Gate it HERE: the runtime must
+        // not render, through this second read path, the very document
+        // the gate just refused. The throw lands in the catch below as
+        // a failed load (a retry on the next locale drift, or the next
+        // ensure call) — never ungated cards.
+        config = jsonDecode(
+          await rootBundle.loadString(GenieAiConfig.bundledConfigAsset),
+        );
+        validateQuickHelpButtons(config);
+      }
       // A setState after dispose is a FlutterError in debug and E2E runs
       // — the same guard the other async loaders carry. A locale switch
       // can start this load and unmount the screen before it lands.
@@ -707,8 +716,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       setState(() {
         _quickHelpLayout = layout;
         // The id is the button's IDENTITY. Two cards sharing one is a
-        // configuration error: the FIRST wins and the duplicate never
-        // becomes a card — the same rule the web applies at its own load.
+        // configuration error the load gate refuses (#3383) — a
+        // gate-passing document never reaches the parse with one; the
+        // parse's first-wins dedupe is the defensive copy for the
+        // hand-built shapes (the web's parse carries none — its gate is
+        // the only rule there).
         _quickHelpButtons = buttons;
         // The locale these titles were resolved under — the drift marker
         // didChangeDependencies reloads on.
@@ -3022,8 +3034,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _scopeEpoch++;
     _restoredTags = null;
     _activeServiceLabels = declaredLabels;
-    // The conversation tag carries the button's IDENTITY — never the id
-    // alone: see quickHelpButtonIdentity.
+    // The conversation tag carries the button's IDENTITY — the id (the
+    // strict id-only rule: see quickHelpButtonIdentity).
     _activeQuickHelpIdentity = quickHelpButtonIdentity(button);
     _activeQuickHelpScope = _scopeResolver?.stateFor(button);
   }

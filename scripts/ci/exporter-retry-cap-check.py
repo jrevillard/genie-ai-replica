@@ -75,6 +75,8 @@ def _retrying(exporter):
     enabled = block.get("enabled")
     if isinstance(enabled, str):
         return enabled.strip().lower() not in DISABLED
+    if isinstance(enabled, int) and not isinstance(enabled, bool):
+        return bool(enabled)  # confmap weak-decodes int 0 to false
     return enabled is not False
 
 
@@ -98,7 +100,7 @@ def _load(path, lane, failures):
     try:
         with open(path) as handle:
             return list(yaml.load_all(handle, Loader=LOADER))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         failures.append(f"FAIL {lane}: unreadable input ({exc})")
         return None
 

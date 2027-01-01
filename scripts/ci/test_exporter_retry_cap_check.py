@@ -245,3 +245,29 @@ def test_a_render_without_a_collector_fails_loudly(tmp_path):
     result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry("300s"))})], [{"kind": "Service"}])
     assert result.returncode == 1
     assert "no OpenTelemetryCollector" in result.stdout
+
+
+def test_an_int_enabled_zero_is_not_judged(tmp_path):
+    # The collector's confmap weak-decodes an int 0 to false: the gate
+    # must read the same stance, not demand a cap on a non-retrying
+    # exporter.
+    render = [_cr_doc("genieai-collector", {"otlphttp/victorialogs": _exporter(_retry("300s"))}), _agent_cr()]
+    result = _run(tmp_path, [_compose_doc({"otlp_http": _exporter(_retry(None, enabled=0))})], render)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FAIL" not in result.stdout
+
+
+def test_a_binary_input_fails_cleanly(tmp_path):
+    # UnicodeDecodeError is a ValueError: without it in the guard a
+    # binary input crashes with a traceback instead of the one-line FAIL.
+    compose = tmp_path / "collector-config.yaml"
+    compose.write_bytes(b"\x00\xff\xfe binary \x80")
+    render = tmp_path / "rendered.yaml"
+    render.write_text("")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(compose), str(render)],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert result.returncode == 1
+    assert "FAIL compose: unreadable input" in result.stdout
+    assert "Traceback" not in result.stderr

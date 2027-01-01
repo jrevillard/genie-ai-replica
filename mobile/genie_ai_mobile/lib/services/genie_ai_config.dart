@@ -131,11 +131,13 @@ class GenieAiConfig {
     String? body;
     try {
       body = await fetchRuntimeConfig();
-    } catch (_) {
+    } catch (e) {
       // The seam's contract is "null on any failure" (the fetcher logs
       // its own failures and never throws); this net keeps a future
       // contract violation on the same bundled-copy path instead of
-      // degrading the branding to the bare defaults.
+      // degrading the branding to the bare defaults — and names it, so
+      // the violation is visible in the log.
+      debugPrint('[CONFIG] fetchRuntimeConfig violated its contract: $e');
       body = null;
     }
     if (body == null) return null;
@@ -202,18 +204,27 @@ class GenieAiConfig {
   static Future<String> _resolveIconAsset(dynamic value) async {
     if (value is! String) return defaultIconPath;
     final basename = value.split('/').last;
-    // The readings, cheapest-first: a SERVED value (the web's
-    // /config/... shape) always resolves through the basename rule —
-    // its stripped key is never a bundle key, so probing it first
-    // would burn a guaranteed-miss asset round trip on every startup.
-    // Any other shape may name a bundled key DIRECTLY (a leading slash
-    // stripped; a bare relative key used as-is) — the pre-#1724
-    // reading, which the basename rule must not orphan.
+    // The readings, per shape: a SERVED value (the web's /config/...
+    // shape) resolves through the basename rule — its stripped key is
+    // never a bundle key, so probing it first would burn a
+    // guaranteed-miss asset round trip on every startup. Any OTHER
+    // shape resolves through the direct-key reading FIRST (a leading
+    // slash stripped; a bare relative key used as-is) — the pre-#1724
+    // reading, which the basename rule must not orphan or preempt:
+    // when both spellings exist in the bundle (a basename twin under
+    // assets/config/), the direct key names the file the config
+    // author pointed at.
     final stripped = value.startsWith('/') ? value.substring(1) : value;
-    final candidates = <String>[
-      if (basename.isNotEmpty) 'assets/config/$basename',
-      if (!value.startsWith('/config/')) stripped,
-    ];
+    final configDirCandidate = basename.isNotEmpty
+        ? 'assets/config/$basename'
+        : '';
+    final candidates = value.startsWith('/config/')
+        ? <String>[if (configDirCandidate.isNotEmpty) configDirCandidate]
+        : <String>[
+            if (stripped.isNotEmpty) stripped,
+            if (configDirCandidate.isNotEmpty && configDirCandidate != stripped)
+              configDirCandidate,
+          ];
     for (final candidate in candidates) {
       try {
         await rootBundle.load(candidate);

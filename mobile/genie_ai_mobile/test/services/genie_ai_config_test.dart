@@ -410,6 +410,35 @@ void main() {
         },
       );
 
+      test(
+        'a slash-prefixed bundled key wins over its config-dir basename twin',
+        () async {
+          // BOTH spellings exist in the bundle for this icon (the
+          // direct key and its basename twin under assets/config/):
+          // the direct-key reading wins, because it names the file the
+          // config author pointed at. Pins the probe ORDER for
+          // non-served shapes (basename-first is the /config/ shape's
+          // rule only).
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {
+                  'title': 'Served',
+                  'icon': {
+                    'type': 'file',
+                    'value': '/assets/images/genie-ai-icon-light.svg',
+                  },
+                },
+              });
+
+          await GenieAiConfig.load();
+
+          expect(
+            GenieAiConfig.iconPath,
+            'assets/images/genie-ai-icon-light.svg',
+          );
+        },
+      );
+
       test('a bare relative bundled key resolves directly', () async {
         // The pre-#1724 reading covers BARE relative keys too (the old
         // code used the value as-is): the basename rule must not

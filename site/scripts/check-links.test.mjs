@@ -306,6 +306,22 @@ test('accepts a sibling project whose name merely begins with the legacy path', 
   assert.equal(r.code, 0, r.out);
 });
 
+// The boundary check's flagged side: each shape must still be reported, so
+// dropping the boundary clause (or a follower from it) cannot pass silently.
+for (const [shape, target] of [
+  ['bare', 'https://opensource.unicc.org/un/itu/genie-ai'],
+  ['with a query', 'https://opensource.unicc.org/un/itu/genie-ai?ref_type=heads'],
+  ['with an anchor', 'https://opensource.unicc.org/un/itu/genie-ai#readme']
+]) {
+  test(`rejects the legacy project link ${shape} after the path`, () => {
+    const root = fixture();
+    writeFileSync(join(root, 'docs/operate/page.md'), `---\ntitle: "Page"\n---\n\n# Page\n\n[src](${target})\n`);
+    const r = run(root);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /wrong GitLab host/);
+  });
+}
+
 test('rejects a reference-style link whose target does not exist', () => {
   const root = fixture();
   writeFileSync(

@@ -20,7 +20,11 @@ class ConceptBrowserRepository {
   // concept independently (the sidebar's origin rows at render, the shared
   // open path at tap) and a fast tap can race the render-time resolution —
   // one resolved answer serves both. Successes only: a failure re-resolves
-  // (the open path's resolve is its fresh attempt).
+  // (the open path's resolve is its fresh attempt). Deliberately NOT the
+  // web's shape: the web meta cache (okfTitleCache) also caches definitive
+  // nulls and keys by repo+concept; this cache is a success-only
+  // concept->repo memo whose staleness costs one redundant GET, never a
+  // stale serving set.
   final Map<String, String> _resolveCache = {};
 
   Future<ConceptTreePage> fetchTreePage(

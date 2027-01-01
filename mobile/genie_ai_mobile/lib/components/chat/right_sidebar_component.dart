@@ -57,8 +57,9 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
   // citation rows NEVER carry `okfSources` — the web twin's store patches
   // the same narrowed projection from the concept meta at load time; the
   // mobile surface has no store, so the rows resolve the meta LIVE (one
-  // fetch per concept per session: the cache, guarded by the requested
-  // set) and a failure leaves no rows — the honest absence.
+  // fetch per concept per session: the cache plus the requested-set guard,
+  // both checked in _sourcesFor) and a failure leaves no rows — the
+  // honest absence.
   final Map<String, List<Map<String, dynamic>>> _originSourcesByConcept = {};
   final Set<String> _originSourcesRequested = {};
 
@@ -759,11 +760,19 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
   /// yet", which fires the live resolution.
   List<Map<String, dynamic>>? _sourcesFor(Map<String, dynamic> doc) {
     final dynamic direct = doc['okfSources'];
-    if (direct is List) return direct.cast<Map<String, dynamic>>();
+    if (direct is List) {
+      return [
+        for (final entry in direct)
+          if (entry is Map) Map<String, dynamic>.from(entry),
+      ];
+    }
     final conceptRef = okfConceptRef(doc);
     if (conceptRef == null) return null;
     final cached = _originSourcesByConcept[conceptRef.conceptId];
     if (cached != null) return cached;
+    // In-flight: the resolution owns this concept this session — a rebuild
+    // during the fetch window re-fires nothing (one fetch per concept).
+    if (_originSourcesRequested.contains(conceptRef.conceptId)) return null;
     _resolveOriginSources(doc, conceptRef);
     return null;
   }

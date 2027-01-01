@@ -74,6 +74,9 @@ dev_dependencies:
   # The concept-browser screen tests fake the path-provider platform (the
   # download's document directory) — a direct dev dependency, not transitive.
   path_provider_platform_interface: ^2.1.0
+  # The profile-screen rebuild contract test fakes FilePicker.platform with
+  # MockPlatformInterfaceMixin — a direct dev dependency, not transitive.
+  plugin_platform_interface: ^2.1.8
 flutter:
   uses-material-design: true
 

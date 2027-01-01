@@ -31,7 +31,7 @@ Future<void> openRepositoryFile({
 }) async {
   if (client == null) {
     debugPrint('$logTag no_authenticated_client');
-    _notice(context, tr('sidebar.authError'));
+    _notice(context, tr('auth.sessionExpired'));
     return;
   }
 
@@ -52,13 +52,13 @@ Future<void> openRepositoryFile({
     debugPrint("[WEB_UTILS] session expired");
     _closeQuietly(openedWindow);
     if (!context.mounted) return;
-    _notice(context, tr('sidebar.authError'));
+    _notice(context, tr('auth.sessionExpired'));
     return;
   } catch (e) {
     debugPrint("[WEB_UTILS] Network error: $e");
     _closeQuietly(openedWindow);
     if (!context.mounted) return;
-    _notice(context, tr('sidebar.launchError'));
+    _notice(context, tr('sidebar.documentOpenError'));
     return;
   }
 
@@ -74,14 +74,14 @@ Future<void> openRepositoryFile({
       debugPrint("[WEB_UTILS] session expired: 401");
       _closeQuietly(openedWindow);
       if (!context.mounted) return;
-      _notice(context, tr('sidebar.authError'));
+      _notice(context, tr('auth.sessionExpired'));
       return;
     }
     if (response.statusCode != 200) {
       debugPrint("[WEB_UTILS] Server error: ${response.statusCode}");
       _closeQuietly(openedWindow);
       if (!context.mounted) return;
-      _notice(context, tr('sidebar.launchError'));
+      _notice(context, tr('sidebar.documentOpenError'));
       return;
     }
 
@@ -98,6 +98,7 @@ Future<void> openRepositoryFile({
       targetMimeType,
     );
 
+    if (!context.mounted) return;
     if (isMarkdown) {
       _handleMarkdownRender(context, openedWindow, blob, docMetadata);
     } else {
@@ -113,7 +114,7 @@ Future<void> openRepositoryFile({
     debugPrint("[WEB_UTILS] Error: $e");
     _closeQuietly(openedWindow);
     if (!context.mounted) return;
-    _notice(context, '${tr('sidebar.launchError')}: $e');
+    _notice(context, '${tr('sidebar.documentOpenError')}: $e');
   }
 }
 
@@ -147,7 +148,7 @@ void _handleMarkdownRender(
     // document (the old completer closed the window + surfaced the error).
     debugPrint("[WEB_UTILS] FileReader error: $e");
     _closeQuietly(win);
-    if (context.mounted) _notice(context, tr('sidebar.launchError'));
+    if (context.mounted) _notice(context, tr('sidebar.documentOpenError'));
   });
   reader.onLoadEnd.listen((e) {
     try {
@@ -211,7 +212,7 @@ $htmlContent
     } catch (err) {
       debugPrint("[WEB_UTILS] Markdown render failed: $err");
       _downloadFallback(win, blob, doc);
-      if (context.mounted) _notice(context, tr('sidebar.launchError'));
+      if (context.mounted) _notice(context, tr('sidebar.documentOpenError'));
     }
   });
   reader.readAsText(blob);

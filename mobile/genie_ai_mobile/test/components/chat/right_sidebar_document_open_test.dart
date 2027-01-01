@@ -201,6 +201,7 @@ void main() {
     );
 
     expect(client.requested, hasLength(1));
+    expect(tr('chatbot.sourceUnavailable'), isNot('chatbot.sourceUnavailable'));
     expect(find.text(tr('chatbot.sourceUnavailable')), findsOneWidget);
   });
 
@@ -280,10 +281,13 @@ void main() {
     await tester.tap(find.text('The report'));
     await settleUntil(
       tester,
-      () => find.text(tr('sidebar.authError')).evaluate().isNotEmpty,
+      () => find.text(tr('auth.sessionExpired')).evaluate().isNotEmpty,
     );
 
     expect(client.requested, hasLength(1));
-    expect(find.text(tr('sidebar.authError')), findsOneWidget);
+    // The notice text must RESOLVE — a raw key rendering would pass this
+    // assertion with the key string on both sides.
+    expect(tr('auth.sessionExpired'), isNot('auth.sessionExpired'));
+    expect(find.text(tr('auth.sessionExpired')), findsOneWidget);
   });
 }

@@ -35,7 +35,7 @@ Future<({Uint8List bytes, String fileName})?> fetchRepositoryFile({
 }) async {
   if (client == null) {
     debugPrint('$logTag no_authenticated_client');
-    _notice(context, tr('sidebar.authError'));
+    _notice(context, tr('auth.sessionExpired'));
     return null;
   }
 
@@ -51,12 +51,12 @@ Future<({Uint8List bytes, String fileName})?> fetchRepositoryFile({
     // the document (the ladder's honest expired-session rung).
     debugPrint('$logTag session_expired exception');
     if (!context.mounted) return null;
-    _notice(context, tr('sidebar.authError'));
+    _notice(context, tr('auth.sessionExpired'));
     return null;
   } catch (e) {
     debugPrint('$logTag fetch_failed error=$e');
     if (!context.mounted) return null;
-    _notice(context, tr('sidebar.launchError'));
+    _notice(context, tr('sidebar.documentOpenError'));
     return null;
   }
 
@@ -69,13 +69,13 @@ Future<({Uint8List bytes, String fileName})?> fetchRepositoryFile({
   if (response.statusCode == 401) {
     debugPrint('$logTag session_expired status=401');
     if (!context.mounted) return null;
-    _notice(context, tr('sidebar.authError'));
+    _notice(context, tr('auth.sessionExpired'));
     return null;
   }
   if (response.statusCode != 200) {
     debugPrint('$logTag unexpected_status=${response.statusCode}');
     if (!context.mounted) return null;
-    _notice(context, tr('sidebar.launchError'));
+    _notice(context, tr('sidebar.documentOpenError'));
     return null;
   }
 
@@ -117,12 +117,12 @@ Future<void> openRepositoryFile({
         '$logTag open_failed type=${result.type} message=${result.message}',
       );
       if (!context.mounted) return;
-      _notice(context, tr('sidebar.launchError'));
+      _notice(context, tr('sidebar.documentOpenError'));
     }
   } catch (e) {
     debugPrint('$logTag write_or_open_failed error=$e');
     if (!context.mounted) return;
-    _notice(context, tr('sidebar.launchError'));
+    _notice(context, tr('sidebar.documentOpenError'));
   }
 }
 

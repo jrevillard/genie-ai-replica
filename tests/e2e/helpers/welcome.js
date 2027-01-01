@@ -155,7 +155,10 @@ async function waitForCompositingSettled(page) {
         prev = next;
         return identicalStreak;
       },
-      { timeout: COMPOSITING_TIMEOUT_MS, interval: 250 }
+      // `intervals` (array) is the key the poll reads — the singular
+      // `interval` is silently ignored, and the default ramp would run
+      // instead (#1905).
+      { timeout: COMPOSITING_TIMEOUT_MS, intervals: [250] }
     )
     .toBeGreaterThanOrEqual(3);
 }
@@ -282,15 +285,40 @@ async function openWelcomeScreen(browser, { viewport, theme, locale, setupPage, 
  * its type, stack and any verdict flags) instead of replacing it. One
  * spelling for both cleanup sites — the open path and the body path
  * report the same teardown-failure shape.
+ *
+ * The adornment assumes the failure is a MUTABLE object. A body can
+ * throw anything: a thrown string primitive makes the in-place write a
+ * sloppy-mode silent no-op (the close failure would be swallowed), and
+ * a thrown null/undefined makes the READ of `.message` throw a TypeError
+ * out of the cleanup itself — replacing the verdict with a teardown
+ * diagnosis (#1906). A non-object failure therefore travels as a wrapped
+ * Error: the original throw is the wrapped error's `cause`, the close
+ * failure joins the wrapped message, and the verdict still names the
+ * body.
  * @param {import('@playwright/test').BrowserContext} ctx
- * @param {Error} failure - The error that caused the unwind; its message
- *   is adorned with the close failure, and it stays the caller's verdict
+ * @param {*} failure - The error (or thrown value) that caused the
+ *   unwind; a mutable object is adorned in place, anything else is
+ *   wrapped — and it stays the caller's verdict either way
  */
 async function closeLoudly(ctx, failure) {
+  // Assigned only in the catch: the success path returns inside the try,
+  // so no read below ever sees this uninitialized.
+  let closeFailure;
   try {
     await ctx.close();
-  } catch (closeFailure) {
-    failure.message = `${failure.message} — additionally, closing the session's context failed: ${closeFailure.message}`;
+    return;
+  } catch (e) {
+    closeFailure = e;
+  }
+  // The close failed. The suffix is joined OUTSIDE the catch block so
+  // the wrap below keeps the ORIGINAL throw as its cause (the verdict's
+  // identity, #1906) while the close failure's message rides along
+  // verbatim — the caught error is not lost, it is inlined.
+  const suffix = ` — additionally, closing the session's context failed: ${closeFailure.message}`;
+  if (failure !== null && failure !== undefined && typeof failure === 'object') {
+    failure.message = `${failure.message}${suffix}`;
+  } else {
+    throw new Error(`${String(failure)}${suffix}`, { cause: failure });
   }
 }
 

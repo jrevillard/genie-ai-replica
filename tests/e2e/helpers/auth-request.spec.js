@@ -254,6 +254,43 @@ test.describe('the edge upstream-reset retry (auth.request)', () => {
     expect(hits).toBe(1);
   });
 
+  test('a POST with the edgeResetRetry opt-in is retried — the sweep retract leg (#1892)', async () => {
+    // The #1864 retract is a POST whose EFFECT converges: retracting an
+    // already-retracted file is a no-op at the chunk level, and the sweep
+    // dedupes its candidates by id. The opt-in admits THAT caller's leg
+    // into the same bounded gate (same signature, same bound, verbatim
+    // last outcome) — it is a per-call admission, never a widening of
+    // POST at large: the test above stays the law for a bare POST.
+    server = await script(RESET_503, NO_CONTENT);
+
+    const res = await auth.request('POST', urlOf(server), {
+      body: { reason: 'sweep' },
+      edgeResetRetry: true
+    });
+    expect(res.status).toBe(204);
+    expect(res.data).toBeNull();
+    expect(hits).toBe(2);
+  });
+
+  test('a POST with the opt-in still never retries a product verdict', async () => {
+    // The opt-in admits the caller past the METHOD gate only — the
+    // signature gate is unchanged, and a JSON body is still the
+    // endpoint's own verdict whatever the method: a retract that the
+    // product REFUSED (dataprep's 500) is answered once.
+    server = await script((res) => {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: 'Dataprep retract failed' }));
+    });
+
+    const res = await auth.request('POST', urlOf(server), {
+      body: { reason: 'sweep' },
+      edgeResetRetry: true
+    });
+    expect(res.status).toBe(500);
+    expect(res.data).toHaveProperty('error', 'Dataprep retract failed');
+    expect(hits).toBe(1);
+  });
+
   test('a PUT on the edge reset is retried — RFC 7231 idempotent', async () => {
     // The admin surface's verb (realm-key rotation, the fixture converge):
     // a re-sent PUT lands in the same state, so the once-per-run reset

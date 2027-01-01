@@ -9,13 +9,18 @@ chart's collector template). Nothing pinned the value, so a future
 exporter added without a cap re-opens the wedge silently - no existing
 gate reads these blocks. This gate reads BOTH lanes and pins the cap:
 
-  - every exporter block with ``retry_on_failure.enabled: true`` must
-    carry ``max_elapsed_time: 300s`` (the value !1862 shipped);
+  - every exporter whose ``retry_on_failure`` block is not explicitly
+    disabled (a PRESENT block defaults to enabled in the collector, and
+    a quoted ``"true"`` is a spelling this repo has shipped elsewhere)
+    must carry ``max_elapsed_time: 300s`` (the value !1862 shipped);
   - a deliberate exception rides an explicit ALLOWLIST row below
     (today: the chart agent's ``otlphttp/gateway``, whose cap-vs-comment
-    decision is #3358's) - never a silent skip;
+    decision is #3358's) - never a silent skip. A row that matches NO
+    exporter on this run FAILS loudly: a stale row is either a cap to
+    delete or an exception to re-point;
   - a lane the gate cannot see exporters on fails loudly: a vacuous
-    pass is a false pass.
+    pass is a false pass, and so is an unreadable input (the gate's own
+    one-line FAIL, never a traceback).
 
 WHAT IT CANNOT SEE: an exporter that supports retrying but carries NO
 ``retry_on_failure`` block at all gets the collector's built-in default
@@ -41,10 +46,15 @@ LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 # The cap !1862 shipped on every collector exporter, on both lanes.
 PIN = "300s"
 
+# The spellings of "disabled" the collector's YAML would carry; anything
+# else (a missing key, a bool, a quoted "true", ...) means enabled.
+DISABLED = {"false", "0", "no", "off"}
+
 # The deliberate exceptions, named exactly: (lane, owner, exporter) ->
 # reason. "owner" is the OpenTelemetryCollector CR name on the chart
 # lane and "-" on the compose lane. A row here is a DECISION, not a
-# skip: the gate prints every row it applies.
+# skip: the gate prints every row it applies, and a row that matches
+# nothing on a run fails the run.
 ALLOWLIST = {
     ("chart", "genieai-agent", "otlphttp/gateway"): (
         "the agent's peer is the IN-CLUSTER collector (pod-restart scale, "
@@ -56,62 +66,78 @@ ALLOWLIST = {
 
 
 def _retrying(exporter):
-    """True when the exporter declares retrying ON (the only shape the
-    gate judges - a disabled or absent block is not a retry stance)."""
+    """True when the exporter's retry stance is ON: a retry_on_failure
+    block that is present and not explicitly disabled (the collector's
+    own default for a present block is enabled)."""
     block = (exporter or {}).get("retry_on_failure")
-    return isinstance(block, dict) and block.get("enabled") is True
+    if not isinstance(block, dict):
+        return False
+    enabled = block.get("enabled")
+    if isinstance(enabled, str):
+        return enabled.strip().lower() not in DISABLED
+    return enabled is not False
 
 
-def _cap(exporter):
-    return ((exporter or {}).get("retry_on_failure") or {}).get("max_elapsed_time")
+def _judge_exporter(lane, owner, name, body, allowed, failures):
+    """ONE verdict for both lanes: the pinned cap, or an explicit
+    allowlist row, or a failure naming lane, owner and exporter."""
+    key = (lane, owner, name)
+    cap = (body or {}).get("retry_on_failure", {}).get("max_elapsed_time")
+    if cap == PIN:
+        owner_part = f"{owner} " if owner != "-" else ""
+        print(f"{lane} {owner_part}{name}: max_elapsed_time {PIN}")
+    elif key in ALLOWLIST:
+        allowed.append(key)
+    else:
+        detail = "without max_elapsed_time" if cap is None else f"max_elapsed_time {cap}, expected {PIN}"
+        owner_part = f"{owner} " if owner != "-" else ""
+        failures.append(f"FAIL {lane} {owner_part}{name}: retry_on_failure enabled {detail}")
+
+
+def _load(path, lane, failures):
+    try:
+        with open(path) as handle:
+            return list(yaml.load_all(handle, Loader=LOADER))
+    except (OSError, yaml.YAMLError) as exc:
+        failures.append(f"FAIL {lane}: unreadable input ({exc})")
+        return None
 
 
 def _judge_compose(path, allowed, failures):
-    with open(path) as handle:
-        config = yaml.load(handle, Loader=LOADER)
-    exporters = (config or {}).get("exporters")
+    docs = _load(path, "compose", failures)
+    if docs is None:
+        return
+    config = docs[0] if docs else None
+    exporters = (config or {}).get("exporters") if isinstance(config, dict) else None
     if not isinstance(exporters, dict):
         failures.append("FAIL compose: no exporters block - the gate judges nothing")
         return
     for name, body in exporters.items():
-        key = ("compose", "-", name)
         if not _retrying(body):
             continue
-        cap = _cap(body)
-        if cap == PIN:
-            print(f"compose {name}: max_elapsed_time {PIN}")
-        elif key in ALLOWLIST:
-            allowed.append(key)
-        else:
-            detail = "without max_elapsed_time" if cap is None else f"max_elapsed_time {cap}, expected {PIN}"
-            failures.append(f"FAIL compose {name}: retry_on_failure enabled {detail}")
+        _judge_exporter("compose", "-", name, body, allowed, failures)
 
 
 def _judge_chart(path, allowed, failures):
-    with open(path) as handle:
-        docs = [doc for doc in yaml.load_all(handle, Loader=LOADER) if doc]
-    collectors = [doc for doc in docs if doc.get("kind") == "OpenTelemetryCollector"]
+    docs = _load(path, "chart", failures)
+    if docs is None:
+        return
+    collectors = [doc for doc in docs if isinstance(doc, dict) and doc.get("kind") == "OpenTelemetryCollector"]
     if not collectors:
         failures.append("FAIL chart: no OpenTelemetryCollector in the render - the gate judges nothing")
         return
     for cr in collectors:
-        name = cr.get("metadata", {}).get("name", "?")
-        exporters = (cr.get("spec", {}).get("config", {}) or {}).get("exporters")
+        name = (cr.get("metadata") or {}).get("name", "?")
+        spec = cr.get("spec") or {}
+        config = spec.get("config") or {}
+        exporters = config.get("exporters") if isinstance(config, dict) else None
         if not isinstance(exporters, dict):
             failures.append(f"FAIL chart {name}: the collector CR carries no exporters block")
             continue
         for exporter, body in exporters.items():
-            key = ("chart", name, exporter)
             if not _retrying(body):
                 continue
-            cap = _cap(body)
-            if cap == PIN:
-                print(f"chart {name} {exporter}: max_elapsed_time {PIN}")
-            elif key in ALLOWLIST:
-                allowed.append(key)
-            else:
-                detail = "without max_elapsed_time" if cap is None else f"max_elapsed_time {cap}, expected {PIN}"
-                failures.append(f"FAIL chart {name} {exporter}: retry_on_failure enabled {detail}")
+            _judge_exporter("chart", name, exporter, body, allowed, failures)
 
 
 def main(argv):
@@ -121,6 +147,9 @@ def main(argv):
     allowed, failures = [], []
     _judge_compose(argv[1], allowed, failures)
     _judge_chart(argv[2], allowed, failures)
+    for key in ALLOWLIST:
+        if key not in allowed:
+            failures.append(f"FAIL allowlist {key[0]} {key[1]} {key[2]}: the row matched no exporter on this run - delete it or re-point it")
     for key in allowed:
         print(f"ALLOWED {'chart' if key[0] == 'chart' else 'compose'} {key[1]} {key[2]}: {ALLOWLIST[key]}")
     for line in failures:

@@ -20,6 +20,8 @@ pins:
   - "docker-compose.yaml:3556: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
   - "configs/otel/otel-collector-config.yaml:92: VICTORIALOGS_URL_HOST"
   - "docker-compose.yaml:3557: VICTORIALOGS_URL_HOST=${VICTORIALOGS_URL_HOST:-victorialogs}"
+  - "docker-compose.yaml:327: ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}"
+  - "docker-compose.yaml:1066: VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}"
   - "docker-compose.yaml:1311: VLLM_MODEL_ID=$"
   - "docker-compose.yaml:1314: VLLM_LLM_MODEL_ID=$"
   - "docker-compose.yaml:2731: ibm-granite/granite-4.1-8b"
@@ -218,7 +220,7 @@ reader is fail-closed), not a budget.
 
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
-| `ENABLE_OBSERVABILITY` | `0` | root | `0`/`1` (not `true`/`false`) |
+| `ENABLE_OBSERVABILITY` | `0` (Compose defaults it at `docker-compose.yaml:327`) | root | `0`/`1` (not `true`/`false`) |
 | `GRAFANA_ADMIN_USER` | `admin` | grafana | |
 | `GRAFANA_PORT` | `3002` | grafana | Host port; avoids Backend port conflict |
 | `VICTORIAMETRICS_RETENTION` | `30d` | victoriametrics | |
@@ -236,7 +238,7 @@ reader is fail-closed), not a budget.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` | backend, opea, kong | Base URL for OTLP |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | _(not set — collector derives `/v1/logs` from `OTEL_EXPORTER_OTLP_ENDPOINT`)_ | backend, opea | Set only when the logs endpoint must override the inferred one (signal-specific URL is used as-is; no path appended). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | _(not set — collector derives `/v1/traces` from `OTEL_EXPORTER_OTLP_ENDPOINT`)_ | backend, opea | Set only when the traces endpoint must override the inferred one. |
-| `VL_QUERY_TIMEOUT_MS` | `30000` | backend | axios timeout for VictoriaLogs `query` / `hits` |
+| `VL_QUERY_TIMEOUT_MS` | `30000` (Compose defaults it at `docker-compose.yaml:1066`) | backend | axios timeout for VictoriaLogs `query` / `hits` |
 
 ## Prompts (override defaults)
 

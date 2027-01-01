@@ -4,24 +4,40 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/quick_help_scope.dart';
+import 'package:genie_ai_mobile/services/genie_ai_config.dart';
 
-/// The contract between the MOBILE'S BUNDLED configuration and the code
+import '../helpers/debug_print_capture.dart';
+
+/// The contract between the configuration the app READS and the code
 /// that reads it. Issue #1124 was a silent divergence: the widget read
 /// an `appearance` block that no shipped file declares, so every card
 /// rendered blank while the unit tests stayed green. A hand-written
 /// fixture moves with the code and cannot catch that class - this test
-/// reads the real asset the app bundles.
+/// reads the real documents.
 ///
-/// The configuration a DEPLOYMENT ships is the web's runtime file
-/// (`components/gov-chat-frontend/public/config/`), and the mobile app
-/// never reads it: the two are separate artifacts (the gap is tracked
-/// in #1211).
+/// TWO real documents since #1211: the DEPLOYMENT's file (the web's
+/// runtime file under `components/gov-chat-frontend/public/config/` —
+/// what a running app fetches at startup, and therefore the PRIMARY
+/// contract) and the mobile's bundled asset (what an offline start or a
+/// failed fetch falls back to). Both must parse into the cards the
+/// grid shows, and neither may carry a shape the hidden-flag report
+/// would fire on.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  /// The deployment's served configuration, read out of the web tree
+  /// (this test runs from `mobile/genie_ai_mobile/`).
+  late Map<String, dynamic> served;
   late Map<String, dynamic> config;
 
   setUpAll(() async {
+    served =
+        jsonDecode(
+              File(
+                '../../components/gov-chat-frontend/public/config/genie-ai-config.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
     final raw = await rootBundle.loadString(
       'assets/config/genie-ai-config.json',
     );
@@ -182,6 +198,75 @@ void main() {
         isFalse,
         reason: 'the raw title is a locale map, not a label',
       );
+    });
+  });
+
+  /// The SERVED configuration — the document a running app actually
+  /// adopts at startup (#1211) — parses to the same grid, and every
+  /// icon it names is one the mobile bundle carries (a name the bundle
+  /// lacks renders the card's fallback glyph, the divergence the
+  /// bundled-only contract could never see).
+  group('the served deployment configuration', () {
+    test('every button parses to a card the grid can show', () async {
+      final (layout, buttons) = parseQuickHelpConfig(served, 'en');
+      expect(layout, isEmpty);
+      expect(buttons, hasLength(9));
+
+      final shipped =
+          (served['features']['chat']['quickHelp']['buttons'] as List<dynamic>)
+              .cast<Map<String, dynamic>>();
+      for (var i = 0; i < buttons.length; i++) {
+        final button = buttons[i];
+        final shippedValue = shipped[i]['icon']?['value']?.toString() ?? '';
+        final iconAsset = button['iconAsset']?.toString() ?? '';
+        expect(
+          iconAsset,
+          'assets/config/quickhelp/${shippedValue.split('/').last}',
+          reason: 'button ${button['id']} does not show the served icon',
+        );
+        await expectLater(
+          rootBundle.loadString(iconAsset),
+          completes,
+          reason:
+              'button ${button['id']} names an asset the mobile bundle '
+              'does not carry',
+        );
+      }
+    });
+
+    test(
+      'the served app icon resolves on mobile through the basename rule',
+      () async {
+        // The resolver maps a served `/config/...` value to its basename
+        // under the bundled config-asset directory — the served file's
+        // icon must be one the mobile carries, or the branding falls
+        // back to the default (#1724). The load is AWAITED: a missing
+        // asset surfaces asynchronously, and a synchronous closure over
+        // the un-awaited future can never fail.
+        final value = served['app']['icon']['value'] as String;
+        final basename = value.split('/').last;
+        await expectLater(
+          rootBundle.load('assets/config/$basename'),
+          completes,
+          reason:
+              'the served app icon "$value" has no bundled copy under '
+              'assets/config/',
+        );
+      },
+    );
+
+    test('neither shipped document fires the hidden-flag shape report', () {
+      // The two documents the app can adopt are shape-clean: the
+      // report exists for hand-edited deployments, and a shipped typo
+      // here would mean the evidence channel ships pre-armed.
+      final capture = captureDebugPrints();
+      try {
+        validateQuickHelpButtons(served);
+        validateQuickHelpButtons(config);
+      } finally {
+        capture.restore();
+      }
+      expect(capture.messages, isEmpty);
     });
   });
 }

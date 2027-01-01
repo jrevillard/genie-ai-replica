@@ -262,27 +262,25 @@ describeRender('VictoriaLogs tenant split render gate', () => {
   // header on the writer side while the reader answers tenant 42:0 is a
   // silent write/read tenant mismatch. #3346.
   test.each([
-    ['42:7', '42', '7'],
-    ['42:', '42', '0'],
-    [':42', '0', '42'],
-    ['7', '7', '0'],
-    ['', '0', '0'],
+    // The combined row passes a truthy tenant through untouched and falls
+    // back to 0:0 on an empty one (default('0:0', true)).
+    ['42:7', '42:7', '42', '7'],
+    ['42:', '42:', '42', '0'],
+    [':42', ':42', '0', '42'],
+    ['7', '7', '7', '0'],
+    ['', '0:0', '0', '0'],
     // A multi-colon tenant splits like the JS reader (split(':'), third
     // segment dropped by both): the writer must not carry "2:3" as the
     // project the reader computes as "2".
-    ['1:2:3', '1', '2']
-  ])('tenant %s renders account %s and project %s', (tenant, account, project) => {
+    ['1:2:3', '1:2:3', '1', '2']
+  ])('tenant %s renders combined %s, account %s and project %s', (tenant, combined, account, project) => {
     const text = renderCase('nvidia', 'env', [`victorialogs_tenant_id="${tenant}"`]);
     expect({
       tenant,
+      combined: variable(text, 'VICTORIALOGS_TENANT_ID'),
       account: variable(text, 'VICTORIALOGS_TENANT_ID_ACCOUNT_ID'),
       project: variable(text, 'VICTORIALOGS_TENANT_ID_PROJECT_ID')
-    }).toEqual({ tenant, account, project });
-  });
-
-  test('an empty tenant value renders the 0:0 default on the combined row too', () => {
-    const text = renderCase('nvidia', 'env', ['victorialogs_tenant_id=""']);
-    expect(variable(text, 'VICTORIALOGS_TENANT_ID')).toBe('0:0');
+    }).toEqual({ tenant, combined, account, project });
   });
 
   test('the unset tenant keeps the 0:0 default on both rows', () => {

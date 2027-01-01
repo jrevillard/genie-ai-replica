@@ -10,7 +10,7 @@ owner: "docs-stewards"
 last_reviewed: 2026-11-17
 pins:
   - "components/gov-chat-backend/src/host/tracing.js:18: const SERVICE_NAME = 'backend';"
-  - "deploy/ansible/templates/env.j2:760: KONG_TRACING_INSTRUMENTATIONS={{ kong_tracing_instrumentations | default('request', true) }}"
+  - "deploy/ansible/templates/env.j2:778: KONG_TRACING_INSTRUMENTATIONS={{ kong_tracing_instrumentations | default('request', true) }}"
   - "docker-compose.yaml:377: KONG_TRACING_INSTRUMENTATIONS=${KONG_TRACING_INSTRUMENTATIONS:-request}"
   - 'docker-compose.yaml:3794: #   - "${GRAFANA_PORT:-3002}:3000"'
 ---
@@ -107,7 +107,7 @@ Grafana queries all three behind `/grafana/`.
 |---|---|---|---|
 | `OTEL_TRACES_SAMPLER_RATE` | 100.0 | Yes | Probability percentage applied by the collector's `probabilistic_sampler` processor. Lower for high-volume prod; raise when diagnosing. Metrics and logs are not sampled. |
 | `KONG_TRACING_SAMPLING_RATE` | 1.0 | **No** | Declared for future use. The Kong OTel plugin config in `api-gateway-solution/new-config/kong_config.json` hardcodes `sampling_rate: 1.0`, and `restore-kong-config.sh` never PATCHes `config.sampling_rate` from the env var. Treat the Kong sampling rate as fixed at 1.0 today. |
-| `KONG_TRACING_INSTRUMENTATIONS` | `request` | **No** | Injected into the Kong container's environment by `docker-compose.yaml:377` and `deploy/ansible/templates/env.j2:760`, but the Kong OTel plugin schema does not expose an `instrumentations` field — neither in `kong_config.json` nor in `restore-kong-config.sh`. The env var has no effect on what spans Kong emits. |
+| `KONG_TRACING_INSTRUMENTATIONS` | `request` | **No** | Injected into the Kong container's environment by `docker-compose.yaml:377` and `deploy/ansible/templates/env.j2:778`, but the Kong OTel plugin schema does not expose an `instrumentations` field — neither in `kong_config.json` nor in `restore-kong-config.sh`. The env var has no effect on what spans Kong emits. |
 
 ## Retention
 

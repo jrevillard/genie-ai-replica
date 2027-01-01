@@ -250,11 +250,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   Future<void>? _enTreeFuture;
   // The identity of the Quick Help button whose scope is active — the
   // value the conversation tag carries (quickHelpButtonIdentity: the
-  // web's serviceKey rule). A tag is never a LABEL: a sidebar selection
-  // and a button can carry the same label. The restore resolves buttons
-  // by id, so a title identity still travels with the conversation but
-  // never reinstalls the button's scope — it falls to the sidebar branch,
-  // as the web's own restore does for the same tag.
+  // strict id-only rule, #3383). A tag is never a LABEL: a sidebar
+  // selection and a button can carry the same label. The restore
+  // resolves buttons by id, on both platforms.
   String? _activeQuickHelpIdentity;
   // The scope state of the ACTIVE Quick Help button against the live
   // hierarchy (stateFor's map): a restored button whose declared labels
@@ -3022,8 +3020,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _scopeEpoch++;
     _restoredTags = null;
     _activeServiceLabels = declaredLabels;
-    // The conversation tag carries the button's IDENTITY — never the id
-    // alone: see quickHelpButtonIdentity.
+    // The conversation tag carries the button's IDENTITY — the id (the
+    // strict id-only rule: see quickHelpButtonIdentity).
     _activeQuickHelpIdentity = quickHelpButtonIdentity(button);
     _activeQuickHelpScope = _scopeResolver?.stateFor(button);
   }

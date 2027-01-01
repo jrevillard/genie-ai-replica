@@ -9,14 +9,16 @@ import 'package:http/http.dart' as http;
 import '../helpers/chatbot_harness.dart';
 
 // The Quick Help conversation tag, as a card press writes it into a
-// SAVED conversation. The tag carries the button's identity —
-// `id || title` (#1194): an id'd card tags its id, an id-less card (a
-// hand-edited deployment configuration; no shipped configuration
-// carries one) tags its title — never nothing: an id-only identity
-// leaves an id-less card's conversation without a Quick Help tag at
-// all. The tag is asserted at the HTTP boundary (the conversation-write
-// requests the saves send), so the test covers the whole user path:
-// tap, install, save.
+// SAVED conversation. The tag carries the button's identity — the id,
+// and nothing else (#3383): the id is the button's ONLY identity, the
+// load gate refuses an id-less document, and the retired title fallback
+// (`id || title`, #1194) is gone. This harness feeds the parse directly
+// (bypassing the gate), so it also pins what the strict rule answers
+// for the hand-built shapes the accessor still accepts: an id-less
+// card's conversation carries NO Quick Help tag — never a title tag the
+// restore (ids only) could never reinstate. The tag is asserted at the
+// HTTP boundary (the conversation-write requests the saves send), so
+// the test covers the whole user path: tap, install, save.
 void main() {
   final tree = quickHelpTreeFixture();
 
@@ -71,11 +73,14 @@ void main() {
     mockChatbotConfigAsset(tester, configBytes);
     await pumpChat(tester, mock, chatKey: chatKey);
 
-    // The id-less card: the tag is its TITLE — what the fix exists for.
+    // The id-less card: the scope installs (the context bar carries the
+    // card's title) but the conversation carries NO Quick Help tag — the
+    // strict rule leaves no fallback, and a title tag is one the restore
+    // (ids only) could never reinstate.
     await tester.tap(find.text('Registry Card'));
     await tester.pumpAndSettle();
     // The press installed the scope: the context bar carries the card's
-    // title (the same name the tag must carry).
+    // title.
     expect(find.textContaining('Registry Card'), findsWidgets);
     await chatKey.currentState!.saveConversation();
     await tester.pumpAndSettle();
@@ -91,7 +96,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(mock.conversationTags, hasLength(2));
-    expect(mock.conversationTags.first, ['Registry Card']);
+    expect(mock.conversationTags.first, isEmpty);
     expect(mock.conversationTags.last, ['births-id']);
     expect(mock.categoryIds.every((id) => id == '2'), isTrue);
   });

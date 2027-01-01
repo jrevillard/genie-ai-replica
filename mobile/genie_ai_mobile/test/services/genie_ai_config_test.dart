@@ -134,41 +134,96 @@ void main() {
       expect(reports, isEmpty);
     });
 
-    test('an entry without a usable id is reported by its position', () {
-      validateQuickHelpButtons(
-        configWithButtons([
-          {
-            'title': {'en': 'No id'},
-            'hidden': 'false',
-          },
-        ]),
-      );
-
-      expect(reports, hasLength(1));
-      expect(reports.single, contains('#0'));
-      expect(reports.single, contains('truthiness decides (hidden)'));
+    test('an entry without a valid string id refuses the load (#3383)', () {
+      // The web loader's gate, ported: the id is the button's ONLY
+      // identity — the tag a saved conversation carries and the key the
+      // restore reads — so a missing, blank or non-string id refuses the
+      // document (the web throws at its load; here the throw is the tier
+      // ladder's rejection and the next tier answers). A missing id
+      // could previously boot as a card whose saved tag was its TITLE,
+      // which the restore — ids only — could never reinstate.
+      final idLess = configWithButtons([
+        {
+          'title': {'en': 'No id'},
+          'hidden': 'false',
+        },
+      ]);
+      final blank = configWithButtons([
+        {'id': '   ', 'hidden': 'false'},
+      ]);
+      final nonString = configWithButtons([
+        {'id': 5, 'hidden': 'false'},
+      ]);
+      for (final config in [idLess, blank, nonString]) {
+        expect(
+          () => validateQuickHelpButtons(config),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('has no valid "id"'),
+            ),
+          ),
+          reason: 'the id rules refuse the load before any report',
+        );
+      }
     });
 
-    test('a missing or malformed section is a no-op', () {
+    test('a duplicate id refuses the load, naming both buttons (#3383)', () {
+      expect(
+        () => validateQuickHelpButtons(
+          configWithButtons([
+            {'id': 'civil', 'hidden': 'false'},
+            {'id': 'civil'},
+          ]),
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('duplicates the id "civil" of button #0'),
+          ),
+        ),
+      );
+    });
+
+    test('a non-list buttons block refuses the load, like the web gate', () {
+      expect(
+        () => validateQuickHelpButtons(configWithButtons('not-a-list')),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('must be an array of buttons'),
+          ),
+        ),
+      );
+    });
+
+    test('a non-map entry refuses the load — it cannot carry a string id', () {
+      // The web's gate reads `button?.id` on EVERY entry: a stray string
+      // has no id and refuses the document before the parse's own skip
+      // rule could ever see it.
+      expect(
+        () => validateQuickHelpButtons(configWithButtons(['a stray string'])),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('has no valid "id"'),
+          ),
+        ),
+      );
+    });
+
+    test('a missing or null buttons block is a no-op', () {
+      // No Quick Help section (or a null one) declares no buttons — the
+      // web's `buttons == null` early return. Only a PRESENT-but-broken
+      // shape refuses the load.
       validateQuickHelpButtons(<String, dynamic>{});
-      validateQuickHelpButtons(configWithButtons('not-a-list'));
-      validateQuickHelpButtons(configWithButtons(['a stray string']));
+      validateQuickHelpButtons(configWithButtons(null));
 
       expect(reports, isEmpty);
-    });
-
-    test('a well-formed entry beside a stray one is still reported', () {
-      // A non-map entry is skipped (the parse's own rule), but a map
-      // entry with a malformed flag reports like any other.
-      validateQuickHelpButtons(
-        configWithButtons([
-          'a stray string',
-          {'id': 'stray', 'hidden': 'false'},
-        ]),
-      );
-
-      expect(reports, hasLength(1));
-      expect(reports.single, contains('"stray"'));
     });
   });
 
@@ -600,6 +655,37 @@ void main() {
           );
         },
       );
+
+      test('a served document whose Quick Help ids break the contract is '
+          'rejected whole (#3383)', () async {
+        // The load gate, end to end: an id-less Quick Help button
+        // refuses the CANDIDATE (the tier ladder's rejection), so the
+        // deployment's broken hand-edited file never boots — the same
+        // verdict the web's loader reaches at its own load — and the
+        // stored copy answers.
+        seedStoredConfig();
+        GenieAiConfig.fetchRuntimeConfig = () async =>
+            jsonEncode(<String, dynamic>{
+              'app': {'title': 'Served'},
+              'features': {
+                'chat': {
+                  'quickHelp': {
+                    'buttons': [
+                      {'id': 'civil'},
+                      {
+                        'title': {'en': 'No id'},
+                      },
+                    ],
+                  },
+                },
+              },
+            });
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.title, 'LastKnown');
+        expect(GenieAiConfig.isLoaded, isTrue);
+      });
 
       test('a document that failed adoption is not persisted', () async {
         // #3374's persist gate: only a PROVEN-coherent document reaches

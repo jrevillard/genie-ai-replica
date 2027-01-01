@@ -9,36 +9,65 @@ import 'package:genie_ai_mobile/utils/config_resolver.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The Quick Help buttons' `hidden`-flag shape report — the mobile twin
-/// of the web's `validateQuickHelpButtons` (#1360). The flag's VALUE is
-/// deliberate JS-truthiness parity (`configTruthy`): a quoted `"false"`
-/// is a non-empty string and hides the card on both platforms. The
-/// SHAPE, though, is a configuration property, and a silently vanished
-/// card is a config typo with no evidence: where the web warns on its
-/// console, the app reports on its log surface (debugPrint). One report
-/// per malformed flag per document, named by the button id — the same
-/// once-per-session semantics the web keeps, because this runs once per
-/// configuration load. No behaviour change: the truthiness decides, and
-/// the app still boots.
+/// The Quick Help buttons' load gate and `hidden`-flag shape report —
+/// the mobile twin of the web's `validateQuickHelpButtons` (#1360,
+/// #3383). The id rules are the SHIPPED contract: the id is the button's
+/// ONLY identity (the tag a saved conversation carries and the key the
+/// restore reads), so a missing, blank or non-string id — and two
+/// buttons sharing one — refuse the document. On the web the loader
+/// throws at its load and leaves the app unmounted; here the throw is
+/// the tier ladder's rejection (#3373): the candidate is abandoned
+/// whole and the next tier answers, so a broken deployment
+/// configuration never boots, the way it never boots on the web.
+///
+/// The flag's VALUE is deliberate JS-truthiness parity (`configTruthy`):
+/// a quoted `"false"` is a non-empty string and hides the card on both
+/// platforms. The SHAPE, though, is a configuration property, and a
+/// silently vanished card is a config typo with no evidence: where the
+/// web warns on its console, the app reports on its log surface
+/// (debugPrint). One report per malformed flag per document, named by
+/// the button id — the id the gate above guarantees, so no report can
+/// ever name a position instead.
 void validateQuickHelpButtons(Map<String, dynamic> config) {
   final quickHelp = configSectionOf(config, [...chatConfigPath, 'quickHelp']);
   final buttons = quickHelp['buttons'];
-  if (buttons is! List) return;
+  // An absent (or null) buttons block declares no buttons — the web's
+  // `buttons == null` early return. Only a PRESENT-but-broken shape
+  // refuses the load.
+  if (buttons == null) return;
+  if (buttons is! List) {
+    throw const FormatException(
+      'genie-ai-config.json: features.chat.quickHelp.buttons must be an '
+      'array of buttons.',
+    );
+  }
+  final seen = <String, int>{};
   for (var index = 0; index < buttons.length; index++) {
     final button = buttons[index];
-    if (button is! Map<String, dynamic>) continue;
+    // The web's gate reads `button?.id` on EVERY entry: a non-map entry
+    // carries no id and refuses the document here, before the parse's
+    // own skip rule could ever see it.
+    final rawId = button is Map<String, dynamic> ? button['id'] : null;
+    if (rawId is! String || rawId.trim().isEmpty) {
+      throw FormatException(
+        'genie-ai-config.json: Quick Help button #$index has no valid "id" '
+        '— every button must carry a non-blank string id (the id is the '
+        "button's identity: it is the tag a saved conversation carries "
+        'and the key the restore reads).',
+      );
+    }
+    final first = seen[rawId];
+    if (first != null) {
+      throw FormatException(
+        'genie-ai-config.json: Quick Help button #$index duplicates the '
+        'id "$rawId" of button #$first — ids must be unique.',
+      );
+    }
+    seen[rawId] = index;
     final hidden = button['hidden'];
     if (hidden == null || hidden is bool) continue;
-    // The web names every button by its id (its loader throws on a
-    // missing id before this check); the mobile's parse skips a
-    // missing-id entry silently, so the report falls back to the
-    // position — the web's own naming for a position-known button.
-    final rawId = button['id'];
-    final named = rawId is String && rawId.trim().isNotEmpty
-        ? '"$rawId"'
-        : '#$index';
     debugPrint(
-      'genie-ai-config.json: Quick Help button $named — the "hidden" flag '
+      'genie-ai-config.json: Quick Help button "$rawId" — the "hidden" flag '
       'must be a boolean, got ${hidden.runtimeType} (${jsonEncode(hidden)}); '
       "the value's truthiness decides "
       '(${configTruthy(hidden) ? 'hidden' : 'shown'}).',
@@ -342,10 +371,12 @@ class GenieAiConfig {
   static Future<Map<String, dynamic>> _adopt(
     Map<String, dynamic> decoded,
   ) async {
-    // The shape report runs on the candidate before adoption — a
-    // hand-edited served config gets the same evidence the bundled copy
-    // would (#1360). The report is read-only and defensive by
-    // construction, so it cannot break the atomicity below.
+    // The load gate and shape report run on the candidate before
+    // adoption — a hand-edited served config gets the same evidence the
+    // bundled copy would (#1360). The id rules THROW deliberately
+    // (#3383): the throw is caught by the tier ladder and reads as a
+    // rejection — the candidate is abandoned whole and the next tier
+    // answers, which is the atomicity below holding, not breaking it.
     validateQuickHelpButtons(decoded);
 
     // Derive into locals first, commit last.

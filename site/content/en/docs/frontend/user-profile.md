@@ -246,17 +246,17 @@ ADMIN_TOKEN=...   # or any user JWT
 
 # 1. Fetch current profile
 curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
-  https://<NGINX_PUBLIC_DOMAIN>/api/me | jq .
+  https://genieai.example.org/api/me | jq .
 
 # 2. Update one tab (just the address)
 curl -sk -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"addressResidency":{"currentAddress":"New address","postalCode":"1102","country":"El Salvador","residencyStatus":"resident"}}' \
-  https://<NGINX_PUBLIC_DOMAIN>/api/me
+  https://genieai.example.org/api/me
 
 # 3. Confirm the change
 curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
-  https://<NGINX_PUBLIC_DOMAIN>/api/me | jq .addressResidency
+  https://genieai.example.org/api/me | jq .addressResidency
 ```
 
 The 4th tab (`identityDocuments`) is rendered for **all** users

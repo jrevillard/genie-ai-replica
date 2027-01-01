@@ -166,11 +166,11 @@ flowchart LR
 ### Swarm (Ansible)
 
 ```bash
-# <env> is your inventory name (e.g. test, prod)
+# the examples use the prod inventory — substitute yours
 sed -i "s|^GENIE_AI_IMAGE_TAG=.*|GENIE_AI_IMAGE_TAG=<new-tag>|" .env
 
-ansible-playbook -i inventory/<env>.ini deploy.yml \
-  --tags deploy --vault-id <env>@prompt
+ansible-playbook -i inventory/prod.ini deploy.yml \
+  --tags deploy --vault-id prod@prompt
 ```
 
 The `deploy` tag regenerates `.env`, validates it, and runs
@@ -184,8 +184,8 @@ For tagged re-runs, see `deploy/ansible/README.md`.
 ### Compose (local dev)
 
 ```bash
-docker compose build <service>      # rebuilds from local Dockerfile
-docker compose up -d <service>      # recreates the container with the new image
+docker compose build backend      # rebuilds from local Dockerfile
+docker compose up -d backend      # recreates the container with the new image
 ```
 
 `docker compose build` only works for services with a `build:` block (the
@@ -198,10 +198,10 @@ those, bump the image tag in `docker-compose.yaml` and run
 
 ```bash
 # Swarm — confirm the new digest is running
-docker service ls --filter name=genieai_<service> --format '{{.Name}} {{.Image}}'
+docker service ls --filter name=genieai_backend --format '{{.Name}} {{.Image}}'
 
 # Compose
-docker compose ps <service>
+docker compose ps backend
 ```
 
 Then check the **Application metrics** dashboard for the service's
@@ -224,8 +224,8 @@ broadest change:
    ```bash
    # Swarm — build + deploy (the build tag refreshes secrets and resolves
    # the compose file; deploy runs docker stack deploy).
-   ansible-playbook -i inventory/<env>.ini deploy.yml \
-     --tags build,deploy --vault-id <env>@prompt
+   ansible-playbook -i inventory/prod.ini deploy.yml \
+     --tags build,deploy --vault-id prod@prompt
 
    # Compose
    docker compose up -d
@@ -318,19 +318,19 @@ grep GENIE_AI_IMAGE_TAG .env
 sed -i "s|^GENIE_AI_IMAGE_TAG=.*|GENIE_AI_IMAGE_TAG=<previous-sha-or-tag>|" .env
 
 # 3. Re-deploy (no rebuild — images are already in the registry)
-ansible-playbook -i inventory/<env>.ini deploy.yml \
-  --tags deploy --vault-id <env>@prompt
+ansible-playbook -i inventory/prod.ini deploy.yml \
+  --tags deploy --vault-id prod@prompt
 
 # 4. Force a restart of the rolled-back service if Swarm cached the old container
-docker service update --force genieai_<service>
+docker service update --force genieai_backend
 ```
 
 ### Compose
 
 ```bash
 sed -i "s|^GENIE_AI_IMAGE_TAG=.*|GENIE_AI_IMAGE_TAG=<previous-sha-or-tag>|" .env
-docker compose pull <service>
-docker compose up -d <service>
+docker compose pull backend
+docker compose up -d backend
 ```
 
 ### Kubernetes (Helm + Flux)
@@ -363,10 +363,10 @@ backup — see [Backup & restore]({{< relref "backup-restore" >}}).
 
 ```bash
 # Swarm — confirm the rolled-back image is now running
-docker service ls --filter name=genieai_<service> --format '{{.Name}} {{.Image}}'
+docker service ls --filter name=genieai_backend --format '{{.Name}} {{.Image}}'
 
 # Compose
-docker compose ps <service>
+docker compose ps backend
 
 # Kubernetes — confirm the release and its pods
 flux get hr genieai -n flux-system

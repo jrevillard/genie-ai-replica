@@ -230,7 +230,7 @@ CORS_ALLOWED_ORIGINS=https://10.0.0.110
 For OPEA/GPU services, also set:
 
 ```bash
-HUGGING_FACE_HUB_TOKEN=<hf-token>
+HUGGING_FACE_HUB_TOKEN=your-huggingface-token
 ```
 
 For observability (optional):
@@ -238,9 +238,9 @@ For observability (optional):
 ```bash
 ENABLE_OBSERVABILITY=1
 GRAFANA_ADMIN_USER=admin
-GRAFANA_ADMIN_PASSWORD=<strong-password>
+GRAFANA_ADMIN_PASSWORD=change-me-strong-password
 KC_GRAFANA_CLIENT_ID=grafana
-KC_GRAFANA_CLIENT_SECRET=<strong-secret>
+KC_GRAFANA_CLIENT_SECRET=change-me-long-random-string
 ```
 
 **Note:** `ENABLE_OBSERVABILITY` must be `0` or `1`, not `true` / `false`.
@@ -382,8 +382,8 @@ stack runs on a separate host. The GPU node ships pre-configured (see
 Set in `.env` on the **app node**:
 
 ```bash
-GPU_NODE_HOST=<gpu-node-host>       # GPU node IP or hostname
-VLLM_API_KEY=<your-api-key>         # API key from the GPU node administrator
+GPU_NODE_HOST=gpu.example.com       # GPU node IP or hostname
+VLLM_API_KEY=change-me-gpu-api-key         # API key from the GPU node administrator
 MODEL_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
 ```
 
@@ -524,14 +524,14 @@ Access:
 
 ```bash
 # Follow a service's logs
-docker compose logs -f <service-name>
+docker compose logs -f backend
 
 # Restart a single service
-docker compose restart <service-name>
+docker compose restart backend
 
 # Rebuild and restart after a code change
-docker compose build <service-name>
-docker compose up -d <service-name>
+docker compose build backend
+docker compose up -d backend
 
 # Stop the whole stack (volumes preserved)
 docker compose down
@@ -583,7 +583,7 @@ docker compose down -v      # stop and delete volumes (DATA LOSS)
 
 ```bash
 # Inspect any service's last 50 log lines
-docker compose logs <service-name> --tail 50
+docker compose logs backend --tail 50
 
 # Service health (one-shot)
 docker compose ps

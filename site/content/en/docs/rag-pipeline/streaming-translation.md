@@ -293,7 +293,7 @@ curl -sk -N -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"message":"¿Cuáles son los requisitos para una subvención?",
        "context":{"language":"es"}}' \
-  https://<NGINX_PUBLIC_DOMAIN>/api/queries/stream
+  https://genieai.example.org/api/queries/stream
 ```
 
 Expected: a stream of `data: {"type":"chunk","content":"…"}` events

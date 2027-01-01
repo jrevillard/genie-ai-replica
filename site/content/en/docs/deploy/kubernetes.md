@@ -119,7 +119,7 @@ ships as a chart dependency (`envoyGateway.enabled`, default on); see
 **Node labels** (when running models in-cluster):
 
 ```bash
-kubectl label node <gpu-node> gpu=true
+kubectl label node gpu-node gpu=true
 ```
 
 The chart selects the GPU node with `opea.models.nodeSelector`, which

@@ -88,11 +88,11 @@ so Keycloak authentication is skipped.
 
 ```bash
 # Compose (host): backend port 3000 is internal-only — go through nginx
-curl -sk https://<NGINX_PUBLIC_DOMAIN>[:<NGINX_HTTPS_PORT>]/api/health
+curl -sk https://genieai.example.org/api/health
 
 # Inside the Swarm overlay network (debug only): backend port 3000 is exposed
 # internally; use the in-network DNS name "backend"
-docker exec <stack>_backend wget -qO- http://localhost:3000/api/health
+docker exec "$(docker ps --filter name=genieai_backend -q | head -1)" wget -qO- http://localhost:3000/api/health
 ```
 
 ```json
@@ -176,7 +176,7 @@ ADMIN_TOKEN=$(curl -sk -X POST \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
 curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
-  https://<NGINX_PUBLIC_DOMAIN>[:<NGINX_HTTPS_PORT>]/api/admin/system-health
+  https://genieai.example.org/api/admin/system-health
 ```
 
 ### Response shape
@@ -335,20 +335,20 @@ After wiring, exercise both endpoints end-to-end from the gateway host:
 ```bash
 # 1. Public liveness — must return 200 + status:"ok" without a token
 curl -sk -w "\nHTTP %{http_code}\n" \
-  https://<NGINX_PUBLIC_DOMAIN>[:<NGINX_HTTPS_PORT>]/api/health
+  https://genieai.example.org/api/health
 
 # 2. Admin diagnostic — must return 200 + the dependency snapshot
 curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
   -w "\nHTTP %{http_code}\n" \
-  https://<NGINX_PUBLIC_DOMAIN>[:<NGINX_HTTPS_PORT>]/api/admin/system-health
+  https://genieai.example.org/api/admin/system-health
 
 # 3. Negative case — admin endpoint without a token must return 401, not 500
 curl -sk -w "\nHTTP %{http_code}\n" \
-  https://<NGINX_PUBLIC_DOMAIN>[:<NGINX_HTTPS_PORT>]/api/admin/system-health
+  https://genieai.example.org/api/admin/system-health
 
 # 4. From inside the Swarm network (Compose/Swarm overlay), the in-container
 #    path uses port 3000 and DNS name "backend"
-docker exec <stack>_backend wget -qO- http://localhost:3000/api/health
+docker exec "$(docker ps --filter name=genieai_backend -q | head -1)" wget -qO- http://localhost:3000/api/health
 ```
 
 | # | Expected | If different, suspect |

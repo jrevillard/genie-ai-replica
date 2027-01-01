@@ -308,25 +308,25 @@ NGINX sets the following on every response:
 
 ```bash
 # 1. Public surface — only NGINX :80 / :443 should respond
-nmap -p 1-65535 <NGINX_PUBLIC_DOMAIN> --open -T4
+nmap -p 1-65535 genieai.example.org --open -T4
 # Expected: only 80, 443 open
 
 # 2. Gateway → backend — Kong does NOT validate JWT
-curl -sk https://<NGINX_PUBLIC_DOMAIN>/api/me
+curl -sk https://genieai.example.org/api/me
 # Expected: 401 from the BACKEND (with code TOKEN_INVALID), not from Kong
 
 # 3. Keycloak reachable only through /auth prefix
-curl -skI https://<NGINX_PUBLIC_DOMAIN>/auth/realms/<KEYCLOAK_REALM>
+curl -skI https://genieai.example.org/auth/realms/genie
 # Expected: 200 with JSON
-curl -skI https://<NGINX_PUBLIC_DOMAIN>/realms/<KEYCLOAK_REALM>
+curl -skI https://genieai.example.org/realms/genie
 # Expected: 404 (no direct Keycloak exposure)
 
 # 4. JWKS fetchable
-curl -sk https://<NGINX_PUBLIC_DOMAIN>/auth/realms/<KEYCLOAK_REALM>/protocol/openid-connect/certs | jq '.keys | length'
+curl -sk https://genieai.example.org/auth/realms/genie/protocol/openid-connect/certs | jq '.keys | length'
 # Expected: ≥ 1 (Keycloak has at least one active signing key)
 
 # 5. Security headers present
-curl -skI https://<NGINX_PUBLIC_DOMAIN>/ | grep -iE "strict-transport|content-security|x-frame|x-content-type|referrer-policy"
+curl -skI https://genieai.example.org/ | grep -iE "strict-transport|content-security|x-frame|x-content-type|referrer-policy"
 # Expected: all five headers present
 
 # 6. Dataprep service account present and usable

@@ -247,17 +247,17 @@ Then uncomment and set each of the following in `.env` (they ship commented
 out in `env`):
 
 ```bash
-ARANGO_PASSWORD=<strong-password>
-TRANSLATION_CACHE_PASSWORD=<strong-password>
-POSTGRES_PASSWORD=<strong-password>
-KONG_DB_PASSWORD=<strong-password>            # must differ from POSTGRES_PASSWORD
-KEYCLOAK_DB_PASSWORD=<strong-password>        # must differ from POSTGRES_PASSWORD
-KEYCLOAK_ADMIN_PASSWORD=<strong-password>
-KEYCLOAK_CLIENT_SECRET=<strong-random-string>
-KEYCLOAK_PROXY_CLIENT_SECRET=<strong-random-string>
-KC_DATAPREP_CLIENT_SECRET=<strong-random-string>  # dataprep client_credentials grant
-GENIE_ADMIN_PASSWORD=<strong-password>
-HUGGING_FACE_HUB_TOKEN=<your-huggingface-token>
+ARANGO_PASSWORD=change-me-strong-password
+TRANSLATION_CACHE_PASSWORD=change-me-strong-password
+POSTGRES_PASSWORD=change-me-strong-password
+KONG_DB_PASSWORD=change-me-strong-password            # must differ from POSTGRES_PASSWORD
+KEYCLOAK_DB_PASSWORD=change-me-strong-password        # must differ from POSTGRES_PASSWORD
+KEYCLOAK_ADMIN_PASSWORD=change-me-strong-password
+KEYCLOAK_CLIENT_SECRET=change-me-long-random-string
+KEYCLOAK_PROXY_CLIENT_SECRET=change-me-long-random-string
+KC_DATAPREP_CLIENT_SECRET=change-me-long-random-string  # dataprep client_credentials grant
+GENIE_ADMIN_PASSWORD=change-me-strong-password
+HUGGING_FACE_HUB_TOKEN=your-huggingface-token
 ```
 
 > **Email:** if you plan to send user verification or password-reset emails,

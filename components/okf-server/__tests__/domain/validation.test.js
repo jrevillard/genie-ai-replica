@@ -144,6 +144,63 @@ describe('validation domain factory (L11)', () => {
     expect(report.summary.warnings).toBe(3);
   });
 
+  test('W2.2 (#3288): the persisted issue severity carries into the wizard mapping (MALFORMED_ACTOR warns, an error blocks)', async () => {
+    const { svc } = make();
+    const rows = [
+      {
+        concept_id: 'concepts/actor-warn',
+        title: 'ActorWarn',
+        is_index: false,
+        links: [{ to_concept_id: 'concepts/other' }],
+        // the W2.2 vocabulary residual: a WARNING — never a wizard blocker
+        issues: [{ code: 'MALFORMED_ACTOR', severity: 'warning', message: 'no scheme' }],
+        sources: [],
+        body_head: 'irrelevant',
+        body_len: 100
+      },
+      {
+        concept_id: 'concepts/actor-err',
+        title: 'ActorErr',
+        is_index: false,
+        links: [{ to_concept_id: 'concepts/other' }],
+        // the W2.2 integrity case: an ERROR — the wizard must block on it
+        issues: [{ code: 'MALFORMED_ACTOR', severity: 'error', message: 'empty actor' }],
+        sources: [],
+        body_head: 'irrelevant',
+        body_len: 100
+      }
+    ];
+    const report = await svc.computeReport(rows);
+    const conf = report.issues.filter((i) => i.type === 'conformance');
+    expect(conf).toHaveLength(2);
+    expect(conf.find((i) => i.concept_id === 'actor-warn').severity).toBe('warning');
+    expect(conf.find((i) => i.concept_id === 'actor-err').severity).toBe('blocker');
+    // the actor remedy is NOT the Autocorrect offer — the planner cannot fix an actor
+    for (const c of conf) expect(c.remedy).toMatch(/editor/);
+    expect(conf[0].remedy).toContain('Autocorrect cannot fix an actor');
+  });
+
+  test('W2.2 (#3288): the legacy BAD_ACTOR_PREFIX backstop keeps pre-upgrade rows blocking', async () => {
+    const { svc } = make();
+    const rows = [
+      {
+        concept_id: 'concepts/legacy-actor',
+        title: 'LegacyActor',
+        is_index: false,
+        links: [{ to_concept_id: 'concepts/other' }],
+        // a pre-W2.2 row: the retired code, no persisted severity
+        issues: [{ code: 'BAD_ACTOR_PREFIX', message: 'bad prefix' }],
+        sources: [],
+        body_head: 'irrelevant',
+        body_len: 100
+      }
+    ];
+    const report = await svc.computeReport(rows);
+    const conf = report.issues.find((i) => i.type === 'conformance');
+    expect(conf.severity).toBe('blocker'); // the persisted verdict keeps blocking
+    expect(conf.remedy).toMatch(/editor/); // and names the real remedy, not Autocorrect
+  });
+
   test('findNearDuplicateGroupsDetailed honors the cap, reports partial results, and warns', async () => {
     const { svc, calls } = make();
     const rows = BASE_ROWS.concat(

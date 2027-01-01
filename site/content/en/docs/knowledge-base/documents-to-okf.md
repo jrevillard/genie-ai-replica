@@ -94,6 +94,12 @@ What you see:
   badge, and the **Delete** button is hidden.
 - A direct delete through the API is refused with `403 BUNDLE_PROTECTED` —
   only the OKF service account may remove a bundle.
+- The zip is a versioned **OKF bundle**: since the v0.3 format its root
+  `index.md` carries the repository's declared `okf_version` and bundle
+  metadata (title/description/license when authored), the frontmatter is
+  YAML 1.2 core, and re-exporting after a publish declare stamps the
+  declared version — see
+  [OKF Deployment](/docs/knowledge-base/okf-deployment/#the-v03-bundle-format).
 
 What happens in batch operations:
 

@@ -168,6 +168,13 @@ describe('the contract: gray-matter is reached through safe-frontmatter only', (
         }
         if (!entry.name.endsWith('.js')) continue;
         if (full.endsWith(path.join('src', 'adapters', 'frontmatter', 'safe-frontmatter.js'))) continue;
+        // The W5.2 corpus-audit script deliberately runs the LEGACY engine
+        // beside the new one — that comparison IS its purpose. It carries the
+        // adapter's barrier 2 itself (the code-executing engines are
+        // disabled at its gray-matter call) and refuses every non-yaml/yml
+        // language in its extractor (barrier 1), so a `---js` corpus
+        // document can never eval in its process.
+        if (full.endsWith(path.join('scripts', 'audit-yaml11-12.js'))) continue;
         if (DIRECT_IMPORT.test(fs.readFileSync(full, 'utf8'))) {
           offenders.push(path.relative(COMPONENT_DIR, full));
         }
@@ -180,5 +187,88 @@ describe('the contract: gray-matter is reached through safe-frontmatter only', (
     // so the same walk covers it.
     walk(path.join(COMPONENT_DIR, '..', '..', 'data', 'okf', 'smoke-test'));
     expect(offenders).toEqual([]);
+  });
+});
+
+// W5.2 (SPEC §4, ADR okf-046 G9): the YAML engine is 1.2 CORE (js-yaml 4).
+// The spec names the core schema explicitly; the legacy gray-matter engine
+// (js-yaml 3 safeLoad) coerced YAML-1.1 forms a v0.3 document must not change
+// meaning on: dates became Date artifacts, sexagesimals became numbers. The
+// engine here loads with CORE_SCHEMA and dumps with the DEFAULT_SCHEMA's
+// quoting (a string a 1.1 consumer could misread dumps QUOTED — §4 SHOULD).
+describe('W5.2 — YAML 1.2 core engine (SPEC §4)', () => {
+  describe('load (CORE_SCHEMA)', () => {
+    it('a date is a STRING — the 1.1 Date artifact is gone', () => {
+      expect(safeMatter('---\nstale_after: 2026-01-02\n---\nb').data.stale_after).toBe('2026-01-02');
+      expect(safeMatter('---\nat: 2026-01-02T10:00:00Z\n---\nb').data.at).toBe('2026-01-02T10:00:00Z');
+    });
+
+    it('yes/no/on/off/y/n stay strings (already true under the legacy safe schema)', () => {
+      for (const v of ['yes', 'no', 'on', 'off', 'y', 'n']) {
+        expect(safeMatter(`---\nk: ${v}\n---\nb`).data.k).toBe(v);
+      }
+    });
+
+    it('true/false/null are still their 1.2 core types', () => {
+      const d = safeMatter('---\na: true\nb: false\nc: null\nd: ~\n---\nb').data;
+      expect(d).toEqual({ a: true, b: false, c: null, d: null });
+    });
+
+    it('numbers coerce per 1.2 core: decimal, 0o octal, 0x hex; sexagesimal is a string now', () => {
+      const d = safeMatter('---\na: 12\nb: 12.5\nc: 0o17\nd: 0x1F\ne: 1:30\n---\nb').data;
+      expect(d).toEqual({ a: 12, b: 12.5, c: 15, d: 31, e: '1:30' });
+    });
+
+    it('duplicate keys are REJECTED (§4: producers MUST NOT write them; consumers MAY reject)', () => {
+      expect(() => safeMatter('---\ntitle: a\ntitle: b\n---\nbody\n')).toThrow(/duplicated mapping key/);
+    });
+  });
+
+  describe('dump (DEFAULT_SCHEMA quoting — a scalar-looking string dumps QUOTED)', () => {
+    it('date-looking strings are quoted so a 1.1 consumer cannot coerce them', () => {
+      const out = stringify('body', { at: '2026-01-02', until: '2026-01-02T10:00:00Z' });
+      expect(out).toContain("'2026-01-02'");
+      expect(out).toContain("'2026-01-02T10:00:00Z'");
+    });
+
+    it('boolean- and number-looking strings are quoted', () => {
+      const out = stringify('body', { a: 'yes', b: 'true', c: '12', d: '12.5' });
+      expect(out).toContain("'yes'");
+      expect(out).toContain("'true'");
+      expect(out).toContain("'12'");
+      expect(out).toContain("'12.5'");
+    });
+
+    it('actual booleans, numbers and null keep their types through dump', () => {
+      const out = stringify('body', { t: true, n: 42, f: 1.5, x: null });
+      expect(out).toContain('t: true');
+      expect(out).toContain('f: 1.5');
+      expect(out).toContain('x: null');
+      // js-yaml quotes a key spelled `n` (a 1.1 bool spelling) defensively —
+      // the KEY spelling is presentation; the VALUE must still be a number.
+      expect(safeMatter(out).data).toEqual({ t: true, n: 42, f: 1.5, x: null });
+    });
+  });
+
+  describe('round-trip: parse(stringify(x)) ≡ x', () => {
+    it.each([
+      ['plain strings', { title: 'A concept', type: 'topic' }],
+      ['scalar-looking strings', { a: 'yes', b: '2026-01-02', c: '12', d: 'null', e: '1:30' }],
+      ['typed values', { n: 42, f: 1.5, t: true, x: null }],
+      [
+        'nested shapes',
+        { generated: { at: '2026-01-02', by: 'agent/x' }, verified: [{ by: 'h/y', at: '2026-01-03' }] }
+      ],
+      ['unicode + punctuation', { title: 'Résumé — 服务 · "quoted" · tab\tsep' }],
+      ['empty values', { e1: '', e2: null }]
+    ])('%s round-trips identically', (_name, fm) => {
+      const doc = stringify('body', fm);
+      expect(safeMatter(doc).data).toEqual(fm);
+    });
+
+    it('arrays of strings round-trip', () => {
+      const fm = { topic: ['a', 'b', 'c'], forbidden: ['no'] };
+      expect(safeMatter(stringify('body', fm)).data).toEqual(fm);
+    });
   });
 });

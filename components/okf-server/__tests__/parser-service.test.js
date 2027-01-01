@@ -39,7 +39,8 @@ describe('parser-service — parseConcept', () => {
     });
 
     test('v0.2 families extracted', () => {
-      expect(result.generated).toEqual({ by: 'agent/llm', at: '2026-08-12T10:00:00.000Z' });
+      // W5.2: the authorial string passes through VERBATIM (no js-yaml Date artifact to re-spell).
+      expect(result.generated).toEqual({ by: 'agent/llm', at: '2026-08-12T10:00:00Z' });
       expect(result.status).toBe('stable');
       expect(result.stale_after).toBe('2026-12-31');
       expect(result.sources).toEqual([{ resource: 'https://example.com/source-1', author: 'Example Org' }]);
@@ -66,7 +67,7 @@ describe('parser-service — parseConcept', () => {
     });
 
     test('timestamp → generated.at (legacy fallback)', () => {
-      expect(result.generated).toEqual({ at: '2025-01-15T08:00:00.000Z' });
+      expect(result.generated).toEqual({ at: '2025-01-15T08:00:00Z' });
     });
 
     test('body # Citations → sources (legacy fallback)', () => {
@@ -124,21 +125,35 @@ describe('parser-service — parseConcept', () => {
 });
 
 describe('parser-service — deriveTrustTier', () => {
+  // W2.1 (SPEC v0.3 §5.3, #3288): an event counts only when by AND at are
+  // present and at parses — v0.2 bundles always carried {by, at} (ADR-okf-017
+  // §3), so the fixtures below carry at; the at-less flip is pinned in
+  // __tests__/domain/parser.test.js.
   test('unverified (no verified)', () => {
     expect(deriveTrustTier(undefined)).toBe('unverified');
     expect(deriveTrustTier([])).toBe('unverified');
   });
   test('machine-confirmed (all non-human actors)', () => {
-    expect(deriveTrustTier([{ by: 'agent/x' }, { by: 'process:y' }])).toBe('machine-confirmed');
+    expect(
+      deriveTrustTier([
+        { by: 'agent/x', at: '2026-06-01' },
+        { by: 'process:y', at: '2026-06-02' }
+      ])
+    ).toBe('machine-confirmed');
   });
   test('human-reviewed (any human: actor)', () => {
-    expect(deriveTrustTier([{ by: 'agent/x' }, { by: 'human:alice' }])).toBe('human-reviewed');
+    expect(
+      deriveTrustTier([
+        { by: 'agent/x', at: '2026-06-01' },
+        { by: 'human:alice', at: '2026-06-02' }
+      ])
+    ).toBe('human-reviewed');
   });
   test('bare object normalized to array', () => {
-    expect(deriveTrustTier({ by: 'human:bob' })).toBe('human-reviewed');
+    expect(deriveTrustTier({ by: 'human:bob', at: '2026-06-01' })).toBe('human-reviewed');
   });
-  test('malformed entry (no by) treated as non-human', () => {
-    expect(deriveTrustTier([{ notBy: 'x' }])).toBe('machine-confirmed');
+  test('malformed entry (no by) is IGNORED — with only it, unverified (W2.1: only current events count)', () => {
+    expect(deriveTrustTier([{ notBy: 'x', at: '2026-06-01' }])).toBe('unverified');
   });
   test('null verified → unverified', () => {
     expect(deriveTrustTier(null)).toBe('unverified');
@@ -160,6 +175,27 @@ describe('parser-service — conceptIdFromPath', () => {
   });
   test('handles .// (leading slash after ./ strip)', () => {
     expect(conceptIdFromPath('.//foo.md')).toBe('foo');
+  });
+});
+
+describe('parser-service — the W4.1 §6 resolution surface rides the shim (composition parity)', () => {
+  // The live-smoke lesson (W3): composition injects the factory PRODUCT, not
+  // the module — a helper the flat services consume must exist on the shim,
+  // or it vanishes in the container while the unit suite stays green.
+  const svc = require('../src/host/composition').parserService;
+  test('resolvePathField + classifyPathValue + versionAllowsRootRetry + dirnamePosix are on the shim', () => {
+    for (const k of ['resolvePathField', 'classifyPathValue', 'versionAllowsRootRetry', 'dirnamePosix']) {
+      expect(typeof svc[k]).toBe('function');
+    }
+  });
+  test('the shim helper answers §6 + §12.1 end-to-end', () => {
+    expect(svc.resolvePathField('b.md', { containingDir: 'sub', declaredVersion: '0.2' })).toEqual({
+      kind: 'relative',
+      candidates: ['sub/b.md', 'b.md']
+    });
+    expect(svc.resolvePathField('https://x/y.md', {})).toEqual({ kind: 'external', candidates: [] });
+    expect(svc.versionAllowsRootRetry('0.3')).toBe(false);
+    expect(svc.dirnamePosix('sub/a.md')).toBe('sub');
   });
 });
 

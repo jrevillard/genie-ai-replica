@@ -36,6 +36,7 @@ def gate():
 
 # --- the readers -----------------------------------------------------------
 
+
 def test_entries_of_parses_the_shipped_manifests(gate):
     canonical = gate.entries_of(REPO_ROOT / "deploy/ansible/requirements.yml")
     fallback = gate.entries_of(REPO_ROOT / "deploy/ansible/requirements-git.yml")
@@ -91,6 +92,7 @@ collections:
 
 
 # --- the install-tree helpers ----------------------------------------------
+
 
 def _build_collection(base, fqcn, version):
     namespace, _, name = fqcn.partition(".")
@@ -157,7 +159,10 @@ collections:
 FALLBACK_PINS = {
     "community.docker": ("1a2b3c4d5e6f708192a3b4c5d6e7f8a9b0c1d2e3", "5.4.2"),
     "community.general": ("9f8e7d6c5b4a39281706f5e4d3c2b1a0987654fe", "14.1.0"),
-    "community.library_inventory_filtering_v1": ("0f1e2d3c4b5a69788796a5b4c3d2e1f00918f7e6", "1.1.5"),
+    "community.library_inventory_filtering_v1": (
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f00918f7e6",
+        "1.1.5",
+    ),
 }
 
 # The tags alone, for the install simulations: what galaxy's canonical
@@ -176,7 +181,9 @@ class GateEnv:
         self.fallback = tmp_path / "requirements-git.yml"
         self.pointer = tmp_path / "collections-manifest"
 
-    def write_manifests(self, canonical_text=CANONICAL_TEXT, fallback_text=FALLBACK_TEXT):
+    def write_manifests(
+        self, canonical_text=CANONICAL_TEXT, fallback_text=FALLBACK_TEXT
+    ):
         self.canonical.write_text(canonical_text)
         self.fallback.write_text(fallback_text)
 
@@ -206,11 +213,13 @@ class GateEnv:
         def run(cmd, **kwargs):
             if "install" in cmd and "--offline" in cmd:
                 for fqcn, (sha, tag) in FALLBACK_PINS.items():
-                    _build_collection(self.fallback_root / "ansible_collections", fqcn, tag)
+                    _build_collection(
+                        self.fallback_root / "ansible_collections", fqcn, tag
+                    )
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
             if cmd[0] == "git":
                 tag = next(
-                    ref[len("refs/tags/"):].rstrip("*")
+                    ref[len("refs/tags/") :].rstrip("*")
                     for ref in cmd
                     if ref.startswith("refs/tags/")
                 )
@@ -253,7 +262,9 @@ def test_outage_day_ok(gate, tmp_path, monkeypatch, capsys):
 def test_invariant_1_missing_install_fails_named(gate, tmp_path, monkeypatch):
     env = GateEnv(tmp_path)
     env.write_manifests()
-    env.install_canonical({"community.docker": "5.4.2"})  # community.general NOT installed
+    env.install_canonical(
+        {"community.docker": "5.4.2"}
+    )  # community.general NOT installed
     env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
     env.fake_verification_install(monkeypatch, gate)
 
@@ -279,11 +290,13 @@ def test_github_unreachable_skips_with_warning(gate, tmp_path, monkeypatch, caps
 
 # --- the one retry on transport failures (#3281) ----------------------------
 
+
 @pytest.mark.parametrize(
     "exc_factory",
     [
         lambda cmd: subprocess.CalledProcessError(
-            128, cmd, output="", stderr="fatal: could not read from remote repository"),
+            128, cmd, output="", stderr="fatal: could not read from remote repository"
+        ),
         lambda cmd: subprocess.TimeoutExpired(cmd, 60),
     ],
     ids=["called_process_error", "read_timeout_expired"],
@@ -301,13 +314,20 @@ def test_retry_once_then_success(gate, monkeypatch, capsys, exc_factory):
         calls.append(cmd)
         if len(calls) == 1:
             raise exc_factory(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout=f"abc\trefs/tags/5.4.2\n", stderr="")
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="abc\trefs/tags/5.4.2\n", stderr=""
+        )
 
     monkeypatch.setattr(gate.subprocess, "run", run)
 
-    proc = gate.run_with_retry(["git", "ls-remote", "--tags", "https://x.git", "refs/tags/5.4.2*"],
-                               retry_timeout_expired=True,
-                               capture_output=True, text=True, check=True, timeout=60)
+    proc = gate.run_with_retry(
+        ["git", "ls-remote", "--tags", "https://x.git", "refs/tags/5.4.2*"],
+        retry_timeout_expired=True,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
 
     assert len(calls) == 2 and sleeps == [5]
     assert proc.stdout == "abc\trefs/tags/5.4.2\n"
@@ -327,8 +347,9 @@ def test_retry_exhausted_reraises(gate, monkeypatch, capsys):
     monkeypatch.setattr(gate.subprocess, "run", run)
 
     with pytest.raises(OSError, match="Network is unreachable"):
-        gate.run_with_retry(["git", "ls-remote", "https://x.git", "HEAD"],
-                            retry_timeout_expired=True)
+        gate.run_with_retry(
+            ["git", "ls-remote", "https://x.git", "HEAD"], retry_timeout_expired=True
+        )
     assert len(calls) == 2
 
 
@@ -346,8 +367,11 @@ def test_retry_timeout_expired_is_not_retried_when_disabled(gate, monkeypatch):
     monkeypatch.setattr(gate.subprocess, "run", run)
 
     with pytest.raises(subprocess.TimeoutExpired):
-        gate.run_with_retry(["ansible-galaxy", "collection", "install", "--offline"],
-                            retry_timeout_expired=False, timeout=900)
+        gate.run_with_retry(
+            ["ansible-galaxy", "collection", "install", "--offline"],
+            retry_timeout_expired=False,
+            timeout=900,
+        )
     assert len(calls) == 1
 
 
@@ -364,9 +388,12 @@ def test_release_commit_retries_a_transient_ls_remote(gate, tmp_path, monkeypatc
     def run(cmd, **kwargs):
         calls.append(cmd)
         if len(calls) == 1:
-            raise subprocess.CalledProcessError(128, cmd, output="", stderr="fatal: the remote end hung up unexpectedly")
+            raise subprocess.CalledProcessError(
+                128, cmd, output="", stderr="fatal: the remote end hung up unexpectedly"
+            )
         return subprocess.CompletedProcess(
-            cmd, 0, stdout=f"{sha}\trefs/tags/{tag}^{{}}\n", stderr="")
+            cmd, 0, stdout=f"{sha}\trefs/tags/{tag}^{{}}\n", stderr=""
+        )
 
     monkeypatch.setattr(gate.subprocess, "run", run)
 
@@ -384,19 +411,28 @@ def test_release_commit_pin_mismatch_is_never_retried(gate, tmp_path, monkeypatc
 
     def run(cmd, **kwargs):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout=f"deadbeef\trefs/tags/5.4.2^{{}}\n", stderr="")
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="deadbeef\trefs/tags/5.4.2^{}\n", stderr=""
+        )
 
     monkeypatch.setattr(gate.subprocess, "run", run)
 
     with pytest.raises(AssertionError, match="is pinned at"):
-        gate.release_commit("community.docker", entry,
-                            "1a2b3c4d5e6f708192a3b4c5d6e7f8a9b0c1d2e3", "5.4.2")
+        gate.release_commit(
+            "community.docker",
+            entry,
+            "1a2b3c4d5e6f708192a3b4c5d6e7f8a9b0c1d2e3",
+            "5.4.2",
+        )
     assert len(calls) == 1 and sleeps == []
 
 
 # --- the ordinary-day installed-set equivalence (#3282) ---------------------
 
-def test_drift_canonical_drops_collection_fallback_keeps_warns(gate, tmp_path, monkeypatch, capsys):
+
+def test_drift_canonical_drops_collection_fallback_keeps_warns(
+    gate, tmp_path, monkeypatch, capsys
+):
     """The reviewer's scenario: community.docker dropped from the canonical
     manifest but forgotten in the fallback. The INSTALLED sets are compared
     and the drift is NAMED on every pipeline (::warning::, like invariants
@@ -410,15 +446,20 @@ def test_drift_canonical_drops_collection_fallback_keeps_warns(gate, tmp_path, m
 collections:
   - name: community.general
     version: ">=4.0.0"
-""")
+"""
+    )
     # galaxy installed community.general PLUS its transitive dependency,
     # but NOT community.docker — the canonical manifest no longer asks for it.
-    env.install_canonical({
-        "community.general": "14.1.0",
-        "community.library_inventory_filtering_v1": "1.1.5",
-    })
+    env.install_canonical(
+        {
+            "community.general": "14.1.0",
+            "community.library_inventory_filtering_v1": "1.1.5",
+        }
+    )
     env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
-    env.fake_verification_install(monkeypatch, gate)  # the fallback still delivers docker
+    env.fake_verification_install(
+        monkeypatch, gate
+    )  # the fallback still delivers docker
 
     gate.main()  # no raise: the drift is reported, not fatal
 
@@ -427,19 +468,23 @@ collections:
     assert "'community.docker'" in out  # the dropped collection is named
 
 
-def test_galaxy_side_dependency_drift_warns_without_repo_edit(gate, tmp_path, monkeypatch, capsys):
+def test_galaxy_side_dependency_drift_warns_without_repo_edit(
+    gate, tmp_path, monkeypatch, capsys
+):
     """The false-positive class a hard assert would red on: galaxy's newest
     release gains a runtime dependency the pinned fallback does not
     declare. No repo edit happened; the difference is galaxy-side, so the
     gate must complete (green) and still name the divergence."""
     env = GateEnv(tmp_path)
     env.write_manifests()
-    env.install_canonical({
-        "community.docker": "5.4.2",
-        "community.general": "14.1.0",
-        "community.library_inventory_filtering_v1": "1.1.5",
-        "community.newdep": "2.0.0",  # a dependency the newest release gained
-    })
+    env.install_canonical(
+        {
+            "community.docker": "5.4.2",
+            "community.general": "14.1.0",
+            "community.library_inventory_filtering_v1": "1.1.5",
+            "community.newdep": "2.0.0",  # a dependency the newest release gained
+        }
+    )
     env.monkeypatch(monkeypatch, gate, env.canonical, github=True)
     env.fake_verification_install(monkeypatch, gate)
 
@@ -450,7 +495,9 @@ def test_galaxy_side_dependency_drift_warns_without_repo_edit(gate, tmp_path, mo
     assert "'community.newdep'" in out
 
 
-def test_fallback_only_declared_collection_does_not_fail(gate, tmp_path, monkeypatch, capsys):
+def test_fallback_only_declared_collection_does_not_fail(
+    gate, tmp_path, monkeypatch, capsys
+):
     """The SHIPPED shape: the fallback declares one collection the canonical
     manifest does not (the transitive dependency), but both installs deliver
     the same three collections. The deliberate declared-set difference must

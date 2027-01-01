@@ -21,6 +21,23 @@
 // load-bearing there too (see its docstring below).
 
 const matter = require('gray-matter');
+const yaml = require('js-yaml');
+
+// W5.2 (SPEC §4, ADR okf-046 G9): front matter is YAML 1.2 with the CORE
+// schema. The engines here REPLACE gray-matter's bundled js-yaml 3 pair:
+//   load — CORE_SCHEMA, exactly what §4 names: dates and yes/no stay STRINGS
+//     (the 1.1 Date artifact is gone), sexagesimals stay strings, numbers
+//     coerce per 1.2 core (decimal, 0o, 0x), duplicate keys are rejected
+//     (§4: producers MUST NOT write them; consumers MAY reject).
+//   dump — the DEFAULT_SCHEMA's quoting decisions: a STRING that some other
+//     consumer's schema could resolve to a non-string (a date under a 1.1
+//     timestamp resolver, 'yes', '12') dumps QUOTED (§4 SHOULD), while 1.2
+//     core values (booleans, numbers, null) dump plain. Load and dump
+//     together round-trip every value class byte-stably under THIS engine.
+const yaml12Engine = {
+  parse: (str) => yaml.load(str, { schema: yaml.CORE_SCHEMA }),
+  stringify: (data) => yaml.dump(data, { noRefs: true })
+};
 
 // gray-matter reads the language from the line right after the opening
 // delimiter ("---js", "--- javascript", ...). A bare "---" declares none.
@@ -82,10 +99,19 @@ function safeOptions(options) {
   const shipped = matter.engines || {};
   const engines = {};
   for (const name of Object.keys(shipped)) engines[name] = false;
-  for (const name of ['js', 'javascript', 'coffee', 'coffeescript', 'cson', 'yaml', 'yml', 'json']) {
+  // Only the CODE-EXECUTING names need the explicit belt: the shipped-keys
+  // loop above already falsifies everything gray-matter ships (yaml/yml/json
+  // included), and the forwarding literal below wires the data languages.
+  for (const name of ['js', 'javascript', 'coffee', 'coffeescript', 'cson']) {
     engines[name] = false;
   }
-  forwarded.engines = { ...(options.engines || {}), ...engines, yaml: shipped.yaml, json: shipped.json };
+  forwarded.engines = {
+    ...(options.engines || {}),
+    ...engines,
+    yaml: yaml12Engine, // W5.2: the §4 engine pair (see the constant above)
+    yml: yaml12Engine,
+    json: shipped.json
+  };
   return forwarded;
 }
 

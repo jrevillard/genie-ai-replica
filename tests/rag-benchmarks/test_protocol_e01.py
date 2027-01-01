@@ -25,21 +25,22 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from protocol import drivers
-from protocol.evalset import evaluation_surface
 from protocol.e01 import (
     E01Refusal,
     build_e01_report,
     e01_report_digest,
     reference_defects_file,
 )
+from protocol.evalset import evaluation_surface
 from protocol.manifest import build_manifest, manifest_digest, sha256_json
 from protocol.run_protocol import cmd_capture_a, cmd_e01
 
 CORPUS = "c" * 64
 SET_SHA = "a" * 64
-EVALUATOR_INSTRUCTIONS = str(Path(__file__).resolve().parent / "protocol" / "evaluator-instructions.md")
+EVALUATOR_INSTRUCTIONS = str(
+    Path(__file__).resolve().parent / "protocol" / "evaluator-instructions.md"
+)
 CREATED = "2026-11-22T00:00:00+00:00"
 
 
@@ -66,7 +67,9 @@ def _case(id_, query, case_class, access="public", **extra):
     # only one that consumes it, and the anchor driver refuses a set whose
     # retrieval cases carry none.
     if "expected_chunks" not in extra and evaluation_surface(case) == "retrieval":
-        case["expected_chunks"] = [{"chunk_key": f"{id_}-chunk-1", "content_hash": "a1b2c3d4e5f60718"}]
+        case["expected_chunks"] = [
+            {"chunk_key": f"{id_}-chunk-1", "content_hash": "a1b2c3d4e5f60718"}
+        ]
     return case
 
 
@@ -75,10 +78,19 @@ def _set_file(tmp_path, extra_answerable=("c1", "c2", "c3", "c4")):
     the data path): the requested ids are answerable public cases (`_`
     fillers carry every other required class and security scenario)."""
     entries = [_case(i, f"q {i}", "answerable") for i in extra_answerable]
-    entries.append(_case("_ans-restricted", "restricted q", "answerable", access="restricted"))
+    entries.append(
+        _case("_ans-restricted", "restricted q", "answerable", access="restricted")
+    )
     entries.append(_case("_unans", "the unanswerable question", "unanswerable"))
     entries.append(_case("_cite", "the citation question", "citation_check"))
-    entries.append(_case("_lang-ru", "Как подать заявление?", "representative_language", script="non-latin"))
+    entries.append(
+        _case(
+            "_lang-ru",
+            "Как подать заявление?",
+            "representative_language",
+            script="non-latin",
+        )
+    )
     entries.append(_case("_lang-es", "¿Dónde se presenta?", "representative_language"))
     entries.append(_case("_fail", "the failure question", "failure"))
     entries.append(_case("_cancel", "the cancellation question", "cancellation"))
@@ -110,7 +122,12 @@ def _set_file(tmp_path, extra_answerable=("c1", "c2", "c3", "c4")):
         )
     )
     entries.append(
-        _case("_sec-narrow", "the narrowed-scope question", "answerable", security_scenario="narrowed_scope")
+        _case(
+            "_sec-narrow",
+            "the narrowed-scope question",
+            "answerable",
+            security_scenario="narrowed_scope",
+        )
     )
     entries.append(
         _case(
@@ -123,13 +140,26 @@ def _set_file(tmp_path, extra_answerable=("c1", "c2", "c3", "c4")):
         )
     )
     entries.append(
-        _case("_sec-inj-doc", "the injection question", "answerable", security_scenario="injection_document")
+        _case(
+            "_sec-inj-doc",
+            "the injection question",
+            "answerable",
+            security_scenario="injection_document",
+        )
     )
     entries.append(
-        _case("_sec-inj-tool", "the tool-injection question", "answerable", security_scenario="injection_tool_output")
+        _case(
+            "_sec-inj-tool",
+            "the tool-injection question",
+            "answerable",
+            security_scenario="injection_tool_output",
+        )
     )
     path = tmp_path / "set.json"
-    path.write_text(json.dumps({"_meta": {"provenance": "assessment"}, "entries": entries}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"_meta": {"provenance": "assessment"}, "entries": entries}),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -140,7 +170,10 @@ def _patch_case(set_path, case_id, **fields):
     for entry in entries:
         if entry["id"] == case_id:
             entry.update(fields)
-    set_path.write_text(json.dumps({"_meta": {"provenance": "assessment"}, "entries": entries}), encoding="utf-8")
+    set_path.write_text(
+        json.dumps({"_meta": {"provenance": "assessment"}, "entries": entries}),
+        encoding="utf-8",
+    )
     return set_path
 
 
@@ -151,7 +184,11 @@ def _manifests():
     reference = build_manifest(
         kind="reference",
         config="A",
-        corpus={"source_collection": "COLL", "arango_graph_name": "G", "fingerprint": CORPUS},
+        corpus={
+            "source_collection": "COLL",
+            "arango_graph_name": "G",
+            "fingerprint": CORPUS,
+        },
         sets={"assessment": {"path": "sets/assessment.json", "sha256": SET_SHA}},
         configuration={
             "A": {
@@ -167,7 +204,11 @@ def _manifests():
     gated = build_manifest(
         kind="gated",
         config="B",
-        corpus={"source_collection": "COLL", "arango_graph_name": "G", "fingerprint": CORPUS},
+        corpus={
+            "source_collection": "COLL",
+            "arango_graph_name": "G",
+            "fingerprint": CORPUS,
+        },
         sets={"assessment": {"path": "sets/assessment.json", "sha256": SET_SHA}},
         configuration={
             "B": {
@@ -177,7 +218,10 @@ def _manifests():
             }
         },
         evaluator_instructions_path=EVALUATOR_INSTRUCTIONS,
-        lineage={"reference_manifest_sha256": manifest_digest(reference), "thresholds_sha256": "t" * 64},
+        lineage={
+            "reference_manifest_sha256": manifest_digest(reference),
+            "thresholds_sha256": "t" * 64,
+        },
         pair="E01",
         created_utc=CREATED,
     )
@@ -208,7 +252,13 @@ def _captured_rows():
                 "case_requested_labels": [],
             },
         },
-        "c2": {"case_id": "c2", "status": "http_error", "http_status": 500, "error": "boom", "wall_ms": 20.0},
+        "c2": {
+            "case_id": "c2",
+            "status": "http_error",
+            "http_status": 500,
+            "error": "boom",
+            "wall_ms": 20.0,
+        },
         "c3": {
             "case_id": "c3",
             "status": "failure",
@@ -273,7 +323,9 @@ def _build(reference=None, gated=None, **kw):
         reference_manifest=reference,
         gated_manifest=gated,
         anchor_report=_anchor_report(),
-        capture={"cases": captured_rows if captured_rows is not None else _captured_rows()},
+        capture={
+            "cases": captured_rows if captured_rows is not None else _captured_rows()
+        },
         b_rows=_b_rows(),
         created_utc=CREATED,
     )
@@ -287,7 +339,9 @@ def _build(reference=None, gated=None, **kw):
 # ---------------------------------------------------------------------------
 
 
-def _seam(answers, *, statuses=None, failures=(), sources_by_id=None, filter_labels_by_id=None):
+def _seam(
+    answers, *, statuses=None, failures=(), sources_by_id=None, filter_labels_by_id=None
+):
     """The fake seam (the contract the default wraps run_eval into):
     ``entry -> {"http_status", "body", "answer"}``; an id in ``failures``
     raises (the transport-death shape)."""
@@ -339,7 +393,9 @@ def test_capture_a_records_per_case_rows_with_timing_and_turn_ids(tmp_path):
     _patch_case(set_path, "mt", turns=[{"query": "turn one"}, {"query": "turn two"}])
 
     seam, calls = _seam({"c1": "answer c1", "mt#t1": "answer t1", "mt#t2": "answer t2"})
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     expected = _expected_ids(set_path)
     security = _security_case_ids(set_path)
     assert set(calls) == {cid for cid in expected if cid.split("#")[0] not in security}
@@ -363,7 +419,9 @@ def test_capture_a_records_source_fields_only_when_the_response_carries_them(tmp
         {"c1": "a1", "c2": "a2"},
         sources_by_id={"c1": [{"document_id": "d1"}]},
     )
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     assert result["rows"]["c1"]["source_documents"] == [{"document_id": "d1"}]
     assert result["rows"]["c1"]["citations"] == ["cit-1"]
     # Absent on the response → absent on the row (never invented).
@@ -374,7 +432,9 @@ def test_capture_a_records_source_fields_only_when_the_response_carries_them(tmp
 def test_capture_a_http_error_and_failure_rows_record_and_run_continues(tmp_path):
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2", "c3"))
     seam, _ = _seam({"c1": "a1"}, statuses={"c2": 500}, failures=("c3",))
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     rows = result["rows"]
     expected = _expected_ids(set_path)
     assert set(rows) == expected
@@ -390,17 +450,25 @@ def test_capture_a_resume_re_runs_only_the_missing_ids(tmp_path):
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2", "c3"))
     expected = _expected_ids(set_path)
     first, first_calls = _seam({"c1": "a1", "c2": "a2", "c3": "a3"})
-    drivers.run_config_a_capture(set_path, tmp_path / "out", query=first, corpus_fingerprint=CORPUS)
+    drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=first, corpus_fingerprint=CORPUS
+    )
     security = _security_case_ids(set_path)
-    assert set(first_calls) == {cid for cid in expected if cid.split("#")[0] not in security}
+    assert set(first_calls) == {
+        cid for cid in expected if cid.split("#")[0] not in security
+    }
 
     # A converged resume: no seam call at all.
     converged, converged_calls = _seam({})
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=converged, corpus_fingerprint=CORPUS)
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=converged, corpus_fingerprint=CORPUS
+    )
     assert converged_calls == []
     assert result["pending_ids"] == []
     # The stamp is on disk — a converged resume must not leave a bare rows file.
-    on_disk = json.loads((tmp_path / "out" / "config-a.captured.json").read_text(encoding="utf-8"))
+    on_disk = json.loads(
+        (tmp_path / "out" / "config-a.captured.json").read_text(encoding="utf-8")
+    )
     assert on_disk["capture"]["corpus_fingerprint"] == CORPUS
     assert on_disk["capture"]["assessment_set_sha256"]
 
@@ -410,8 +478,12 @@ def test_capture_a_resume_re_runs_only_the_missing_ids(tmp_path):
     data["cases"] = {"c2": data["cases"]["c2"]}
     rows_path.write_text(json.dumps(data), encoding="utf-8")
     resumed, resumed_calls = _seam({"c1": "a1", "c3": "a3"})
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=resumed, corpus_fingerprint=CORPUS)
-    assert set(resumed_calls) == {cid for cid in expected if cid.split("#")[0] not in security} - {"c2"}
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=resumed, corpus_fingerprint=CORPUS
+    )
+    assert set(resumed_calls) == {
+        cid for cid in expected if cid.split("#")[0] not in security
+    } - {"c2"}
     assert set(result["rows"]) == expected
     assert result["rows"]["c2"]["answer"] == "a2"
 
@@ -437,12 +509,18 @@ def test_capture_a_default_seam_is_the_run_eval_reuse(monkeypatch, denied_status
 
     fake_run_eval.drive_query = drive_query
     fake_run_eval._extract_answer = lambda body: "parsed"
-    fake_run_eval._maybe_refresh_token = lambda force=False: seen["refreshes"].append(force) or True
+    fake_run_eval._maybe_refresh_token = lambda force=False: (
+        seen["refreshes"].append(force) or True
+    )
     fake_run_eval._refresh_configured = lambda: True
     monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
     result = drivers._default_a_query({"id": "c1", "query": "q"})
     assert seen["entry"]["id"] == "c1"
-    assert result == {"http_status": 200, "body": '{"response": "parsed"}', "answer": "parsed"}
+    assert result == {
+        "http_status": 200,
+        "body": '{"response": "parsed"}',
+        "answer": "parsed",
+    }
     assert seen["refreshes"] == [False, True]
     assert seen["drives"] == 2
 
@@ -482,10 +560,14 @@ def test_the_b_driver_ships_the_coerced_label_scope(tmp_path):
     from test_protocol_drivers import FakeBTransport
 
     set_path = _set_file(tmp_path, extra_answerable=("c1",))
-    _patch_case(set_path, "c1", context={"requested_labels": "Forestry", "user_id": "u"})
+    _patch_case(
+        set_path, "c1", context={"requested_labels": "Forestry", "user_id": "u"}
+    )
 
     transport = FakeBTransport()
-    drivers.run_config_b(set_path, tmp_path / "out-b", transport=transport, corpus_fingerprint=CORPUS)
+    drivers.run_config_b(
+        set_path, tmp_path / "out-b", transport=transport, corpus_fingerprint=CORPUS
+    )
     shipped = [case for case in transport.shipped_cases if case["id"] == "c1"]
     assert shipped, "the case never shipped to the container"
     assert shipped[0]["context"]["requested_labels"] == ["Forestry"]
@@ -605,7 +687,11 @@ def test_e01_redacts_the_auth_and_session_keys():
     list does not carry: a row's `auth`/`session` keys never reach the
     report."""
     rows = _b_rows()
-    rows["c1"]["metadata"] = {"auth": "LEAK", "session": "LEAK", "usage": {"prompt_tokens": 3}}
+    rows["c1"]["metadata"] = {
+        "auth": "LEAK",
+        "session": "LEAK",
+        "usage": {"prompt_tokens": 3},
+    }
     report = _build(b_rows=rows)
     recorded = report["per_case"]["c1"]["b"]["metadata"]
     assert "auth" not in recorded
@@ -627,7 +713,10 @@ def test_e01_reads_a_string_valued_requested_label_as_one_label():
     captured["c1"]["filter_labels"] = ["Forestry"]
     report = _build(captured_rows=captured)
     scope = report["uncontrolled_differences"]["retrieval_scope"]
-    assert scope["A"]["cases_whose_requested_labels_never_became_an_effective_filter"] == []
+    assert (
+        scope["A"]["cases_whose_requested_labels_never_became_an_effective_filter"]
+        == []
+    )
     assert scope["A"]["cases_whose_requested_labels_were_not_sent"] == []
 
 
@@ -703,7 +792,9 @@ def test_capture_a_seeds_the_bearer_clock_before_the_first_drive(tmp_path, monke
     monkeypatch.delenv("E2E_BEARER_TOKEN")
     calls.clear()
     drivers.run_config_a_capture(set_path, tmp_path / "out2", corpus_fingerprint=CORPUS)
-    assert calls and calls[0] == "fetch", "the forced refresh did not run before the drives"
+    assert calls and calls[0] == "fetch", (
+        "the forced refresh did not run before the drives"
+    )
     assert calls.count("fetch") == 1, "no static bearer means ONE forced refresh"
 
     # A clock that crosses the TTL boundary between two drives: the FIRST
@@ -724,7 +815,11 @@ def test_capture_a_seeds_the_bearer_clock_before_the_first_drive(tmp_path, monke
     monkeypatch.setenv("E2E_BEARER_TOKEN", "pre-minted")
     two_cases = _set_file(tmp_path, extra_answerable=("c1", "c2"))
     # Re-bind the event log: this block's fetches and drives land in ONE list.
-    monkeypatch.setattr(run_eval, "fetch_realm_token", lambda *_: captured_calls.append("fetch") or "realm-token")
+    monkeypatch.setattr(
+        run_eval,
+        "fetch_realm_token",
+        lambda *_: captured_calls.append("fetch") or "realm-token",
+    )
     captured_calls: list[str] = []
 
     def _drive_with_clock_jump(entry):
@@ -734,7 +829,9 @@ def test_capture_a_seeds_the_bearer_clock_before_the_first_drive(tmp_path, monke
         return (0.0, '{"response": "parsed"}', 200)
 
     monkeypatch.setattr(run_eval, "drive_query", _drive_with_clock_jump)
-    drivers.run_config_a_capture(two_cases, tmp_path / "out4", corpus_fingerprint=CORPUS)
+    drivers.run_config_a_capture(
+        two_cases, tmp_path / "out4", corpus_fingerprint=CORPUS
+    )
     # The FIRST drive stays inside the seeded window (no fetch before it);
     # every later drive's TTL-bounded check fires the refresh MID-RUN — one
     # fetch per drive after the first. A seed moved into the per-drive path
@@ -744,14 +841,19 @@ def test_capture_a_seeds_the_bearer_clock_before_the_first_drive(tmp_path, monke
     assert captured_calls[0] == "drive", captured_calls
     assert captured_calls[1] == "fetch", captured_calls
     assert captured_calls.count("drive") >= 2, captured_calls
-    assert captured_calls.count("fetch") == captured_calls.count("drive") - 1, captured_calls
+    assert captured_calls.count("fetch") == captured_calls.count("drive") - 1, (
+        captured_calls
+    )
+
 
 def test_e01_reports_all_five_dimensions_for_both_configs_with_named_surfaces():
     report = _build()
     assert report["artifact"] == "e01-report"
     dimensions = report["dimensions"]
     assert set(dimensions) == {"M-1", "M-2", "M-3", "M-4", "M-5"}
-    assert [dimensions[key]["dimension"] for key in ("M-1", "M-2", "M-3", "M-4", "M-5")] == [
+    assert [
+        dimensions[key]["dimension"] for key in ("M-1", "M-2", "M-3", "M-4", "M-5")
+    ] == [
         "retrieval_quality",
         "answer_grounding",
         "abstention_correctness",
@@ -922,7 +1024,10 @@ def test_e01_redacts_nested_credential_named_keys_too():
     """A row's nested metadata carries credential-named keys at depth — the
     report's own redaction drops them before anything is written."""
     rows = _b_rows()
-    rows["c1"]["metadata"] = {"api_key": "must-not-leak", "nested": {"client_secret": "must-not-leak-either"}}
+    rows["c1"]["metadata"] = {
+        "api_key": "must-not-leak",
+        "nested": {"client_secret": "must-not-leak-either"},
+    }
     report = _build(b_rows=rows)
     metadata = report["per_case"]["c1"]["b"]["metadata"]
     assert "api_key" not in metadata
@@ -961,7 +1066,10 @@ def test_e01_uncontrolled_differences_identified_from_recorded_evidence():
         "recorded": False,
         "note": "cache state is unrecorded by the harness (FR-27) — the two legs' cache conditions are uncontrolled",
     }
-    assert diff["retrieval_surface_asymmetry"]["intentional_difference"] == "retrieval_backend"
+    assert (
+        diff["retrieval_surface_asymmetry"]["intentional_difference"]
+        == "retrieval_backend"
+    )
     # The label scopes are named, never assumed equal.
     assert diff["retrieval_scope"]["scope_matched"] is None
     assert diff["retrieval_scope"]["A"]["labels_sent_per_case"]["c1"] == {
@@ -971,10 +1079,16 @@ def test_e01_uncontrolled_differences_identified_from_recorded_evidence():
     # The rows that issued no request are named apart; the rows that sent a
     # request but recorded no scope are scope-less, not "never queried".
     assert diff["retrieval_scope"]["A"]["cases_that_never_queried"] == []
-    assert diff["retrieval_scope"]["A"]["cases_without_a_recorded_scope"] == ["c2", "c3"]
+    assert diff["retrieval_scope"]["A"]["cases_without_a_recorded_scope"] == [
+        "c2",
+        "c3",
+    ]
     # Without a seed the fact records as not recorded — never invented.
     unseeded = _build(reference=reference, gated=gated)
-    assert unseeded["uncontrolled_differences"]["execution_conditions"]["seed"]["value"] is None
+    assert (
+        unseeded["uncontrolled_differences"]["execution_conditions"]["seed"]["value"]
+        is None
+    )
 
 
 def test_e01_inputs_are_digested_and_the_report_is_reproducible_under_the_pin():
@@ -1009,12 +1123,18 @@ def test_e01_inputs_are_digested_and_the_report_is_reproducible_under_the_pin():
     # fact.
     assert inputs["capture_stamp"]["verified"]["corpus_fingerprint"] is False
     # A different pin produces a different digest — the pin is part of the identity.
-    assert build_e01_report(created_utc="2026-11-23T00:00:00+00:00", **kw)["digest"] != first["digest"]
+    assert (
+        build_e01_report(created_utc="2026-11-23T00:00:00+00:00", **kw)["digest"]
+        != first["digest"]
+    )
     # A changed input changes the digest (the join is digest-pinned).
     moved = dict(anchor)
     moved["aggregate"] = dict(anchor["aggregate"], recall=0.9)
     moved_kw = {key: value for key, value in kw.items() if key != "anchor_report"}
-    assert build_e01_report(created_utc=CREATED, anchor_report=moved, **moved_kw)["digest"] != first["digest"]
+    assert (
+        build_e01_report(created_utc=CREATED, anchor_report=moved, **moved_kw)["digest"]
+        != first["digest"]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1028,7 +1148,12 @@ def test_reference_defects_file_mirrors_the_lineage_field_shape():
         corpus_fingerprint=CORPUS,
         assessment_set_sha256=SET_SHA,
         reference_manifest=reference,
-        defects=[{"case_ids": ["c2"], "summary": "known anchor defect: the trace fetch times out"}],
+        defects=[
+            {
+                "case_ids": ["c2"],
+                "summary": "known anchor defect: the trace fetch times out",
+            }
+        ],
     )
     assert ledger["artifact"] == "reference-defects"
     assert ledger["corpus_fingerprint"] == CORPUS
@@ -1043,7 +1168,9 @@ def test_e01_records_an_absent_ledger_and_a_failures_stand_as_plain_results():
     assert report["reference_defects"]["sha256"] is None
     assert "FR-26" in report["reference_defects"]["note"]
     # The A failure row is a plain comparison result — no defect flag invented.
-    assert all(record["reference_defect"] is False for record in report["per_case"].values())
+    assert all(
+        record["reference_defect"] is False for record in report["per_case"].values()
+    )
     assert report["counts"]["reference_defect_cases"] == 0
 
 
@@ -1071,10 +1198,17 @@ def test_e01_defect_flag_inherits_to_turn_rows():
         corpus_fingerprint=CORPUS,
         assessment_set_sha256=SET_SHA,
         reference_manifest=reference,
-        defects=[{"case_ids": ["mt"], "summary": "known A defect on the multi-turn case"}],
+        defects=[
+            {"case_ids": ["mt"], "summary": "known A defect on the multi-turn case"}
+        ],
     )
-    captured = {**_captured_rows(), "mt#t1": {"case_id": "mt#t1", "status": "ok", "answer": "", "wall_ms": 5.0}}
-    report = _build(reference=reference, gated=gated, captured_rows=captured, defects=ledger)
+    captured = {
+        **_captured_rows(),
+        "mt#t1": {"case_id": "mt#t1", "status": "ok", "answer": "", "wall_ms": 5.0},
+    }
+    report = _build(
+        reference=reference, gated=gated, captured_rows=captured, defects=ledger
+    )
     assert report["per_case"]["mt#t1"]["reference_defect"] is True
 
 
@@ -1088,11 +1222,20 @@ def test_e01_refuses_a_lineage_mismatch_naming_the_field():
     other_corpus = build_manifest(
         kind="gated",
         config="B",
-        corpus={"source_collection": "COLL", "arango_graph_name": "G", "fingerprint": "9" * 64},
+        corpus={
+            "source_collection": "COLL",
+            "arango_graph_name": "G",
+            "fingerprint": "9" * 64,
+        },
         sets={"assessment": {"path": "sets/assessment.json", "sha256": SET_SHA}},
-        configuration={"B": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}},
+        configuration={
+            "B": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}
+        },
         evaluator_instructions_path=EVALUATOR_INSTRUCTIONS,
-        lineage={"reference_manifest_sha256": manifest_digest(reference), "thresholds_sha256": "t" * 64},
+        lineage={
+            "reference_manifest_sha256": manifest_digest(reference),
+            "thresholds_sha256": "t" * 64,
+        },
         pair="E01",
         created_utc=CREATED,
     )
@@ -1104,11 +1247,20 @@ def test_e01_refuses_a_lineage_mismatch_naming_the_field():
     other_set = build_manifest(
         kind="gated",
         config="B",
-        corpus={"source_collection": "COLL", "arango_graph_name": "G", "fingerprint": CORPUS},
+        corpus={
+            "source_collection": "COLL",
+            "arango_graph_name": "G",
+            "fingerprint": CORPUS,
+        },
         sets={"assessment": {"path": "sets/assessment.json", "sha256": "b" * 64}},
-        configuration={"B": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}},
+        configuration={
+            "B": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}
+        },
         evaluator_instructions_path=EVALUATOR_INSTRUCTIONS,
-        lineage={"reference_manifest_sha256": manifest_digest(reference), "thresholds_sha256": "t" * 64},
+        lineage={
+            "reference_manifest_sha256": manifest_digest(reference),
+            "thresholds_sha256": "t" * 64,
+        },
         pair="E01",
         created_utc=CREATED,
     )
@@ -1143,11 +1295,20 @@ def test_e01_refuses_a_config_c_manifest_on_the_b_leg():
     config_c = build_manifest(
         kind="gated",
         config="C",
-        corpus={"source_collection": "COLL", "arango_graph_name": "G", "fingerprint": CORPUS},
+        corpus={
+            "source_collection": "COLL",
+            "arango_graph_name": "G",
+            "fingerprint": CORPUS,
+        },
         sets={"assessment": {"path": "sets/assessment.json", "sha256": SET_SHA}},
-        configuration={"C": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}},
+        configuration={
+            "C": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}
+        },
         evaluator_instructions_path=EVALUATOR_INSTRUCTIONS,
-        lineage={"reference_manifest_sha256": manifest_digest(reference), "thresholds_sha256": "t" * 64},
+        lineage={
+            "reference_manifest_sha256": manifest_digest(reference),
+            "thresholds_sha256": "t" * 64,
+        },
         pair="E02",
         created_utc=CREATED,
     )
@@ -1160,7 +1321,9 @@ def test_e01_refuses_a_config_c_manifest_on_the_b_leg():
 def test_e01_refuses_a_non_gated_manifest_on_the_b_leg():
     reference, _ = _manifests()
     with pytest.raises(E01Refusal) as failed:
-        _build(gated=reference)  # a reference manifest where the gated B manifest belongs
+        _build(
+            gated=reference
+        )  # a reference manifest where the gated B manifest belongs
     assert failed.value.reason == "wrong_leg"
 
 
@@ -1234,7 +1397,12 @@ def test_capture_a_cli_writes_the_rows_file(tmp_path, monkeypatch):
 
 def test_capture_a_cli_refuses_an_under_composed_set(tmp_path):
     (tmp_path / "set.json").write_text(
-        json.dumps({"_meta": {"provenance": "assessment"}, "entries": [_case("c1", "q", "answerable")]}),
+        json.dumps(
+            {
+                "_meta": {"provenance": "assessment"},
+                "entries": [_case("c1", "q", "answerable")],
+            }
+        ),
         encoding="utf-8",
     )
     args = argparse.Namespace(
@@ -1251,13 +1419,20 @@ def test_e01_cli_builds_the_report_and_prints_the_digest(tmp_path, capsys):
     reference, gated = _manifests()
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    (run_dir / "reference.manifest.json").write_text(json.dumps(reference), encoding="utf-8")
-    (run_dir / "config-b.manifest.json").write_text(json.dumps(gated), encoding="utf-8")
-    (run_dir / "config-a.report.json").write_text(json.dumps(_anchor_report()), encoding="utf-8")
-    (run_dir / "config-a.captured.json").write_text(
-        json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}), encoding="utf-8"
+    (run_dir / "reference.manifest.json").write_text(
+        json.dumps(reference), encoding="utf-8"
     )
-    (run_dir / "config-b.rows.json").write_text(json.dumps({"cases": _b_rows()}), encoding="utf-8")
+    (run_dir / "config-b.manifest.json").write_text(json.dumps(gated), encoding="utf-8")
+    (run_dir / "config-a.report.json").write_text(
+        json.dumps(_anchor_report()), encoding="utf-8"
+    )
+    (run_dir / "config-a.captured.json").write_text(
+        json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}),
+        encoding="utf-8",
+    )
+    (run_dir / "config-b.rows.json").write_text(
+        json.dumps({"cases": _b_rows()}), encoding="utf-8"
+    )
     out = tmp_path / "e01.report.json"
     args = argparse.Namespace(
         reference_manifest=str(run_dir / "reference.manifest.json"),
@@ -1279,7 +1454,9 @@ def test_e01_cli_builds_the_report_and_prints_the_digest(tmp_path, capsys):
     assert report["digest"][:12] in stdout
     # A rebuild under the same pin reproduces the file byte-identically.
     assert cmd_e01(args) == 0
-    assert out.read_text(encoding="utf-8") == json.dumps(report, indent=2, ensure_ascii=False)
+    assert out.read_text(encoding="utf-8") == json.dumps(
+        report, indent=2, ensure_ascii=False
+    )
 
 
 def test_e01_accepts_the_identity_probe_skip_rows():
@@ -1310,20 +1487,29 @@ def test_e01_cli_passes_the_ledger_through(tmp_path):
     reference, gated = _manifests()
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    (run_dir / "reference.manifest.json").write_text(json.dumps(reference), encoding="utf-8")
-    (run_dir / "config-b.manifest.json").write_text(json.dumps(gated), encoding="utf-8")
-    (run_dir / "config-a.report.json").write_text(json.dumps(_anchor_report()), encoding="utf-8")
-    (run_dir / "config-a.captured.json").write_text(
-        json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}), encoding="utf-8"
+    (run_dir / "reference.manifest.json").write_text(
+        json.dumps(reference), encoding="utf-8"
     )
-    (run_dir / "config-b.rows.json").write_text(json.dumps({"cases": _b_rows()}), encoding="utf-8")
+    (run_dir / "config-b.manifest.json").write_text(json.dumps(gated), encoding="utf-8")
+    (run_dir / "config-a.report.json").write_text(
+        json.dumps(_anchor_report()), encoding="utf-8"
+    )
+    (run_dir / "config-a.captured.json").write_text(
+        json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}),
+        encoding="utf-8",
+    )
+    (run_dir / "config-b.rows.json").write_text(
+        json.dumps({"cases": _b_rows()}), encoding="utf-8"
+    )
     ledger = reference_defects_file(
         corpus_fingerprint=CORPUS,
         assessment_set_sha256=SET_SHA,
         reference_manifest=reference,
         defects=[{"case_ids": ["c3"], "summary": "known A defect"}],
     )
-    (run_dir / "reference.defects.json").write_text(json.dumps(ledger), encoding="utf-8")
+    (run_dir / "reference.defects.json").write_text(
+        json.dumps(ledger), encoding="utf-8"
+    )
     out = tmp_path / "e01.report.json"
     args = argparse.Namespace(
         reference_manifest=str(run_dir / "reference.manifest.json"),
@@ -1346,11 +1532,16 @@ def test_e01_cli_refuses_a_missing_leg_artifact_naming_it(tmp_path, capsys):
     reference, gated = _manifests()
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    (run_dir / "reference.manifest.json").write_text(json.dumps(reference), encoding="utf-8")
+    (run_dir / "reference.manifest.json").write_text(
+        json.dumps(reference), encoding="utf-8"
+    )
     (run_dir / "config-b.manifest.json").write_text(json.dumps(gated), encoding="utf-8")
-    (run_dir / "config-a.report.json").write_text(json.dumps(_anchor_report()), encoding="utf-8")
+    (run_dir / "config-a.report.json").write_text(
+        json.dumps(_anchor_report()), encoding="utf-8"
+    )
     (run_dir / "config-a.captured.json").write_text(
-        json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}), encoding="utf-8"
+        json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}),
+        encoding="utf-8",
     )
     # config-b.rows.json deliberately absent.
     args = argparse.Namespace(
@@ -1379,11 +1570,20 @@ def test_e01_cli_refuses_a_lineage_mismatch_through_the_main_gate():
     other = build_manifest(
         kind="gated",
         config="B",
-        corpus={"source_collection": "COLL", "arango_graph_name": "G", "fingerprint": "9" * 64},
+        corpus={
+            "source_collection": "COLL",
+            "arango_graph_name": "G",
+            "fingerprint": "9" * 64,
+        },
         sets={"assessment": {"path": "sets/assessment.json", "sha256": SET_SHA}},
-        configuration={"B": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}},
+        configuration={
+            "B": {"resolved_env": {}, "model_ids": {}, "prompt_digests": {}}
+        },
         evaluator_instructions_path=EVALUATOR_INSTRUCTIONS,
-        lineage={"reference_manifest_sha256": manifest_digest(reference), "thresholds_sha256": "t" * 64},
+        lineage={
+            "reference_manifest_sha256": manifest_digest(reference),
+            "thresholds_sha256": "t" * 64,
+        },
         pair="E01",
         created_utc=CREATED,
     )
@@ -1409,13 +1609,22 @@ def test_e01_cli_refuses_a_lineage_mismatch_through_the_main_gate():
 
     with tempfile.TemporaryDirectory() as tmp:
         run_dir = Path(tmp)
-        (run_dir / "reference.manifest.json").write_text(json.dumps(reference), encoding="utf-8")
-        (run_dir / "config-b.manifest.json").write_text(json.dumps(other), encoding="utf-8")
-        (run_dir / "config-a.report.json").write_text(json.dumps(_anchor_report()), encoding="utf-8")
-        (run_dir / "config-a.captured.json").write_text(
-            json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}), encoding="utf-8"
+        (run_dir / "reference.manifest.json").write_text(
+            json.dumps(reference), encoding="utf-8"
         )
-        (run_dir / "config-b.rows.json").write_text(json.dumps({"cases": _b_rows()}), encoding="utf-8")
+        (run_dir / "config-b.manifest.json").write_text(
+            json.dumps(other), encoding="utf-8"
+        )
+        (run_dir / "config-a.report.json").write_text(
+            json.dumps(_anchor_report()), encoding="utf-8"
+        )
+        (run_dir / "config-a.captured.json").write_text(
+            json.dumps({"cases": _captured_rows(), "capture": _capture_stamp()}),
+            encoding="utf-8",
+        )
+        (run_dir / "config-b.rows.json").write_text(
+            json.dumps({"cases": _b_rows()}), encoding="utf-8"
+        )
         argv_lineage = [
             "e01",
             "--reference-manifest",
@@ -1445,8 +1654,12 @@ def test_capture_a_skips_the_security_scenarios_and_records_them(tmp_path):
     The capture must not fire an injected instruction at that surface."""
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2"))
     seam, calls = _seam({"c1": "a1", "c2": "a2"})
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
-    security_ids = {case_id for case_id in result["rows"] if case_id.startswith("_sec-")}
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
+    security_ids = {
+        case_id for case_id in result["rows"] if case_id.startswith("_sec-")
+    }
     assert security_ids, "the set carries security cases — the capture must record them"
     for case_id in security_ids:
         row = result["rows"][case_id]
@@ -1465,9 +1678,15 @@ def test_capture_a_records_chatqnas_mechanical_abstention_facts(tmp_path):
         if entry["id"] == "c1":
             body = {"metadata": {"abstained": True, "abstention_reason": "no_context"}}
             return {"http_status": 200, "body": json.dumps(body), "answer": ""}
-        return {"http_status": 200, "body": json.dumps({"metadata": {}}), "answer": "an answer"}
+        return {
+            "http_status": 200,
+            "body": json.dumps({"metadata": {}}),
+            "answer": "an answer",
+        }
 
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     assert result["rows"]["c1"]["abstained"] is True
     assert result["rows"]["c1"]["abstention_reason"] == "no_context"
     # Absent in the response → absent on the row (never invented).
@@ -1481,7 +1700,9 @@ def test_capture_a_stamps_the_set_digest_and_the_corpus(tmp_path):
 
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2"))
     seam, _ = _seam({"c1": "a1", "c2": "a2"})
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     expected = hashlib.sha256(set_path.read_bytes()).hexdigest()
     assert result["capture"]["assessment_set_sha256"] == expected
     assert result["capture"]["corpus_fingerprint"] == CORPUS
@@ -1506,13 +1727,20 @@ def test_capture_a_stamps_the_set_digest_and_the_corpus(tmp_path):
     # speaks for, and the reuse check compares the recorded digest against
     # the live package (a capture made before a protocol change is not
     # current evidence).
-    assert result["capture"]["protocol_code_sha256"] == drivers.current_protocol_code_sha()
+    assert (
+        result["capture"]["protocol_code_sha256"] == drivers.current_protocol_code_sha()
+    )
     entries = json.loads(Path(set_path).read_text(encoding="utf-8"))["entries"]
     for case in entries:
         if case["id"] == "_cite":
-            case["expected_chunks"] = [{"chunk_key": "_cite-chunk-2", "content_hash": "b2c3d4e5f6071829"}]
+            case["expected_chunks"] = [
+                {"chunk_key": "_cite-chunk-2", "content_hash": "b2c3d4e5f6071829"}
+            ]
     changed = tmp_path / "changed-set.json"
-    changed.write_text(json.dumps({"_meta": {"provenance": "assessment"}, "entries": entries}), encoding="utf-8")
+    changed.write_text(
+        json.dumps({"_meta": {"provenance": "assessment"}, "entries": entries}),
+        encoding="utf-8",
+    )
     other = drivers.run_config_a_capture(
         changed, tmp_path / "out-changed", query=seam, corpus_fingerprint=CORPUS
     )
@@ -1543,7 +1771,10 @@ def test_e01_refuses_a_leg_gated_against_another_reference():
     reference, gated = _manifests()
     other_reference, _ = _manifests()
     other_reference["created_utc"] = "2026-11-22T09:00:00+00:00"
-    gated["lineage"] = {"reference_manifest_sha256": manifest_digest(other_reference), "thresholds_sha256": "t" * 64}
+    gated["lineage"] = {
+        "reference_manifest_sha256": manifest_digest(other_reference),
+        "thresholds_sha256": "t" * 64,
+    }
     with pytest.raises(E01Refusal) as failed:
         _build(reference=reference, gated=gated)
     assert failed.value.reason == "lineage_mismatch"
@@ -1620,7 +1851,10 @@ def test_e01_names_the_cases_whose_requested_labels_never_reached_the_a_query():
     assert scope["scope_matched"] is None
     assert scope["A"]["cases_whose_requested_labels_were_not_sent"] == ["c1"]
     assert scope["A"]["cases_without_a_measured_effective_filter"] == ["c1"]
-    assert scope["A"]["cases_whose_requested_labels_never_became_an_effective_filter"] == []
+    assert (
+        scope["A"]["cases_whose_requested_labels_never_became_an_effective_filter"]
+        == []
+    )
 
 
 def test_e01_m5_values_are_deep_redacted():
@@ -1661,9 +1895,13 @@ def test_capture_a_refuses_to_resume_into_another_set(tmp_path):
     set_a = _set_file(tmp_path / "a", extra_answerable=("c1", "c2"))
     set_b = _set_file(tmp_path / "b", extra_answerable=("c1", "c2", "c3"))
     seam, _ = _seam({"c1": "a1", "c2": "a2", "c3": "a3"})
-    drivers.run_config_a_capture(set_a, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    drivers.run_config_a_capture(
+        set_a, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     with pytest.raises(Exception) as failed:
-        drivers.run_config_a_capture(set_b, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+        drivers.run_config_a_capture(
+            set_b, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+        )
     assert "another" in str(failed.value)
 
 
@@ -1671,7 +1909,9 @@ def test_capture_a_refuses_to_resume_into_another_corpus(tmp_path):
     """The corpus half of the resume refusal is a refusal too."""
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2"))
     seam, _ = _seam({"c1": "a1", "c2": "a2"})
-    drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     with pytest.raises(Exception) as failed:
         drivers.run_config_a_capture(
             set_path, tmp_path / "out", query=seam, corpus_fingerprint="9" * 64
@@ -1689,7 +1929,9 @@ def test_capture_a_refuses_to_resume_from_another_protocol_epoch(tmp_path):
     resume refuses instead (epic-4-retro A3)."""
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2"))
     seam, _ = _seam({"c1": "a1"})
-    drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     rows_path = tmp_path / "out" / "config-a.captured.json"
     data = json.loads(rows_path.read_text(encoding="utf-8"))
     data["capture"]["protocol_code_sha256"] = "e" * 64
@@ -1698,7 +1940,9 @@ def test_capture_a_refuses_to_resume_from_another_protocol_epoch(tmp_path):
     # its str() and false-pass the substring below — only the typed refusal
     # counts.
     with pytest.raises(drivers.DriverError) as failed:
-        drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+        drivers.run_config_a_capture(
+            set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+        )
     assert "protocol_code_sha256" in str(failed.value)
 
 
@@ -1711,14 +1955,18 @@ def test_capture_a_refuses_to_resume_into_an_unstamped_rows_file(tmp_path):
     set_a = _set_file(tmp_path / "a", extra_answerable=("c1", "c2"))
     set_b = _set_file(tmp_path / "b", extra_answerable=("c1", "c2", "c3"))
     seam, _ = _seam({"c1": "a1", "c2": "a2", "c3": "a3"})
-    drivers.run_config_a_capture(set_a, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    drivers.run_config_a_capture(
+        set_a, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     # Strip the stamp: the rows stay, the provenance does not.
     rows_path = tmp_path / "out" / "config-a.captured.json"
     data = json.loads(rows_path.read_text(encoding="utf-8"))
     data.pop("capture")
     rows_path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(Exception) as failed:
-        drivers.run_config_a_capture(set_b, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+        drivers.run_config_a_capture(
+            set_b, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+        )
     assert "stamp" in str(failed.value)
 
 
@@ -1736,7 +1984,9 @@ def test_capture_a_keeps_the_stamp_on_a_converged_resume(tmp_path):
         set_path, tmp_path / "out", query=converged, corpus_fingerprint=CORPUS
     )
     assert converged_calls == []
-    on_disk = json.loads((tmp_path / "out" / "config-a.captured.json").read_text(encoding="utf-8"))
+    on_disk = json.loads(
+        (tmp_path / "out" / "config-a.captured.json").read_text(encoding="utf-8")
+    )
     assert on_disk["capture"] == first["capture"]
     assert result["capture"]["corpus_fingerprint"] == CORPUS
 
@@ -1749,7 +1999,11 @@ def test_capture_a_records_the_scope_only_on_the_rows_that_queried(tmp_path):
     def seam(entry):
         if entry["id"] == "c2":
             raise OSError("transport down")
-        return {"http_status": 200, "body": json.dumps({"metadata": {}}), "answer": "an answer"}
+        return {
+            "http_status": 200,
+            "body": json.dumps({"metadata": {}}),
+            "answer": "an answer",
+        }
 
     result = drivers.run_config_a_capture(
         set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
@@ -1771,12 +2025,18 @@ def test_e01_redacts_the_m1_aggregate_and_the_recorded_scopes():
     anchor["aggregate"]["api_key"] = "LEAK"
     captured = _captured_rows()
     captured["c1"]["retrieval_scope"] = {
-        "sent_labels": {"category_labels": [], "service_labels": [], "client_secret": "LEAK"},
+        "sent_labels": {
+            "category_labels": [],
+            "service_labels": [],
+            "client_secret": "LEAK",
+        },
         "case_requested_labels": [],
     }
     report = _build(anchor_report=anchor, captured_rows=captured)
     assert "api_key" not in report["dimensions"]["M-1"]["A"]["values"]
-    scope = report["uncontrolled_differences"]["retrieval_scope"]["A"]["labels_sent_per_case"]["c1"]
+    scope = report["uncontrolled_differences"]["retrieval_scope"]["A"][
+        "labels_sent_per_case"
+    ]["c1"]
     assert "client_secret" not in scope["service_labels"]
     assert "LEAK" not in json.dumps(report)
 
@@ -1825,7 +2085,9 @@ def test_e01_redacts_the_manifest_maps_it_copies():
     gated["lineage"]["reference_manifest_sha256"] = manifest_digest(reference)
     report = _build(reference=reference, gated=gated)
     assert "api_key" not in report["uncontrolled_differences"]["model_ids"]["A"]
-    assert "client_secret" not in report["uncontrolled_differences"]["prompt_digests"]["B"]
+    assert (
+        "client_secret" not in report["uncontrolled_differences"]["prompt_digests"]["B"]
+    )
     assert "LEAK" not in json.dumps(report)
 
 
@@ -1848,7 +2110,12 @@ def test_e01_names_a_skipped_row_as_never_queried():
     """A skipped row issued NO request (the protocol declared the case
     inapplicable to this leg) — it is the never-queried case."""
     captured = _captured_rows()
-    captured["c3"] = {"case_id": "c3", "status": "skipped", "reason": "no agent surface", "wall_ms": 0.0}
+    captured["c3"] = {
+        "case_id": "c3",
+        "status": "skipped",
+        "reason": "no agent surface",
+        "wall_ms": 0.0,
+    }
     report = _build(captured_rows=captured)
     scope = report["uncontrolled_differences"]["retrieval_scope"]["A"]
     assert "c3" in scope["cases_that_never_queried"]
@@ -1875,9 +2142,15 @@ def test_capture_a_writes_the_rows_file_only_through_the_case_loop(tmp_path):
 
     def seam(entry):
         seen.append(rows_path.exists())
-        return {"http_status": 200, "body": json.dumps({"metadata": {}}), "answer": "an answer"}
+        return {
+            "http_status": 200,
+            "body": json.dumps({"metadata": {}}),
+            "answer": "an answer",
+        }
 
-    drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     # The file did not exist while the first case was being queried.
     assert seen[0] is False
     # It carries the stamp once the rows are written.
@@ -1899,7 +2172,9 @@ def test_e01_keeps_the_measurement_names_and_drops_the_credentials():
     report = _build(b_rows=rows)
     recorded = report["per_case"]["c1"]["b"]["metadata"]
     for name in MEASUREMENT_KEY_NAMES:
-        assert name in recorded, f"{name} is a declared measurement name but the report drops it"
+        assert name in recorded, (
+            f"{name} is a declared measurement name but the report drops it"
+        )
     # A count the allowlist does not list (the rule covers the suffix).
     assert recorded["cached_tokens"] == 3
     # A credential that ends like a count is still dropped.
@@ -1945,7 +2220,9 @@ def test_capture_a_records_the_effective_filter_labels(tmp_path):
     the A side of the scope comparison. A response without it records none."""
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2"))
     seam, _ = _seam({"c1": "a1", "c2": "a2"}, filter_labels_by_id={"c1": ["Forestry"]})
-    result = drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    result = drivers.run_config_a_capture(
+        set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
+    )
     assert result["rows"]["c1"]["filter_labels"] == ["Forestry"]
     assert "filter_labels" not in result["rows"]["c2"]
 
@@ -2013,7 +2290,10 @@ def test_e01_compares_the_effective_scopes_as_sets():
     assert scope["cases_with_a_different_effective_scope"] == []
     # The recorded facts stay as they were measured.
     assert scope["A"]["effective_filter_labels_per_case"]["c1"] == ["Forestry"]
-    assert scope["B"]["effective_filter_labels_per_case"]["c1"] == ["Forestry", "Forestry"]
+    assert scope["B"]["effective_filter_labels_per_case"]["c1"] == [
+        "Forestry",
+        "Forestry",
+    ]
     # The note names BOTH filter strategies — the union claim is only the
     # default, and the judge must not read it as unconditional.
     assert "under the default OR strategy" in scope["note"]
@@ -2047,10 +2327,14 @@ def test_e01_records_the_missing_labels_per_label_not_per_case():
     report = _build(captured_rows=captured)
     scope = report["uncontrolled_differences"]["retrieval_scope"]
     assert scope["A"]["requested_labels_not_sent"] == {"c1": ["Xan"]}
-    assert scope["A"]["requested_labels_missing_from_the_effective_filter"] == {"c1": ["Xan", "Zed"]}
+    assert scope["A"]["requested_labels_missing_from_the_effective_filter"] == {
+        "c1": ["Xan", "Zed"]
+    }
     # The case-id lists are the index of the per-label records.
     assert scope["A"]["cases_whose_requested_labels_were_not_sent"] == ["c1"]
-    assert scope["A"]["cases_whose_requested_labels_never_became_an_effective_filter"] == ["c1"]
+    assert scope["A"][
+        "cases_whose_requested_labels_never_became_an_effective_filter"
+    ] == ["c1"]
     # The report records the EFFECT, not a cause.
     assert "the report records the EFFECT" in scope["note"]
 
@@ -2068,7 +2352,9 @@ def test_e01_names_a_requested_label_that_never_became_a_filter():
     captured["c1"]["filter_labels"] = ["Timber"]
     report = _build(captured_rows=captured)
     scope = report["uncontrolled_differences"]["retrieval_scope"]
-    assert scope["A"]["cases_whose_requested_labels_never_became_an_effective_filter"] == ["c1"]
+    assert scope["A"][
+        "cases_whose_requested_labels_never_became_an_effective_filter"
+    ] == ["c1"]
     # The request never carried the requested label — that is the CAUSE, and
     # it is true whether or not the response measured a filter.
     assert scope["A"]["cases_whose_requested_labels_were_not_sent"] == ["c1"]
@@ -2080,13 +2366,18 @@ def test_e01_names_a_requested_label_the_filter_dropped_but_the_request_carried(
     filter's, not the request's."""
     captured = _captured_rows()
     captured["c1"]["retrieval_scope"] = {
-        "sent_labels": {"category_labels": ["Forestry"], "service_labels": ["ForestryService"]},
+        "sent_labels": {
+            "category_labels": ["Forestry"],
+            "service_labels": ["ForestryService"],
+        },
         "case_requested_labels": ["Forestry"],
     }
     captured["c1"]["filter_labels"] = ["ForestryService"]
     report = _build(captured_rows=captured)
     scope = report["uncontrolled_differences"]["retrieval_scope"]
-    assert scope["A"]["cases_whose_requested_labels_never_became_an_effective_filter"] == ["c1"]
+    assert scope["A"][
+        "cases_whose_requested_labels_never_became_an_effective_filter"
+    ] == ["c1"]
     assert scope["A"]["cases_whose_requested_labels_were_not_sent"] == []
 
 
@@ -2170,7 +2461,10 @@ def test_e01_scope_mismatch_over_a_partial_comparison_publishes_false():
     # … and the observed mismatch still publishes false.
     assert scope["scope_matched"] is False
     assert scope["cases_with_a_different_effective_scope"] == ["c1"]
-    assert "an observed mismatch publishes false even over a partial comparison" in scope["note"]
+    assert (
+        "an observed mismatch publishes false even over a partial comparison"
+        in scope["note"]
+    )
 
 
 def test_capture_a_records_a_string_valued_label_as_one_label(tmp_path):
@@ -2182,7 +2476,9 @@ def test_capture_a_records_a_string_valued_label_as_one_label(tmp_path):
     result = drivers.run_config_a_capture(
         set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS
     )
-    assert result["rows"]["c1"]["retrieval_scope"]["sent_labels"]["category_labels"] == ["Tomato"]
+    assert result["rows"]["c1"]["retrieval_scope"]["sent_labels"][
+        "category_labels"
+    ] == ["Tomato"]
 
 
 def test_capture_a_times_the_seam_call_only(tmp_path, monkeypatch):
@@ -2217,7 +2513,9 @@ def test_capture_a_times_the_seam_call_only(tmp_path, monkeypatch):
     # EVERY timed case measures the same two reads — a case after the first
     # is not measured differently (a moved or extra read would show here).
     timed = [row for row in result["rows"].values() if row.get("status") == "ok"]
-    assert len(timed) > 1, "the fixture timed a single case — the check would be vacuous"
+    assert len(timed) > 1, (
+        "the fixture timed a single case — the check would be vacuous"
+    )
     assert {row["wall_ms"] for row in timed} == {250.0}
 
 
@@ -2228,7 +2526,12 @@ def test_e01_report_carries_the_coverage_census_the_capture_stamped():
     census = {
         "n_set_cases": 16,
         "n_cases_with_a_resolved_surface": 16,
-        "by_surface": {"retrieval": 6, "outcome": 3, "security": 7, "restricted_access": 0},
+        "by_surface": {
+            "retrieval": 6,
+            "outcome": 3,
+            "security": 7,
+            "restricted_access": 0,
+        },
         "retrieval_cases_without_gold": [],
     }
     stamp = dict(_capture_stamp(), coverage=census)

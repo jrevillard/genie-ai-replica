@@ -40,7 +40,8 @@ jest.mock('../src/domain/repository/parser', () => ({
 jest.mock('../src/domain/conformance/service', () => ({
   createConformanceService: () => ({
     validateConcept: jest.fn(() => ({ issues: [], hardErrors: [], valid: true })),
-    persistConformanceIssues: jest.fn(async () => undefined)
+    persistConformanceIssues: jest.fn(async () => undefined),
+    isTypelessOnlyHardError: jest.requireActual('../src/domain/conformance/service').isTypelessOnlyHardError
   }),
   HARD_ERROR_CODES: []
 }));
@@ -86,7 +87,8 @@ jest.mock('../src/domain/repository/service', () => ({
       version: 3,
       okf_tag: 'okf:v3',
       lifecycle_state: 'register'
-    }))
+    })),
+    ingestBundleMetadata: jest.fn(async () => ({ ok: true }))
   })
 }));
 jest.mock('../src/domain/audit/service', () => ({
@@ -121,6 +123,7 @@ const parserService = composition.parserService;
 const conformanceService = composition.conformanceService;
 const conceptMeta = composition.conceptMetaService;
 const piiService = composition.piiService;
+const repositoryService = composition.repositoryService;
 const { logger } = require('../shared-lib/logger');
 
 const { authedAxios } = composition.serviceToken;
@@ -207,7 +210,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
   });
 
   test('unminted repo (no version/okf_tag) → no tag in labels, bundle_version null (legacy shape)', async () => {
-    const repoService = composition.repoService;
+    const repoService = repositoryService;
     repoService.getById.mockResolvedValueOnce({
       repo_id: REPO,
       domain: 'social',
@@ -289,7 +292,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
       code: 'PARSE_ERROR',
       status: 400
     });
-    parserService.parseConcept.mockRejectedValueOnce(parseErr);
+    jest.spyOn(parserService, 'parseConcept').mockRejectedValueOnce(parseErr);
     const summary = await ingestService.ingestRepoConcepts(
       REPO,
       { concepts: [conceptInput('Broken'), conceptInput('Fine')] },
@@ -409,7 +412,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
     ]);
     const summary = await ingestService.ingestRepoConcepts(REPO, { discover: true }, ACTOR);
     expect(parserService.parseConcept).toHaveBeenCalledTimes(1);
-    const markdown = parserService.parseConcept.mock.calls[0][0];
+    const markdown = jest.spyOn(parserService, 'parseConcept').mock.calls[0][0];
     expect(markdown).toContain('# stored body');
     expect(summary.parsed).toBe(1);
     expect(summary.enqueued).toBe(1);
@@ -461,8 +464,8 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
 
   test('hard conformance error REJECTS the concept — recorded, never enqueued (Story 4.8-amend)', async () => {
     conformanceService.validateConcept.mockReturnValueOnce({
-      issues: [{ code: 'MISSING_TYPE', severity: 'error' }],
-      hardErrors: [{ code: 'MISSING_TYPE', severity: 'error' }],
+      issues: [{ code: 'MALFORMED_ACTOR', severity: 'error', message: 'Actor must be a non-empty string' }],
+      hardErrors: [{ code: 'MALFORMED_ACTOR', severity: 'error' }],
       valid: false
     });
     const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Bad')] }, ACTOR);
@@ -474,6 +477,48 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
     );
     expect(rejectUpsert).toBeTruthy();
     expect(authedAxios.post).not.toHaveBeenCalled();
+  });
+
+  test('W3.2 (#3288, ADR D2): a TYPELESS .md (only MISSING_TYPE hard) SKIPS — never rejected, never enqueued', async () => {
+    conformanceService.validateConcept.mockReturnValueOnce({
+      issues: [{ code: 'MISSING_TYPE', severity: 'error', message: 'Concept is missing a non-empty "type" field' }],
+      hardErrors: [{ code: 'MISSING_TYPE', severity: 'error' }],
+      valid: false
+    });
+    const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Readme')] }, ACTOR);
+    expect(summary.skipped).toBe(1);
+    expect(summary.rejected).toBe(0);
+    expect(summary.enqueued).toBe(0);
+    // the skip persists index_status='skipped' via the writer
+    const skipUpsert = conceptMeta.upsertConceptMeta.mock.calls.find(
+      (c) => c[2] && c[2].patch && c[2].patch.index_status === 'skipped'
+    );
+    expect(skipUpsert).toBeTruthy();
+    // the persisted issue is REWRITTEN to warning severity — curator-visible,
+    // but excluded from the severity-keyed publish-mint gate
+    const persisted = conformanceService.persistConformanceIssues.mock.calls.at(-1)[2];
+    expect(persisted[0]).toMatchObject({ code: 'MISSING_TYPE', severity: 'warning' });
+    expect(authedAxios.post).not.toHaveBeenCalled();
+    // the skipped row is STILL PII-SCANNED — an 'unknown' pii_state on a row
+    // that passes the mint gate would 409 the first publish forever
+    expect(piiService.scanConcept).toHaveBeenCalledWith(REPO, 'readme', expect.anything(), expect.anything());
+  });
+
+  test('W3.2: MISSING_TYPE + another hard error still REJECTS (the skip is the single-hard-error path)', async () => {
+    conformanceService.validateConcept.mockReturnValueOnce({
+      issues: [
+        { code: 'MISSING_TYPE', severity: 'error' },
+        { code: 'MALFORMED_ACTOR', severity: 'error' }
+      ],
+      hardErrors: [
+        { code: 'MISSING_TYPE', severity: 'error' },
+        { code: 'MALFORMED_ACTOR', severity: 'error' }
+      ],
+      valid: false
+    });
+    const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Broken')] }, ACTOR);
+    expect(summary.rejected).toBe(1);
+    expect(summary.skipped).toBe(0);
   });
 
   test('warning-only conformance still enqueues (recorded, gated at publish)', async () => {
@@ -631,7 +676,7 @@ describe('ingestService bundle-zip intake (Story 2.9.5 contract, pulled forward)
       originalFileName: 'repo-bundle.zip'
     });
     // the parser receives the ENTRY'S OWN markdown (frontmatter intact, not re-serialized)
-    const firstMarkdown = parserService.parseConcept.mock.calls[0][0];
+    const firstMarkdown = jest.spyOn(parserService, 'parseConcept').mock.calls[0][0];
     expect(firstMarkdown).toContain('title: Government Services KB');
     expect(firstMarkdown).toContain('# Government Services KB');
     // the concept bodies + labels are persisted on the meta row (4b) for the worker
@@ -651,6 +696,28 @@ describe('ingestService bundle-zip intake (Story 2.9.5 contract, pulled forward)
     const summary = await ingestService.ingestRepoConcepts(REPO, { zip: b64 }, ACTOR);
     expect(summary.total).toBe(1);
     expect(summary.enqueued).toBe(1);
+  });
+
+  test('W3.1 (#3288, SPEC §3.1): log.md is RESERVED at every level — never a concept, never an error', async () => {
+    const b64 = zipB64({
+      'log.md': '# Run log\n\nnot a concept',
+      'docs/log.md': '# Run log',
+      'deep/nested/log.md': '# Run log',
+      'ok.md': mdEntry('ok', 'Ok')
+    });
+    const summary = await ingestService.ingestRepoConcepts(REPO, { zip: b64 }, ACTOR);
+    expect(summary.total).toBe(1);
+    const ids = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[1].concept_id);
+    expect(ids).toEqual(['ok']);
+    // no issue rows for the reserved file — it simply is not there
+    expect(conformanceService.persistConformanceIssues.mock.calls.map((c) => c[1])).toEqual(['ok']);
+  });
+
+  test('W3.1: a zip of ONLY log.md is an empty bundle (VALIDATION_ERROR, not a silent success)', async () => {
+    const b64 = zipB64({ 'log.md': '# log', 'sub/log.md': '# log' });
+    await expect(ingestService.ingestRepoConcepts(REPO, { zip: b64 }, ACTOR)).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR'
+    });
   });
 
   test('zip with NO .md entries → 400 VALIDATION_ERROR', async () => {
@@ -778,7 +845,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   beforeEach(() => jest.clearAllMocks());
 
   test('curation {method, resolved_by, label_source} is attached and sent to the meta upsert', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -801,7 +868,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   });
 
   test('the authorial type is REPLACED by the taxonomy verdict; authorial labels stay author-sourced (David 2026-09-08)', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -827,7 +894,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   });
 
   test('summary folds curation_counts and the audit row carries method + counts', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -852,7 +919,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
   });
 
   test('no classification requested -> no curation, audit row unchanged in shape', async () => {
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -884,7 +951,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     llmCuration.curateRepoConcepts.mockImplementation(() =>
       gate.then(() => ({ method: 'llm', total: 2, curated: 2, labeled: 2, described: 2, typed: 2, fallbacks: 0 }))
     );
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -1007,7 +1074,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       code: 'PARSE_ERROR',
       status: 400
     });
-    parserService.parseConcept.mockRejectedValueOnce(parseErr);
+    jest.spyOn(parserService, 'parseConcept').mockRejectedValueOnce(parseErr);
     const AdmZip = require('adm-zip');
     const zip = new AdmZip();
     zip.addFile('broken.md', Buffer.from('---\ntitle: Broken\n---\nbody'));
@@ -1225,7 +1292,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // row still parses, writes and enqueues.
     conformanceService.persistConformanceIssues.mockRejectedValueOnce(new Error('conformance store down'));
     conceptMeta.getConceptMeta.mockRejectedValueOnce(new Error('meta read down'));
-    parserService.parseConcept.mockImplementation(async (markdown, ctx) => ({
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => ({
       concept_id: ctx.path.replace(/.md$/, ''),
       repo_id: ctx.repo_id,
       path: ctx.path,
@@ -1246,5 +1313,322 @@ describe('ingestService curation provenance (D-G #985)', () => {
       'Import 4e pre-read failed (dedup disabled for this concept)',
       expect.objectContaining({ repo_id: REPO })
     );
+  });
+});
+
+describe('W4.1 intake carries the containing directory (ADR okf-046 #3288)', () => {
+  test('a foldered zip entry keeps its §6 dir on the input AND on the persisted parsed doc', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('sub/deep/a.md', Buffer.from('---\ntitle: A\ntype: topic\n---\n\n# A'));
+    zip.addFile('root.md', Buffer.from('---\ntitle: Root\ntype: topic\n---\n\n# Root'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    // two upserts, in zip order: sub/deep/a.md then root.md
+    const dirs = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[1].dir);
+    expect(dirs.slice(-2).sort()).toEqual(['', 'sub/deep']); // the mock accumulates across the file; zip entry order is the central directory's, not add order
+  });
+
+  test('concepts[] input derives dir from the authorial path before the slug flattens it', async () => {
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      { concepts: [{ path: 'tables/customers.md', frontmatter: { title: 'C', type: 'table' }, body: '# C' }] },
+      ACTOR
+    );
+    expect(conceptMeta.upsertConceptMeta.mock.calls.at(-1)[1].dir).toBe('tables');
+  });
+});
+
+describe('W4.1 review round — dir survives every input transformer', () => {
+  test('the document-ceiling split propagates dir into every part', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    const big =
+      '---\ntitle: Big\ntype: topic\n---\n\n' +
+      Array.from({ length: 300 }, (_, i) => '## Section ' + i + '\n\n' + 'x'.repeat(1200)).join('\n\n'); // 360k chars of paragraphed body — past the 250k derived ceiling, splittable
+    zip.addFile('sub/deep/big.md', Buffer.from(big));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    const calls = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[1].dir);
+    const own = calls.filter((d) => d === 'sub/deep');
+    expect(own.length).toBeGreaterThanOrEqual(2); // the split produced parts, all carrying the intake dir
+  });
+});
+
+describe('W5.1 bundle metadata landing (SPEC §8.1, ADR okf-046 D3, #3288)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks(); // my own per-test reset — this describe sits OUTSIDE the file's main block
+    // The file-wide parser mock hardcodes frontmatter; these tests need the
+    // REAL frontmatter lifted from the fixture (the file already imports gray-matter).
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => {
+      const m = matter(markdown);
+      return {
+        concept_id: ctx.path.replace(/.md$/, ''),
+        repo_id: ctx.repo_id,
+        path: ctx.path,
+        frontmatter: m.data,
+        body: markdown,
+        status: 'stable',
+        sources: [],
+        links: []
+      };
+    });
+  });
+
+  test('a ROOT index.md frontmatter lands on the repo doc via ingestBundleMetadata', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile(
+      'index.md',
+      Buffer.from(
+        '---\nokf_version: "0.3"\ntitle: Acme retail analytics\ndescription: Tables and metrics.\nlicense: CC-BY-4.0\ntype: index\n---\n\n# Acme'
+      )
+    );
+    zip.addFile('a.md', Buffer.from('---\ntitle: A\ntype: topic\n---\n\n# A'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    // VERBATIM frontmatter at the boundary — the §8.1 key picking happens in
+    // the repository service, so the authorial value is never re-spelled here.
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledWith(
+      REPO,
+      {
+        okf_version: '0.3',
+        title: 'Acme retail analytics',
+        description: 'Tables and metrics.',
+        license: 'CC-BY-4.0',
+        type: 'index'
+      },
+      null
+    );
+  });
+
+  test('a WRAPPED bundle root (kenya-okf/index.md) lands its metadata — the folder is a wrapper, not a section', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    // code-review round: the live Kenya class imports flattened, dir
+    // 'kenya-okf' — the ROOT identity is concept_id 'index' (uniquifySlug
+    // guarantees exactly ONE entry per import carries it), not dir ''.
+    zip.addFile(
+      'kenya-okf/index.md',
+      Buffer.from('---\nokf_version: "0.3"\ntitle: Wrapped Root\ntype: index\n---\n\n# Root')
+    );
+    zip.addFile('kenya-okf/a.md', Buffer.from('---\ntitle: A\ntype: topic\n---\n\n# A'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledWith(
+      REPO,
+      { okf_version: '0.3', title: 'Wrapped Root', type: 'index' },
+      null
+    );
+  });
+
+  test('TWO index.md entries: only the one whose concept_id stayed bare lands (the other is uniquified)', async () => {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('sub/index.md', Buffer.from('---\nokf_version: "9.9"\ntitle: Section\ntype: index\n---\n\n# Section'));
+    zip.addFile('index.md', Buffer.from('---\nokf_version: "0.3"\ntitle: Root\ntype: index\n---\n\n# Root'));
+    await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    // exactly one landing, carrying the ROOT's declaration (the section copy
+    // becomes concept_id 'index-<hash>' and never lands)
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledTimes(1);
+    expect(repositoryService.ingestBundleMetadata).toHaveBeenCalledWith(
+      REPO,
+      expect.objectContaining({ okf_version: '0.3', title: 'Root' }),
+      null
+    );
+  });
+
+  test('a repositoryService failure stays fail-soft — the import still completes', async () => {
+    jest.spyOn(repositoryService, 'ingestBundleMetadata').mockRejectedValueOnce(new Error('store down'));
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('index.md', Buffer.from('---\nokf_version: "0.3"\ntitle: T\ntype: index\n---\n\n# T'));
+    const summary = await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    expect(summary.created).toBe(1);
+  });
+});
+
+describe('W5.1 index frontmatter merge (SPEC §8.1 MUST, #3288)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => {
+      const m = matter(markdown);
+      return {
+        concept_id: ctx.path.replace(/.md$/, ''),
+        repo_id: ctx.repo_id,
+        path: ctx.path,
+        frontmatter: m.data,
+        body: markdown,
+        status: 'stable',
+        sources: [],
+        links: []
+      };
+    });
+  });
+
+  test('a regenerated ROOT index KEEPS the stored frontmatter (authorial wins; type/sources regenerate)', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (rid, cid) =>
+      cid === 'index'
+        ? {
+            repo_id: rid,
+            concept_id: 'index',
+            frontmatter: {
+              type: 'index',
+              title: 'Curated title',
+              okf_version: '0.2',
+              description: 'Authorial description',
+              license: 'CC-BY-4.0',
+              'x-owner': 'stats-office'
+            },
+            index_status: 'parsed'
+          }
+        : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'index.md',
+            frontmatter: { type: 'index', title: 'Generated title', sources: [{ kind: 'crawl', resource: 'r2' }] },
+            body: '# Generated'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].frontmatter).toEqual({
+      type: 'index', // platform-regenerated
+      title: 'Curated title', // authorial wins verbatim
+      sources: [{ kind: 'crawl', resource: 'r2' }], // THIS run's provenance
+      okf_version: '0.2', // authorial keys survive regeneration
+      description: 'Authorial description',
+      license: 'CC-BY-4.0',
+      'x-owner': 'stats-office' // extension keys survive too
+    });
+  });
+
+  test('a NON-index concept re-import still REPLACES frontmatter (the merge is index-only)', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (rid, cid) =>
+      cid === 'alpha'
+        ? { repo_id: rid, concept_id: 'alpha', frontmatter: { title: 'Old', type: 'topic', okf_version: '0.2' } }
+        : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      { concepts: [{ path: 'alpha.md', frontmatter: { title: 'New', type: 'topic' }, body: '# New' }] },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].frontmatter).toEqual({ title: 'New', type: 'topic' }); // replaced, no ghost keys
+  });
+});
+
+describe('W5.3 superseded_by resolution (SPEC §5.4/§6.4, ADR okf-046, #3288)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // the file-wide conformance mock returns static [] — these tests need the
+    // REAL validator so the W5.3 warnings actually emit (the resolution
+    // verdict rides the parsed doc into validateConcept). The store port is
+    // a stub: validateConcept never touches it.
+    const actualConformance = jest.requireActual('../src/domain/conformance/service');
+    conformanceService.validateConcept.mockImplementation(
+      actualConformance.createConformanceService({
+        store: {
+          repoMetrics: async () => ({}),
+          debtByRepos: async () => ({})
+        },
+        statusValues: ['draft', 'stable', 'deprecated']
+      }).validateConcept
+    );
+    jest.spyOn(parserService, 'parseConcept').mockImplementation(async (markdown, ctx) => {
+      const m = matter(markdown);
+      return {
+        concept_id: ctx.path.replace(/.md$/, ''),
+        repo_id: ctx.repo_id,
+        path: ctx.path,
+        frontmatter: m.data,
+        body: markdown,
+        status: 'stable',
+        sources: [],
+        links: []
+      };
+    });
+  });
+
+  test('a resolvable superseded_by lands first-class on the meta row', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (_r, cid) =>
+      cid === 'replacement' ? { repo_id: _r, concept_id: cid } : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'old-page.md',
+            frontmatter: { title: 'Old', type: 'topic', status: 'deprecated', superseded_by: './replacement.md' },
+            body: '# Old'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].superseded_by).toBe('replacement');
+  });
+
+  test('an UNRESOLVABLE superseded_by stores null and persists SUPERSEDED_UNRESOLVED (warning)', async () => {
+    conceptMeta.getConceptMeta.mockResolvedValue(null);
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'old-page.md',
+            frontmatter: { title: 'Old', type: 'topic', status: 'deprecated', superseded_by: './gone.md' },
+            body: '# Old'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].superseded_by).toBeNull();
+    const persisted = conformanceService.persistConformanceIssues.mock.calls.at(-1);
+    expect(persisted[2]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'SUPERSEDED_UNRESOLVED', severity: 'warning' })])
+    );
+  });
+
+  test('superseded_by WITHOUT status deprecated persists SUPERSEDED_WITHOUT_DEPRECATED (warning)', async () => {
+    conceptMeta.getConceptMeta.mockImplementation(async (_r, cid) =>
+      cid === 'replacement' ? { repo_id: _r, concept_id: cid } : null
+    );
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        concepts: [
+          {
+            path: 'old-page.md',
+            frontmatter: { title: 'Old', type: 'topic', status: 'stable', superseded_by: './replacement.md' },
+            body: '# Old'
+          }
+        ]
+      },
+      ACTOR
+    );
+    const persisted = conformanceService.persistConformanceIssues.mock.calls.at(-1);
+    expect(persisted[2]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'SUPERSEDED_WITHOUT_DEPRECATED', severity: 'warning' })])
+    );
+  });
+
+  test('no superseded_by → no column noise, no issues', async () => {
+    conceptMeta.getConceptMeta.mockResolvedValue(null);
+    await ingestService.ingestRepoConcepts(
+      REPO,
+      { concepts: [{ path: 'plain.md', frontmatter: { title: 'Plain', type: 'topic' }, body: '# Plain' }] },
+      ACTOR
+    );
+    const call = conceptMeta.upsertConceptMeta.mock.calls.at(-1);
+    expect(call[1].superseded_by).toBeNull();
+    expect(conformanceService.persistConformanceIssues.mock.calls.at(-1)[2]).toEqual([]);
   });
 });

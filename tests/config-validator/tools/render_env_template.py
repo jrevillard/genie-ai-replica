@@ -106,8 +106,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Render an Ansible template for one of the deployment shapes."
     )
-    parser.add_argument("case", nargs="?", choices=sorted(_cases()), help="the case to render")
-    parser.add_argument("--cases", action="store_true", help="list the case names and exit")
+    parser.add_argument(
+        "case", nargs="?", choices=sorted(_cases()), help="the case to render"
+    )
+    parser.add_argument(
+        "--cases", action="store_true", help="list the case names and exit"
+    )
     parser.add_argument("--template", choices=sorted(TEMPLATES), default="env")
     parser.add_argument(
         "--set",

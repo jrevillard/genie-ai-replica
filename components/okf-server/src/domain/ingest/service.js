@@ -17,6 +17,8 @@
 const { assertPort } = require('../port-check');
 
 const { PORT_MEMBERS } = require('../../ports/ingest-store');
+const { RESERVED_NON_CONCEPT_BASENAMES, isRootConceptId } = require('../repository/okf-vocabulary');
+const { dirnamePosix, supersededByCandidates } = require('../repository/path-resolution');
 
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
  * orchestrator is the sole injector (a caller must not re-scope concepts). */
@@ -186,6 +188,11 @@ function createIngestService(deps) {
         inputs.push({
           concept_id: i === 0 ? raw.concept_id : null,
           path: partPath(raw.path, i),
+          // W4.1: the §6 dir is the intake's knowledge — a rebuilt part that
+          // dropped it would persist dir='' for a foldered concept, silently
+          // (the standing property of this field-by-field rebuild: it already
+          // dropped provenance the same way).
+          dir: raw.dir,
           frontmatter: raw.frontmatter,
           body: part
         });
@@ -209,7 +216,17 @@ function createIngestService(deps) {
         const body = c.body || '';
         const name = c.path || fm.title || `concept-${i + 1}`;
         const base = name.includes('.md') ? name.replace(/\.md$/, '') : slugify(name);
-        return { concept_id: null, path: `${uniquifySlug(base, body, seen)}.md`, frontmatter: fm, body };
+        return {
+          concept_id: null,
+          path: `${uniquifySlug(base, body, seen)}.md`,
+          // W4.1: the AUTHORIAL path's containing directory — the flattened
+          // `path` above is presentation, the dir is the §6 anchor. Derived
+          // from c.path ONLY: a title fallback is a display string, and a
+          // '/' in a title would mint a wrong directory.
+          dir: c.path ? dirnamePosix(c.path) : '',
+          frontmatter: fm,
+          body
+        };
       });
     }
     return null; // file_ids/discover handled by the caller (async fetch)
@@ -261,13 +278,17 @@ function createIngestService(deps) {
       const msg = parseErrMessage(err);
       throw new IngestError('BAD_ZIP', `bundle zip could not be read: ${msg}`, 400);
     }
-    const kept = entries.filter(
-      (e) =>
-        !e.isDirectory &&
-        e.entryName.endsWith('.md') &&
-        !e.entryName.startsWith('__MACOSX/') &&
-        !e.entryName.split('/').pop().startsWith('.')
-    );
+    const kept = entries.filter((e) => {
+      if (e.isDirectory || !e.entryName.endsWith('.md') || e.entryName.startsWith('__MACOSX/')) return false;
+      const base = e.entryName.split('/').pop();
+      if (base.startsWith('.')) return false;
+      // W3.1 (#3288, SPEC §3.1): the reserved non-concept basenames (log.md at
+      // EVERY level) drop silently — never a concept, never an error; a zip of
+      // nothing but reserved files refuses below as empty. The set lives in
+      // the vocabulary leaf (okf-vocabulary.js) beside index.md's identity rule.
+      if (RESERVED_NON_CONCEPT_BASENAMES.includes(base.toLowerCase())) return false;
+      return true;
+    });
     entries = kept;
     if (entries.length === 0) {
       throw new IngestError('VALIDATION_ERROR', 'bundle zip contains no .md concept files', 400);
@@ -315,6 +336,9 @@ function createIngestService(deps) {
       inputs.push({
         concept_id: null,
         path: `${uniquifySlug(base, text, seen)}.md`,
+        // W4.1: the zip's internal folder is the containing directory (§6 rule
+        // 3) — carried even though the path flattens to the basename.
+        dir: dirnamePosix(e.entryName),
         frontmatter: {},
         body: text,
         // PROVENANCE (OKF standard — David's completeness review, 2026-09-08):
@@ -411,6 +435,47 @@ function createIngestService(deps) {
       }
     }
 
+    // W4.1: the intake's containing directory rides the parsed doc so 4b
+    // persists it first-class (the parser never sees the raw entry name).
+    if (typeof raw.dir === 'string') parsed.dir = raw.dir;
+
+    // W5.3 (SPEC §5.4/§6.2, ADR okf-046): resolve `superseded_by` HERE — the
+    // intake dir is the knowledge (the parse sees only the flattened path),
+    // and the §6.4 "names a concept in THIS bundle" verdict needs the bundle
+    // inventory. The resolved id lands first-class (parsed.superseded_by);
+    // the WARNINGS are emitted by the 4c conformance pass (the vocabulary
+    // owner — validateConcept reads the resolved fields off the parsed doc).
+    // Fail-soft per concept: a resolution error degrades to null + the
+    // unresolved warning, never an import failure.
+    const sbRaw = parsed.frontmatter ? parsed.frontmatter.superseded_by : undefined;
+    parsed.superseded_by = null;
+    parsed.superseded_by_external = false;
+    if (typeof sbRaw === 'string' && sbRaw) {
+      try {
+        const cand = supersededByCandidates(sbRaw, {
+          containingDir: typeof raw.dir === 'string' ? raw.dir : dirnamePosix(parsed.path || ''),
+          declaredVersion: parsed.frontmatter.okf_version
+        });
+        if (cand.kind === 'external') {
+          parsed.superseded_by_external = true;
+        } else if (cand.kind === 'candidates') {
+          for (const id of cand.ids) {
+            const row = await conceptMetaService.getConceptMeta(repo_id, id);
+            if (row) {
+              parsed.superseded_by = id;
+              break;
+            }
+          }
+        }
+      } catch (err) {
+        logger.warn('Import: superseded_by resolution failed (non-fatal — treated as unresolved)', {
+          repo_id,
+          concept_id: parsed.concept_id,
+          error: err.message
+        });
+      }
+    }
+
     // TYPE INFERENCE (David's categorization spec, 2026-09-05): classify when
     // a strategy was requested — unknown/absent resolves to heuristics (the
     // coordinator contract: one clean word, coerced, never a 400). An EXPLICIT
@@ -465,6 +530,25 @@ function createIngestService(deps) {
       });
     }
 
+    // W5.1 (SPEC §8.1 MUST, ADR okf-046 D3): a producer that REGENERATES the
+    // bundle-root index.md KEEPS the existing frontmatter. The platform's
+    // generators (crawl-conversion, producer-documents) mint a fresh
+    // {type,title,sources}; the STORED index row may carry authorial/curated
+    // keys (okf_version, title, description, license, x-* extensions). Merge:
+    // the stored value wins on every key it carries EXCEPT the two the
+    // platform legitimately regenerates — `type` (the reserved vocabulary
+    // value) and `sources` (THIS run's provenance, born-right #1651).
+    // Index-ONLY: a non-index concept's re-import still replaces wholesale.
+    // ROOT identity: isRootConceptId (the vocabulary leaf owns the rule — the
+    // bare 'index' id is unique per import even when the producer wrapped the
+    // bundle in a folder; a section index never carries it).
+    if (isRootConceptId(parsed.concept_id) && preDoc && preDoc.frontmatter && typeof preDoc.frontmatter === 'object') {
+      const authorial = { ...preDoc.frontmatter };
+      delete authorial.type; // regenerated every run (the reserved vocabulary value)
+      delete authorial.sources; // regenerated every run (THIS run's provenance, #1651)
+      parsed.frontmatter = { ...(parsed.frontmatter || {}), ...authorial };
+    }
+
     // [4b] FULL upsert (first-class fields; index_status='parsed'; the writer's
     // minimal-input, pii_state and index_status protections apply automatically).
     let action;
@@ -480,14 +564,51 @@ function createIngestService(deps) {
       return { parse_ok: true, meta_error: err.message, id: parsed.concept_id };
     }
 
-    // [4c] conformance — validate then persist (patch-only via the writer).
-    // ALWAYS after 4b (the 2.9.2 clobber-proof order). HARD errors REJECT the
-    // concept at ingest — recorded with index_status='rejected' + the issues,
-    // and NEVER chunked into the graph. Warning-only concepts proceed.
+    // W5.1 (SPEC §8.1, ADR okf-046 D3): the BUNDLE-ROOT index.md carries the
+    // bundle's metadata frontmatter ({okf_version,title,description,license}) —
+    // land it on the registry doc (additive `bundle_metadata` + a DECLARED
+    // okf_version). ONLY the root (isRootConceptId — same identity as the §8.1
+    // merge above). The parsed frontmatter rides VERBATIM — the §8.1 key
+    // picking happens in the repository service, so the authorial value never
+    // gets re-spelled here. FAIL-SOFT (§12 best-effort): metadata never fails
+    // an import — the authorial frontmatter is still curator-visible on the
+    // row either way.
+    if (isRootConceptId(parsed.concept_id)) {
+      try {
+        await repositoryService.ingestBundleMetadata(repo_id, parsed.frontmatter, null);
+      } catch (err) {
+        logger.warn('Import: bundle metadata landing failed (non-fatal)', {
+          repo_id,
+          path: parsed.path,
+          error: err.message
+        });
+      }
+    }
+
+    // [4c] conformance — validate, route, then persist (patch-only via the
+    // writer). ALWAYS after 4b (the 2.9.2 clobber-proof order). HARD errors
+    // REJECT the concept at ingest — recorded with index_status='rejected' +
+    // the issues, and NEVER chunked into the graph. Warning-only concepts
+    // proceed. W3.2 (#3288, ADR D2): the SINGLE MISSING_TYPE hard error on an
+    // otherwise-parseable .md is the TYPELESS-file case — the file skips
+    // (index_status='skipped', the issue persisted at WARNING severity so the
+    // severity-keyed publish gate passes) instead of rejecting: identical
+    // data outcome to v0.2 (a typeless file never became a concept), only
+    // the error surface softens so v0.3 bundles carrying README/CONTRIBUTING
+    // import cleanly. Any OTHER hard-error family (or MISSING_TYPE beside
+    // one) still rejects.
     let issues = [];
     let hardErrors = [];
+    let typelessSkip = false;
     try {
       ({ issues, hardErrors } = conformanceService.validateConcept(parsed));
+      // ONE spelling of the route predicate (the conformance module owns the
+      // classification — see isTypelessOnlyHardError); it drives the severity
+      // rewrite AND the index_status routing below.
+      typelessSkip = conformanceService.isTypelessOnlyHardError(hardErrors);
+      if (typelessSkip) {
+        issues = issues.map((i) => (i && i.code === 'MISSING_TYPE' ? { ...i, severity: 'warning' } : i));
+      }
       await conformanceService.persistConformanceIssues(repo_id, parsed.concept_id, issues);
     } catch (err) {
       logger.error('Import 4c conformance persist failed (non-fatal)', {
@@ -502,22 +623,34 @@ function createIngestService(deps) {
           repo_id,
           { concept_id: parsed.concept_id, repo_id },
           {
-            patch: { index_status: 'rejected', conformance_issues: issues }
+            patch: { index_status: typelessSkip ? 'skipped' : 'rejected', conformance_issues: issues }
           }
         );
       } catch (err) {
-        logger.error('Import 4c reject persist failed (non-fatal)', {
+        logger.error('Import 4c ' + (typelessSkip ? 'skip' : 'reject') + ' persist failed (non-fatal)', {
           repo_id,
           concept_id: parsed.concept_id,
           error: err.message
         });
       }
-      logger.warn('Import 4c rejected a non-conformant concept (hard errors — never chunked)', {
-        repo_id,
-        concept_id: parsed.concept_id,
-        hard_errors: hardErrors.map((e) => e.code)
-      });
-      return { parse_ok: true, action, rejected: true, id: parsed.concept_id };
+      if (typelessSkip) {
+        // The skip FALLS THROUGH to 4d: the row is curator-visible and passes
+        // the severity-keyed mint gate, so it MUST carry a real pii_state —
+        // an 'unknown' skipped row would hold the repo's unscanned count above
+        // zero forever and 409 the first publish (code-review round, W3).
+        // It returns right after 4d: no dedup shortcut, no enqueue.
+        logger.warn('Import 4c skipped a typeless .md (W3.2 — curator-visible warning, never chunked)', {
+          repo_id,
+          concept_id: parsed.concept_id
+        });
+      } else {
+        logger.warn('Import 4c rejected a non-conformant concept (hard errors — never chunked)', {
+          repo_id,
+          concept_id: parsed.concept_id,
+          hard_errors: hardErrors.map((e) => e.code)
+        });
+        return { parse_ok: true, action, rejected: true, id: parsed.concept_id };
+      }
     }
 
     // [4d] PII scan — fail-closed: 'error' state blocks publish later; an
@@ -533,6 +666,15 @@ function createIngestService(deps) {
         concept_id: parsed.concept_id,
         error: err.message
       });
+    }
+
+    // [4d-always] a SKIPPED row still carries its real pii_state (the scan
+    // above persists it on the row) — the return lives between 4d and 4e: no
+    // dedup, no enqueue. The summarizer consumes only the skipped flag (its
+    // pii/curation tallies run after the skip `continue`), so the op carries
+    // nothing else.
+    if (typelessSkip) {
+      return { parse_ok: true, action, skipped: true, id: parsed.concept_id };
     }
 
     // [4e] content-hash dedup on the PRE-upsert doc: unchanged hash AND already
@@ -668,6 +810,7 @@ function createIngestService(deps) {
       rawInputs = files.map((f) => ({
         concept_id: f.concept_id,
         path: `${f.file_id}.md`,
+        dir: '', // doc-repo files are flat — the bundle root
         frontmatter: f.frontmatter || {},
         body: f.body || ''
       }));
@@ -701,6 +844,9 @@ function createIngestService(deps) {
       created: 0,
       updated: 0,
       skipped_dedup: 0,
+      // W3.2 (#3288): typeless .md files (only MISSING_TYPE hard) skip instead
+      // of rejecting — curator-visible, never chunked, never mint-blocking.
+      skipped: 0,
       rejected: 0,
       pii: { clean: 0, hit: 0, error: 0 },
       enqueued: 0,
@@ -830,6 +976,10 @@ function createIngestService(deps) {
         continue;
       }
       summary[o.action] += 1;
+      if (o.skipped) {
+        summary.skipped += 1;
+        continue;
+      }
       if (o.rejected) {
         summary.rejected += 1;
         continue;
@@ -997,6 +1147,7 @@ function createIngestService(deps) {
       span.setAttribute('okf.ingest.parsed', summary.parsed);
       span.setAttribute('okf.ingest.enqueued', summary.enqueued);
       span.setAttribute('okf.ingest.skipped_dedup', summary.skipped_dedup);
+      span.setAttribute('okf.ingest.skipped', summary.skipped); // W3.2 (#3288)
       span.setAttribute('okf.ingest.pii_error', summary.pii.error);
     }
     recordOp('ingest', allEnqueuesFailed ? 'error' : summary.enqueue_errors.length === 0 ? 'accepted' : 'partial');
@@ -1015,6 +1166,7 @@ function createIngestService(deps) {
       parsed: summary.parsed,
       enqueued: summary.enqueued,
       skipped_dedup: summary.skipped_dedup,
+      skipped: summary.skipped,
       rejected: summary.rejected,
       error_count: summary.enqueue_errors.length,
       errors: summary.enqueue_errors.slice(0, 10).map((e) => ({
@@ -1065,6 +1217,8 @@ function createIngestService(deps) {
           ' stored as parsed rows (RAG preparation waits for the ingest transition), ' +
           summary.skipped_dedup +
           ' deduplicated, ' +
+          summary.skipped +
+          ' skipped (typeless), ' +
           summary.rejected +
           ' rejected, ' +
           summary.enqueue_errors.length +
@@ -1098,6 +1252,7 @@ function createIngestService(deps) {
           total: summary.total,
           enqueued: summary.enqueued,
           skipped_dedup: summary.skipped_dedup,
+          skipped: summary.skipped,
           rejected: summary.rejected,
           error_count: summary.enqueue_errors.length,
           curation: {
@@ -1182,6 +1337,7 @@ function createIngestService(deps) {
         created: 0,
         updated: 0,
         skipped_dedup: 0,
+        skipped: 0,
         rejected: 0,
         enqueued: 0,
         enqueue_errors: [],

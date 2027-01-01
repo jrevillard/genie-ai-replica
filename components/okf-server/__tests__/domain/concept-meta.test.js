@@ -253,6 +253,21 @@ describe('upsertConceptMeta', () => {
     expect(patch.updated_at).toBeTruthy();
   });
 
+  test('W3.2 (#3288): a SKIPPED row is not silently un-skipped by an unchanged-content re-import', async () => {
+    // the mirror of the Story-4.8-amend rejected protection: the curator adds
+    // a `type:` and the NEXT content-changing import re-validates; the same
+    // unchanged content re-skips instead of flipping to parsed between 4b/4c.
+    const store = seeded({ findConceptDoc: async () => ({ ...EXISTING, index_status: 'skipped' }) });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'c1',
+      frontmatter: { title: 'Old', type: 'topic', labels: ['Health'] },
+      body: 'old body'
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.index_status).toBeUndefined();
+  });
+
   test('a content CHANGED update unlocks index_status parsed AND applies DRAIN_CLAIM_RESET', async () => {
     const store = seeded({ findConceptDoc: async () => EXISTING });
     const svc = createConceptMetaService(makeDeps({ store }));
@@ -491,6 +506,8 @@ describe('the manifest family', () => {
       root_title: 'Root',
       root_is_index: true,
       indexed_count: 1,
+      // W3.2 (#3288): skipped typeless files are curator-visible as their own count
+      skipped_count: 0,
       rejected_count: 1,
       link_count: 1
     });
@@ -639,6 +656,42 @@ describe('the patch family', () => {
     expect(out).toEqual(expect.objectContaining({ concept_id: 'c1' }));
   });
 
+  test('W3.2 (#3288): a conformance-FRONTMATTER change lifts a skip through the editor path too', async () => {
+    // the mirror of the 2026-09-01 applyUpdate amendment: Autocorrect (type→topic)
+    // or a Studio frontmatter edit changes NO body hash, but it re-enters
+    // validation — the row must return to 'parsed' and re-drain, not sit
+    // skipped beside a now-empty issue list.
+    const store = seeded({
+      findConceptDoc: async () => ({
+        ...EXISTING,
+        index_status: 'skipped',
+        frontmatter: { title: 'Old', labels: ['Health'] } // the TYPELESS row
+      }),
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: { title: 'Old', type: 'topic', labels: ['Health'] }, // gains the type
+      body: 'old body' // hash UNCHANGED
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.index_status).toBe('parsed'); // re-validated → re-drains
+    expect(patch.ingest_attempts).toBe(0); // the claim reset rode the change
+  });
+
+  test('W3.2: a skipped row survives a frontmatter-UNchanged patch (verbatim no-op write)', async () => {
+    const fm = { title: 'Old', type: 'topic', labels: ['Health'] };
+    const store = seeded({
+      findConceptDoc: async () => ({ ...EXISTING, index_status: 'skipped', frontmatter: fm }),
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', { frontmatter: fm, body: 'old body' });
+    // unchanged conformance surface → the row is NOT lifted (the patch
+    // re-writes the existing value verbatim — a no-op store write)
+    expect(store.updateRow.mock.calls[0][1].index_status).toBe('skipped');
+  });
+
   test('patchConceptMeta answers null for an absent row (404 at the controller)', async () => {
     const store = seeded({ findConceptDoc: async () => null });
     const svc = createConceptMetaService(makeDeps({ store }));
@@ -748,16 +801,23 @@ describe('the autocorrect planner', () => {
     expect(bad.warnings.find((w) => w.rule === 'INVALID_STATUS')).toBeTruthy();
   });
 
-  test('stale_after normalizes a parseable date to YYYY-MM-DD and clears an unparseable one', () => {
+  test('stale_after W2.3: a conforming date-time-with-offset is kept verbatim; a Date artifact normalizes; an unparseable one clears', () => {
     const svc = createConceptMetaService(makeDeps());
-    const good = svc.planAutocorrectForConcept({
+    const conforming = svc.planAutocorrectForConcept({
       frontmatter: { type: 'topic', stale_after: '2026-01-02T03:04:05Z' },
       body: '',
       path: 'x.md',
       concept_id: 'x'
     });
-    const c = good.changes.find((ch) => ch.field === 'stale_after');
-    expect(c.after).toBe('2026-01-02');
+    // v0.3 spec form — the authorial value is no longer "wrong", no change
+    expect(conforming.changes.find((ch) => ch.field === 'stale_after')).toBeUndefined();
+    const artifact = svc.planAutocorrectForConcept({
+      frontmatter: { type: 'topic', stale_after: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)) },
+      body: '',
+      path: 'x.md',
+      concept_id: 'x'
+    });
+    expect(artifact.changes.find((ch) => ch.field === 'stale_after').after).toBe('2026-01-02');
     const badOne = svc.planAutocorrectForConcept({
       frontmatter: { type: 'topic', stale_after: 'not-a-date' },
       body: '',
@@ -824,5 +884,191 @@ describe('the adapters', () => {
     for (const op of STORE_OPS) expect(typeof store[op]).toBe('function');
     await store.findConceptDoc('r1', 'c1');
     expect(getDb).toHaveBeenCalled();
+  });
+});
+
+describe('W2.3 stale_after_instant persistence (ADR okf-046, #3276)', () => {
+  test('buildMetaDoc (via upsert create) carries stale_after_instant from the parse', async () => {
+    const store = seeded();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k1', _id: 'id1', _rev: 'r1' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'c1',
+      frontmatter: { title: 'T', type: 'topic' },
+      body: 'B',
+      path: 'c1.md',
+      stale_after: '2027-03-01',
+      stale_after_instant: 1796326400000
+    });
+    const doc = store.saveRow.mock.calls[0][0];
+    expect(doc.stale_after).toBe('2027-03-01');
+    expect(doc.stale_after_instant).toBe(1796326400000);
+  });
+
+  test('upsert without stale_after_instant persists null (additive field always present)', async () => {
+    const store = seeded();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k1', _id: 'id1', _rev: 'r1' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'c1',
+      frontmatter: { title: 'T', type: 'topic' },
+      body: 'B',
+      path: 'c1.md'
+    });
+    expect(store.saveRow.mock.calls[0][0].stale_after_instant).toBeNull();
+  });
+
+  test('patchConceptMeta carries stale_after_instant (legacy rows without it stay legacy until patched)', async () => {
+    const store = seeded({
+      findConceptDoc: async () => EXISTING,
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: { title: 'Old', type: 'topic', labels: ['Health'] },
+      body: 'old body',
+      stale_after: '2026-12-29T10:30:00+07:00',
+      stale_after_instant: 1795913400000
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.stale_after).toBe('2026-12-29T10:30:00+07:00');
+    expect(patch.stale_after_instant).toBe(1795913400000);
+  });
+});
+
+describe('W2.1 verified persistence — the F1 fix (ADR okf-046 #3288)', () => {
+  // the stored row's tier input is STALE relative to the incoming parse
+  const EXISTING_V = {
+    ...EXISTING,
+    frontmatter: { title: 'Old', type: 'topic', verified: [{ by: 'human:carol', at: '2026-01-01' }] },
+    verified: [{ by: 'human:carol', at: '2026-01-01' }],
+    trust_tier: 'human-reviewed'
+  };
+
+  const patchStore = () =>
+    seeded({
+      findConceptDoc: async () => EXISTING_V,
+      getRepoDoc: async () => ({ repo_id: 'r1', domain: 'Health', okf_tag: 'okf:v1' })
+    });
+
+  test('patchConceptMeta carries the NEW verified beside the recomputed trust_tier', async () => {
+    const store = patchStore();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: {
+        title: 'New',
+        type: 'topic',
+        labels: ['Health'],
+        verified: [{ by: 'machine:bot', at: '2026-06-01' }]
+      },
+      body: 'old body',
+      // parseConcept carries the normalized families at the TOP level
+      verified: [{ by: 'machine:bot', at: '2026-06-01' }],
+      trust_tier: 'machine-confirmed'
+    });
+    const patch = store.updateRow.mock.calls[0][1];
+    expect(patch.verified).toEqual([{ by: 'machine:bot', at: '2026-06-01' }]);
+    expect(patch.trust_tier).toBe('machine-confirmed');
+  });
+
+  test('frontmatter that DROPS verified clears the column (it mirrors the wholesale frontmatter replace)', async () => {
+    const store = patchStore();
+    const svc = createConceptMetaService(makeDeps({ store }));
+    await svc.patchConceptMeta('r1', 'c1', {
+      frontmatter: { title: 'New', type: 'topic', labels: ['Health'] },
+      body: 'old body',
+      trust_tier: 'unverified'
+    });
+    expect(store.updateRow.mock.calls[0][1].verified).toBeNull();
+  });
+});
+
+// planFor — the only varying input in the W2.3 autocorrect block is
+// stale_after itself; the boilerplate is stated once (module scope: two
+// describes share it).
+const planFor = (stale_after) =>
+  createConceptMetaService(makeDeps()).planAutocorrectForConcept({
+    frontmatter: { type: 'topic', stale_after },
+    body: '',
+    path: 'p/x.md',
+    concept_id: 'x'
+  });
+const staleAfterChange = (plan) => plan.changes.find((c) => c.field === 'stale_after');
+
+describe('autocorrect stale_after W2.3 (planAutocorrectForConcept, ADR okf-046 #3276)', () => {
+  test('a conforming date-time-with-offset is ALREADY conforming — no change proposed', () => {
+    // the offset-qualified spelling; the zone'd variant is pinned in the round-1 describe below
+    expect(staleAfterChange(planFor('2026-12-29T10:30:00+07:00'))).toBeUndefined();
+  });
+
+  test('date-only stale_after stays untouched (v0.2 regression)', () => {
+    expect(staleAfterChange(planFor('2027-03-01'))).toBeUndefined();
+  });
+
+  test('an offset-less date-time normalizes to date-only with a change note', () => {
+    const change = staleAfterChange(planFor('2026-12-29T10:30:00'));
+    expect(change).toBeDefined();
+    expect(change.after).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(change.after).toBe('2026-12-29');
+  });
+
+  test('a Date-instance stale_after still normalizes to date-only (js-yaml artifact, kept)', () => {
+    const change = staleAfterChange(planFor(new Date(Date.UTC(2026, 11, 29, 15, 0, 0))));
+    expect(change).toBeDefined();
+    expect(change.after).toBe('2026-12-29');
+  });
+
+  test('garbage stale_after is still cleared (unchanged)', () => {
+    const change = staleAfterChange(planFor('eventually'));
+    expect(change).toBeDefined();
+    expect(change.after).toBeNull();
+  });
+});
+
+describe('autocorrect review fixes (round 1, ADR okf-046 W2.3)', () => {
+  test('the space-separated offset-less form normalizes like the T form (same remedy, not a clear)', () => {
+    const plan = planFor('2026-12-29 10:30:00');
+    const change = plan.changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeDefined();
+    expect(change.after).toBe('2026-12-29'); // normalized, NOT cleared
+  });
+
+  test('normalization is TZ-independent: the same value yields the same date at any host zone', () => {
+    // 00:30 on the 30th interpreted host-locally at UTC+6 lands on the 29th;
+    // the shared parser anchors at UTC, so the date part is the 30th everywhere
+    const plan = planFor('2026-12-30T00:30:00');
+    const change = plan.changes.find((c) => c.field === 'stale_after');
+    expect(change).toBeDefined();
+    expect(change.after).toBe('2026-12-30');
+  });
+});
+
+describe('W4.1 per-concept dir (ADR okf-046 #3288)', () => {
+  test('create derives dir from the stored path (subdirectory file)', async () => {
+    const store = seeded({ findConceptDoc: async () => null });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k1', _id: 'id1', _rev: 'r1' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'a',
+      frontmatter: { title: 'A', type: 'topic' },
+      body: 'B',
+      path: 'sub/deep/a.md'
+    });
+    const doc = store.saveRow.mock.calls[0][0];
+    expect(doc.path).toBe('sub/deep/a.md');
+    expect(doc.dir).toBe('sub/deep');
+  });
+
+  test('a bundle-root file carries an empty dir; the value is additive (patch keeps it)', async () => {
+    const store = seeded({ findConceptDoc: async () => null });
+    const svc = createConceptMetaService(makeDeps({ store }));
+    store.saveRow.mockResolvedValueOnce({ _key: 'k2', _id: 'id2', _rev: 'r2' });
+    await svc.upsertConceptMeta('r1', {
+      concept_id: 'idx',
+      frontmatter: { title: 'I', type: 'index' },
+      body: 'B',
+      path: 'index.md'
+    });
+    expect(store.saveRow.mock.calls[0][0].dir).toBe('');
   });
 });

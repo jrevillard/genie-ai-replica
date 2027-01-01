@@ -113,14 +113,18 @@ def _waived_rows():
 
 def _fixture_rows(component):
     """The (name, default) pairs the fixture must carry for one workload."""
-    return [(name, default) for comp, name, default in _judged_rows() if comp == component]
+    return [
+        (name, default) for comp, name, default in _judged_rows() if comp == component
+    ]
 
 
 def _workload(name, component, env_rows):
     return {
         "kind": "Deployment",
         "metadata": {"name": name, "labels": {"genieai.io/component": component}},
-        "spec": {"template": {"spec": {"containers": [{"name": "c", "env": env_rows}]}}},
+        "spec": {
+            "template": {"spec": {"containers": [{"name": "c", "env": env_rows}]}}
+        },
     }
 
 
@@ -143,7 +147,11 @@ def _run(tmp_path, docs):
 def _clean_render():
     """A render carrying every judged knob at the manifest's default."""
     return [
-        _workload("genieai-umbrella-agentservice", AGENT_COMPONENT, _env(_fixture_rows(AGENT_COMPONENT))),
+        _workload(
+            "genieai-umbrella-agentservice",
+            AGENT_COMPONENT,
+            _env(_fixture_rows(AGENT_COMPONENT)),
+        ),
         _workload(
             "genieai-umbrella-retrievalservice",
             RETRIEVAL_COMPONENT,
@@ -204,7 +212,10 @@ def test_the_gate_routes_the_same_rows_the_twin_does(tmp_path):
     # other half - that the gate judges exactly the rows the manifest
     # routes, and no other.
     rows = json.loads(MANIFEST.read_text(encoding="utf-8")).get("variables", [])
-    gate_rows = [(component, name, default) for component, name, default, _ in GATE.judged_rows(rows)]
+    gate_rows = [
+        (component, name, default)
+        for component, name, default, _ in GATE.judged_rows(rows)
+    ]
     assert sorted(gate_rows) == sorted(_judged_rows())
 
 
@@ -360,10 +371,14 @@ def test_the_checker_agrees_with_a_hand_written_walk(tmp_path):
         name for name in _knob_names(dead) if not _declared_by_hand(schema, name)
     }
     assert by_hand == {"agent.enabled"}, "the hand-written walk must find the dead knob"
-    assert _dead_knobs(dead) == by_hand, "the checker and the hand-written walk disagree"
+    assert _dead_knobs(dead) == by_hand, (
+        "the checker and the hand-written walk disagree"
+    )
     # The walk must also RESOLVE a live knob - a walk that declared every
     # name dead would agree with a checker that did the same.
-    assert _declared_by_hand(schema, "agent.webSearch.enabled"), "a live knob must resolve"
+    assert _declared_by_hand(schema, "agent.webSearch.enabled"), (
+        "a live knob must resolve"
+    )
 
 
 def test_the_property_check_catches_a_dead_knob_under_another_name(tmp_path):
@@ -420,10 +435,14 @@ def test_the_chart_reads_only_retrieval_server():
     # templates' `:=` bindings - a read through a renamed binding is still
     # a read - and strips Go comments, so a commented-out read is not one.
     reads = _surface.template_reads(_surface.CHART / "templates")
-    chains = {chain for chain in reads if chain == "retrieval" or chain.startswith("retrieval.")}
-    assert all(chain == "retrieval" or chain.startswith("retrieval.server") for chain in chains), (
-        f"the chart reads more than retrieval.server: {sorted(chains)}"
-    )
+    chains = {
+        chain
+        for chain in reads
+        if chain == "retrieval" or chain.startswith("retrieval.")
+    }
+    assert all(
+        chain == "retrieval" or chain.startswith("retrieval.server") for chain in chains
+    ), f"the chart reads more than retrieval.server: {sorted(chains)}"
 
 
 def test_the_property_check_does_not_flag_a_live_knob(tmp_path):
@@ -441,17 +460,23 @@ def test_the_chart_declares_the_live_knob_and_not_the_dead_one(tmp_path):
     # what the advice names.
     schema = _schema()
     agent = schema["properties"]["agent"]
-    assert agent.get("additionalProperties") is False, "the agent object is open - any key would pass"
+    assert agent.get("additionalProperties") is False, (
+        "the agent object is open - any key would pass"
+    )
     assert "enabled" not in agent["properties"], "the deleted switch is declared again"
     assert "webSearch" in agent["properties"]
-    assert "enabled" in agent["properties"]["webSearch"]["properties"], "a live switch is not declared"
+    assert "enabled" in agent["properties"]["webSearch"]["properties"], (
+        "a live switch is not declared"
+    )
 
 
 def test_the_chart_label_is_not_a_knob_name(tmp_path):
     # The gate's message carries the chart's component label; it is a
     # label, not a knob, and it is excluded - left in, it would stand in
     # for a knob and say nothing about any.
-    labelled = "no rendered workload carries the genieai.io/component=agent-service label"
+    labelled = (
+        "no rendered workload carries the genieai.io/component=agent-service label"
+    )
     assert "genieai.io" in _dotted_names(labelled)
     assert "genieai.io" not in _knob_names(labelled)
 
@@ -466,7 +491,10 @@ def test_the_no_match_branch_names_no_knob_the_chart_refuses(tmp_path):
     result = _run(tmp_path, [])
     assert result.returncode == 1
     message = result.stdout + result.stderr
-    assert "no rendered workload carries the genieai.io/component=agent-service label" in message
+    assert (
+        "no rendered workload carries the genieai.io/component=agent-service label"
+        in message
+    )
     # The label is a second guard for the exclusion above: the chart's
     # schema declares no 'genieai' root, so a label that slipped back
     # into the knob set is a DEAD knob here too.
@@ -493,7 +521,11 @@ def test_the_no_match_branch_of_the_retrieval_workload_names_no_knob_either(tmp_
     # present and the retrieval workload missing. It carries the same
     # property, not only the spelling.
     docs = [
-        _workload("genieai-umbrella-agentservice", AGENT_COMPONENT, _env(_fixture_rows(AGENT_COMPONENT)))
+        _workload(
+            "genieai-umbrella-agentservice",
+            AGENT_COMPONENT,
+            _env(_fixture_rows(AGENT_COMPONENT)),
+        )
     ]
     result = _run(tmp_path, docs)
     assert result.returncode == 1
@@ -515,4 +547,7 @@ def test_two_workloads_carrying_the_label_refuse_the_ambiguity(tmp_path):
     result = _run(tmp_path, docs)
     assert result.returncode == 1
     message = result.stdout + result.stderr
-    assert "2 rendered workloads carry the genieai.io/component=agent-service label" in message
+    assert (
+        "2 rendered workloads carry the genieai.io/component=agent-service label"
+        in message
+    )

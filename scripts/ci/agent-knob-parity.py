@@ -145,7 +145,9 @@ def main() -> int:
     # manifest does.
     routing = {
         name: (component, default, consumers)
-        for component, name, default, consumers in judged_rows(manifest.get("variables", []))
+        for component, name, default, consumers in judged_rows(
+            manifest.get("variables", [])
+        )
     }
     drifts = []
     judged = 0

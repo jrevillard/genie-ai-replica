@@ -184,8 +184,21 @@ describe('adaptive-llm-call domain — layer 2, the budget ladder', () => {
     });
     globalThis.__nextResponses = [starved()];
     const body = baseBody();
-    const resp = await svc.adaptiveChatCompletion({ url: 'http://x', body, timeoutMs: 5000, budgetMs: 1 });
-    // budgetMs 1ms: the deadline is already spent -> the rung is declined
+    // DETERMINISTIC CLOCK (CI flake 2026-12-29, !1799): a wall-clock budgetMs
+    // of 1ms raced the first attempt's pre-flight — a loaded CI runner can
+    // burn the whole budget minting the deadline, and the pre-flight throws
+    // "exhausted its budget" before any post. The budget is now spent INSIDE
+    // the transport: once the (mocked) first response is in, Date.now jumps
+    // past the rung's floor, so the RUNG — not the first post — is what the
+    // budget gates, on any machine, at any load.
+    const realNow = Date.now.bind(Date);
+    const clockSpy = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + (posts.length >= 1 ? 5000 : 0));
+    let resp;
+    try {
+      resp = await svc.adaptiveChatCompletion({ url: 'http://x', body, timeoutMs: 5000, budgetMs: 5000 });
+    } finally {
+      clockSpy.mockRestore();
+    }
     expect(posts).toHaveLength(1);
     expect(calls.warn.some((w) => w[0] === 'adaptive_llm.budget_blocked')).toBe(true);
     expect(resp.data.choices[0].finish_reason).toBe('length');

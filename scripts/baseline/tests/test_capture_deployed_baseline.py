@@ -120,12 +120,20 @@ def test_template_literal_is_the_source_of_a_literal(env_maps):
     assert entry["literal"] == "30"
 
 
-def test_helper_rendered_variable_is_not_compared(chart_values, overlay_values, env_maps):
+def test_helper_rendered_variable_is_not_compared(
+    chart_values, overlay_values, env_maps
+):
     """A variable the template renders by a helper is TEMPLATE, not a difference."""
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://x"}}],
+        "containers": [
+            {
+                "name": "dataprep",
+                "image": "x",
+                "env": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://x"},
+            }
+        ],
     }
     effective = capture.deep_merge(chart_values, overlay_values)
     rows, undeclared = capture.compare_workload(
@@ -143,7 +151,11 @@ def test_the_three_layers_stay_distinct(chart_values, overlay_values, env_maps):
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
         "containers": [
-            {"name": "dataprep", "image": "x", "env": {"DATAPREP_MAX_CONCURRENT_BATCHES": "42"}}
+            {
+                "name": "dataprep",
+                "image": "x",
+                "env": {"DATAPREP_MAX_CONCURRENT_BATCHES": "42"},
+            }
         ],
     }
     rows, _ = capture.compare_workload(
@@ -157,7 +169,9 @@ def test_the_three_layers_stay_distinct(chart_values, overlay_values, env_maps):
     assert row["source_path"] == "opea.dataprep.dataprepMaxConcurrentBatches"
 
 
-def test_derived_value_is_compared_against_the_chart_derivation(chart_values, overlay_values, env_maps):
+def test_derived_value_is_compared_against_the_chart_derivation(
+    chart_values, overlay_values, env_maps
+):
     """A helper-rendered endpoint is compared against the same derivation."""
     effective = capture.deep_merge(chart_values, overlay_values)
     workload = {
@@ -179,13 +193,17 @@ def test_derived_value_is_compared_against_the_chart_derivation(chart_values, ov
     assert row["overlay_value"] == "https://gpu.example:444/llm"
 
 
-def test_a_fallback_chain_resolves_to_the_value_the_chart_renders(chart_values, overlay_values, env_maps):
+def test_a_fallback_chain_resolves_to_the_value_the_chart_renders(
+    chart_values, overlay_values, env_maps
+):
     """The chart's own fallback is part of the source: no difference, no disposition."""
     effective = capture.deep_merge(chart_values, overlay_values)
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"KC_REALM": "genie"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"KC_REALM": "genie"}}
+        ],
     }
     rows, _ = capture.compare_workload(
         workload, env_maps, chart_values, overlay_values, effective
@@ -200,7 +218,10 @@ def test_secret_value_never_reaches_the_record():
     env = capture.container_env(
         {
             "env": [
-                {"name": "ARANGO_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}},
+                {
+                    "name": "ARANGO_PASSWORD",
+                    "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}},
+                },
                 {"name": "PLAIN", "value": "visible"},
             ]
         }
@@ -209,7 +230,9 @@ def test_secret_value_never_reaches_the_record():
     assert env["PLAIN"] == "visible"
 
 
-def test_injected_variables_are_skipped_unless_the_chart_declares_them(chart_values, overlay_values, env_maps):
+def test_injected_variables_are_skipped_unless_the_chart_declares_them(
+    chart_values, overlay_values, env_maps
+):
     """Kubernetes injects the service-discovery variables; a chart-declared one is compared."""
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
@@ -242,8 +265,13 @@ def test_overlay_override_is_a_separate_layer(chart_values):
     merged = capture.deep_merge(
         chart_values, {"opea": {"dataprep": {"dataprepMaxConcurrentBatches": "42"}}}
     )
-    assert capture.get_path(merged, "opea.dataprep.dataprepMaxConcurrentBatches") == "42"
-    assert capture.get_path(chart_values, "opea.dataprep.dataprepMaxConcurrentBatches") == "20"
+    assert (
+        capture.get_path(merged, "opea.dataprep.dataprepMaxConcurrentBatches") == "42"
+    )
+    assert (
+        capture.get_path(chart_values, "opea.dataprep.dataprepMaxConcurrentBatches")
+        == "20"
+    )
     # the chart's own defaults under the same subtree survive the merge: a
     # shallow merge would drop them and manufacture false differences
     assert capture.get_path(merged, "opea.dataprep.bm25LabelThreshold") == (
@@ -295,6 +323,7 @@ def test_a_dispositioned_difference_exits_zero(tmp_path):
     assert unresolved == []
     assert capture.exit_code_for(unresolved) == 0
 
+
 def test_a_model_difference_reaches_the_discrepancy_table(tmp_path, chart_values):
     """A served model that differs from the source is a difference, and it fails."""
     models = capture.build_models(
@@ -338,6 +367,7 @@ def test_the_discrepancy_row_carries_the_effective_value():
     assert discrepancy["source_path"] == "opea.chatqna.rerankingStrategy"
     assert discrepancy["disposition"] == "**UNRESOLVED**"
 
+
 def test_index_into_a_dotted_variable_resolves_to_its_path(env_maps):
     """`index ($okf.server | default dict) "vllmEndpoint"` is the leaf okf.server.vllmEndpoint."""
     chain = env_maps["okf-server"]["VLLM_ENDPOINT"]["chain"]
@@ -353,7 +383,9 @@ def test_index_into_a_plain_variable_resolves_to_its_path(env_maps):
 def test_a_falsy_leaf_falls_to_the_next_candidate():
     """Sprig's `default` treats zero and false as empty: the fallback renders."""
     chain = [("path", "opea.dataprep.dataprepContextualDocBudget"), ("literal", "6000")]
-    assert capture._resolve_chain(chain, {"opea": {"dataprep": {"dataprepContextualDocBudget": 0}}}) == (
+    assert capture._resolve_chain(
+        chain, {"opea": {"dataprep": {"dataprepContextualDocBudget": 0}}}
+    ) == (
         None,
         "6000",
     )
@@ -365,7 +397,9 @@ def test_a_falsy_leaf_falls_to_the_next_candidate():
 def test_a_subtree_is_not_treated_as_a_value():
     """A mis-parsed path that points at a subtree would compare a repr."""
     chain = [("path", "opea.retriever"), ("literal", "fallback")]
-    resolved = capture._resolve_chain(chain, {"opea": {"retriever": {"retrieverArangoK": "20"}}})
+    resolved = capture._resolve_chain(
+        chain, {"opea": {"retriever": {"retrieverArangoK": "20"}}}
+    )
     assert resolved == (None, "fallback")
 
 
@@ -376,7 +410,9 @@ def test_the_overlay_is_read_where_the_value_resolves(chart_values, env_maps):
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"KC_REALM": "gov-realm"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"KC_REALM": "gov-realm"}}
+        ],
     }
     rows, _ = capture.compare_workload(
         workload, env_maps, chart_values, overlay, effective
@@ -412,7 +448,9 @@ def test_the_record_names_the_source_each_column_came_from(
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"KC_REALM": "gov-realm"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"KC_REALM": "gov-realm"}}
+        ],
     }
     rows, _ = capture.compare_workload(
         workload, env_maps, chart_values, overlay, effective
@@ -439,14 +477,18 @@ def test_the_record_names_the_chart_source_it_reconciles_against(tmp_path):
     assert "version 0.2.2" in text
 
 
-def test_a_row_the_chart_renders_under_a_condition_is_not_a_missing_one(chart_values, env_maps):
+def test_a_row_the_chart_renders_under_a_condition_is_not_a_missing_one(
+    chart_values, env_maps
+):
     """The chart omits the prompt row when the value is empty: not a difference."""
     overlay = {"opea": {"enabled": True}}
     effective = capture.deep_merge(chart_values, overlay)
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}
+        ],
     }
     rows, _ = capture.compare_workload(
         workload, env_maps, chart_values, overlay, effective
@@ -456,14 +498,20 @@ def test_a_row_the_chart_renders_under_a_condition_is_not_a_missing_one(chart_va
 
 def test_a_guarded_row_is_reported_when_the_condition_holds(chart_values, env_maps):
     """With the operator's prompt set, the chart declares the row: it is reported."""
-    overlay = {"opea": {"enabled": True, "dataprep": {"labelSelectorSystemPrompt": "be brief"}}}
+    overlay = {
+        "opea": {"enabled": True, "dataprep": {"labelSelectorSystemPrompt": "be brief"}}
+    }
     effective = capture.deep_merge(chart_values, overlay)
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}
+        ],
     }
-    rows, _ = capture.compare_workload(workload, env_maps, chart_values, overlay, effective)
+    rows, _ = capture.compare_workload(
+        workload, env_maps, chart_values, overlay, effective
+    )
     row = next(row for row in rows if row["env"] == "LABEL_SELECTOR_SYSTEM_PROMPT")
     # Dataprep's rows sit inside the `opeaGate` block, a guard the parser
     # cannot evaluate: the row is CONDITIONAL, not NOT CARRIED - reported
@@ -471,7 +519,9 @@ def test_a_guarded_row_is_reported_when_the_condition_holds(chart_values, env_ma
     assert row["status"] == "CONDITIONAL"
 
 
-def test_the_backend_translation_model_is_read_through_the_template(chart_values, overlay_values, env_maps):
+def test_the_backend_translation_model_is_read_through_the_template(
+    chart_values, overlay_values, env_maps
+):
     """The template's own fallback is the source: the chart's leaf is empty."""
     workload = {
         "name": "genieai-genieai-umbrella-backend",
@@ -494,7 +544,9 @@ def test_the_backend_translation_model_is_read_through_the_template(chart_values
     assert row["status"] == "MATCH"
 
 
-def test_the_backend_translation_endpoint_is_compared(chart_values, overlay_values, env_maps):
+def test_the_backend_translation_endpoint_is_compared(
+    chart_values, overlay_values, env_maps
+):
     """A derived endpoint the application tier carries is reconciled, not dropped."""
     effective = capture.deep_merge(chart_values, overlay_values)
     workload = {
@@ -504,7 +556,9 @@ def test_the_backend_translation_endpoint_is_compared(chart_values, overlay_valu
             {
                 "name": "backend",
                 "image": "x",
-                "env": {"VLLM_TRANSLATION_ENDPOINT": "https://gpu.example:444/translation"},
+                "env": {
+                    "VLLM_TRANSLATION_ENDPOINT": "https://gpu.example:444/translation"
+                },
             }
         ],
     }
@@ -587,7 +641,11 @@ def test_the_overlay_values_inline_in_the_release_win_over_the_sources(monkeypat
             "history": [{"version": 1, "chartVersion": "0.2.1"}],
         },
     }
-    configmap = {"data": {"values.yaml": "opea:\n  chatqna:\n    rerankingStrategy: from-source\n"}}
+    configmap = {
+        "data": {
+            "values.yaml": "opea:\n  chatqna:\n    rerankingStrategy: from-source\n"
+        }
+    }
 
     def fake_kubectl(namespace, *args):
         if args[0] == "get" and args[1] == "helmrelease":
@@ -598,9 +656,7 @@ def test_the_overlay_values_inline_in_the_release_win_over_the_sources(monkeypat
 
     monkeypatch.setattr(capture, "kubectl_json", fake_kubectl)
     release = capture.capture_release("flux-system", "genieai")
-    assert (
-        release["overlay"]["opea"]["chatqna"]["rerankingStrategy"] == "inline"
-    )
+    assert release["overlay"]["opea"]["chatqna"]["rerankingStrategy"] == "inline"
     assert "overlay" in release["overlay_name"]
     assert "inline values" in release["overlay_name"]
 
@@ -618,7 +674,11 @@ def test_the_comparison_reports_a_difference_it_finds(
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
         "containers": [
-            {"name": "dataprep", "image": "x", "env": {"DATAPREP_MAX_CONCURRENT_BATCHES": "99"}}
+            {
+                "name": "dataprep",
+                "image": "x",
+                "env": {"DATAPREP_MAX_CONCURRENT_BATCHES": "99"},
+            }
         ],
     }
     rows, _ = capture.compare_workload(
@@ -634,7 +694,9 @@ def test_the_comparison_reports_a_difference_it_finds(
     # the DIFFERENT row is the one that reaches the discrepancy table
     differing = [row for row in rows if row["status"] == "DIFFERENT"]
     assert "DATAPREP_MAX_CONCURRENT_BATCHES" in [row["env"] for row in differing]
-    assert "DATAPREP_MAX_CONCURRENT_BATCHES" in [row["env"] for row in data["discrepancies"]]
+    assert "DATAPREP_MAX_CONCURRENT_BATCHES" in [
+        row["env"] for row in data["discrepancies"]
+    ]
     out_path = str(tmp_path / "record.md")
     unresolved = capture.write_record(data, out_path)
     # and it is among the differences that carry no disposition
@@ -817,9 +879,7 @@ def test_a_targeted_overlay_source_wins_over_the_inline_values(monkeypatch):
             "history": [{"version": 1, "chartVersion": "0.2.1", "status": "deployed"}],
         },
     }
-    configmap = {
-        "data": {"values.yaml": "CHATQNA_TYPE: from-targetPath\n"}
-    }
+    configmap = {"data": {"values.yaml": "CHATQNA_TYPE: from-targetPath\n"}}
 
     def fake_kubectl(namespace, *args):
         if args[0] == "get" and args[1] == "helmrelease":
@@ -865,7 +925,9 @@ def test_an_unconditional_row_the_deployment_does_not_carry_fails_the_capture(
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}
+        ],
     }
     rows, _ = capture.compare_workload(
         workload, env_maps, chart_values, overlay, effective
@@ -929,7 +991,9 @@ def test_a_negated_condition_yields_a_conditional_row(
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}
+        ],
     }
     rows, _ = capture.compare_workload(
         workload, {"dataprep": mapping}, chart_values, overlay, effective
@@ -1047,15 +1111,20 @@ def test_a_short_image_name_still_names_a_tag():
         "",
         "",
     )
-    assert capture.image_reference("team/app@sha256:abc") == ("team/app", "", "sha256:abc")
+    assert capture.image_reference("team/app@sha256:abc") == (
+        "team/app",
+        "",
+        "sha256:abc",
+    )
 
 
 def test_a_workload_that_runs_no_pod_says_why():
     """A scaled-to-zero workload is not a crashed one."""
-    assert capture._not_running_status({"replicas": 0}) == "NOT RUNNING (scaled to zero)"
     assert (
-        capture._not_running_status({"replicas": 1})
-        == "NOT RUNNING (no running pod)"
+        capture._not_running_status({"replicas": 0}) == "NOT RUNNING (scaled to zero)"
+    )
+    assert (
+        capture._not_running_status({"replicas": 1}) == "NOT RUNNING (no running pod)"
     )
 
 
@@ -1090,7 +1159,7 @@ def test_a_non_negated_condition_the_capture_cannot_evaluate_is_conditional(
     template = tmp_path / "svc.yaml"
     template.write_text(
         "{{- $svc := .Values.services.backend | default dict -}}\n"
-        "{{- if eq $svc.name \"x\" -}}\n"
+        '{{- if eq $svc.name "x" -}}\n'
         "- name: ONLY_WHEN_NAMED_X\n"
         "  value: {{ $svc.name }}\n"
         "{{- end -}}\n",
@@ -1104,7 +1173,9 @@ def test_a_non_negated_condition_the_capture_cannot_evaluate_is_conditional(
     workload = {
         "name": "genieai-genieai-umbrella-dataprep",
         "component": "dataprep",
-        "containers": [{"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}],
+        "containers": [
+            {"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}
+        ],
     }
     rows, _ = capture.compare_workload(
         workload, {"dataprep": mapping}, chart_values, overlay, effective
@@ -1132,12 +1203,17 @@ def test_an_else_branch_declares_its_row_only_when_the_condition_does_not_hold(
     mapping = capture.parse_template_env(str(template))
 
     def declared_rows(enabled):
-        overlay = {"opea": {"enabled": True}, "services": {"backend": {"enabled": enabled}}}
+        overlay = {
+            "opea": {"enabled": True},
+            "services": {"backend": {"enabled": enabled}},
+        }
         effective = capture.deep_merge(chart_values, overlay)
         workload = {
             "name": "genieai-genieai-umbrella-dataprep",
             "component": "dataprep",
-            "containers": [{"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}],
+            "containers": [
+                {"name": "dataprep", "image": "x", "env": {"VLLM_MODEL_ID": "m"}}
+            ],
         }
         rows, _ = capture.compare_workload(
             workload, {"dataprep": mapping}, chart_values, overlay, effective
@@ -1170,7 +1246,7 @@ def test_the_capture_only_reads_the_cluster():
         "drain",
         "cordon",
     )
-    for invocation in re.findall(r'\[\s*"kubectl".*?\]', source, re.S):
+    for invocation in re.findall(r'\[\s*"kubectl".*?\]', source, re.DOTALL):
         for verb in mutating:
             assert f'"{verb}"' not in invocation, invocation
 
@@ -1211,9 +1287,13 @@ def _attested_chart(template_overrides=None, metadata_version=None):
         override = (template_overrides or {}).get(entry["name"])
         if override is not None:
             entry["data"] = base64.b64encode(override).decode("ascii")
-    with open(os.path.join(capture.CHART_DIR, "values.yaml"), encoding="utf-8") as handle:
+    with open(
+        os.path.join(capture.CHART_DIR, "values.yaml"), encoding="utf-8"
+    ) as handle:
         values = yaml.safe_load(handle)
-    with open(os.path.join(capture.CHART_DIR, "Chart.lock"), encoding="utf-8") as handle:
+    with open(
+        os.path.join(capture.CHART_DIR, "Chart.lock"), encoding="utf-8"
+    ) as handle:
         lock = yaml.safe_load(handle)
     return {
         "templates": templates,
@@ -1239,9 +1319,9 @@ def _encoded_release(payload):
     import gzip
     import json
 
-    return base64.b64encode(
-        gzip.compress(json.dumps(payload).encode("utf-8"))
-    ).decode("ascii")
+    return base64.b64encode(gzip.compress(json.dumps(payload).encode("utf-8"))).decode(
+        "ascii"
+    )
 
 
 def _release_secret(chart):
@@ -1253,7 +1333,9 @@ def _release_secret(chart):
     layers - the shape the production path reads.
     """
     payload = _encoded_release({"chart": chart})
-    return {"data": {"release": base64.b64encode(payload.encode("ascii")).decode("ascii")}}
+    return {
+        "data": {"release": base64.b64encode(payload.encode("ascii")).decode("ascii")}
+    }
 
 
 def _stub_release_secret(monkeypatch, chart=None, template_overrides=None):
@@ -1388,8 +1470,7 @@ def test_a_file_the_source_does_not_carry_is_a_difference(monkeypatch):
     identity = capture.chart_identity(_release_info())
     assert identity["status"] == "DIFFERENT"
     kinds = {
-        difference["path"]: difference["kind"]
-        for difference in identity["differences"]
+        difference["path"]: difference["kind"] for difference in identity["differences"]
     }
     assert kinds[dropped] == "missing"
     assert kinds[added] == "extra"
@@ -1634,9 +1715,7 @@ def test_the_chart_version_is_the_deployed_revision_s(monkeypatch):
             ],
         },
     }
-    monkeypatch.setattr(
-        capture, "kubectl_json", lambda namespace, *args: helmrelease
-    )
+    monkeypatch.setattr(capture, "kubectl_json", lambda namespace, *args: helmrelease)
     release = capture.capture_release("flux-system", "genieai")
     assert release["revision"] == 72
     assert release["chart_version"] == "0.2.182"

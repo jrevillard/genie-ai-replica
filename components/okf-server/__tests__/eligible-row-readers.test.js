@@ -53,21 +53,16 @@ const ALLOWED = new Map([
     'listEligibleIds: one column per eligible row, DELIBERATELY unpaged (it must SEE the rows the keyset walk cannot read)'
   ],
   [
-    path.join('src', 'adapters', 'arangodb', 'llm-curation-store.js'),
-    'the curation store reads: the labelled-count aggregate over curatable rows and the labelling corpus read (the store owns its AQL, composed on the domain constant)'
-  ],
-  [
     path.join('src', 'adapters', 'arangodb', 'validation-store.js'),
     'the validation store reads: the conformance-scan corpus and the citation-wiring corpus (the store owns its AQL, composed on the domain constant)'
-  ],
-  [
-    path.join('src', 'adapters', 'arangodb', 'topic-link-store.js'),
-    'the topic-link authoring read: bounded keyset pages over the eligible rows (the store owns its AQL)'
-  ],
-  [
-    path.join('src', 'adapters', 'arangodb', 'frontmatter-store.js'),
-    'the frontmatter validation body sample: bounded hash-ordered LIMIT over the eligible rows (the store owns its AQL)'
   ]
+  // W3.2 (#3288): llm-curation-store / topic-link-store / frontmatter-store
+  // left the BASE-predicate census — they now carry the STRICT variant
+  // (skipped rows excluded), pinned by the test below.
+  // The services/ legacy shims the W3.2-era census carried
+  // (concept-meta-service / validation-service / concept-dedup-service) are
+  // GONE — the hexagonal dissolution deleted them; their entries left with
+  // the files.
 ]);
 
 function harvestJsFiles(dir, acc = []) {
@@ -167,5 +162,29 @@ describe('#2698 — the eligible-row readers are a pinned census', () => {
       .map((f) => path.relative(ROOT, f))
       .sort();
     expect(literalCarriers).toEqual([DECLARATION]);
+  });
+
+  test('W3.2 (#3288): the STRICT variant (skipped rows excluded) is spelled at the declaration and used by exactly the three processing readers', () => {
+    // skipped rows are not concepts: the LLM-curation pass, the whole-corpus
+    // topic-link pass and the frontmatter sample must not spend lanes or
+    // write author-graph edges over them. The curator-facing pager stays on
+    // the base predicate (a skipped row stays visible for repair).
+    const declaration = codeByFile.get(path.join(ROOT, DECLARATION));
+    expect(declaration).toContain('ELIGIBLE_ROW_STRICT');
+    expect(declaration).toContain('NOT_SKIPPED_ROW'); // the ONE skip clause
+    const STRICT_READERS = [
+      path.join('src', 'adapters', 'arangodb', 'llm-curation-store.js'),
+      path.join('src', 'adapters', 'arangodb', 'topic-link-store.js'),
+      path.join('src', 'adapters', 'arangodb', 'frontmatter-store.js')
+    ];
+    for (const rel of STRICT_READERS) {
+      expect(codeByFile.get(path.join(ROOT, rel))).toContain('ELIGIBLE_ROW_STRICT');
+    }
+    // the redrain reset is the FOURTH skip-semantics site — it interpolates
+    // the same clause (it must still UPDATE rejected rows, so it cannot
+    // compose ELIGIBLE_ROW_STRICT wholesale)
+    expect(
+      codeByFile.get(path.join(ROOT, path.join('src', 'adapters', 'arangodb', 'concept-meta-store.js')))
+    ).toContain('NOT_SKIPPED_ROW');
   });
 });

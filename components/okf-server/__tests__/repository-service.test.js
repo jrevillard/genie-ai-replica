@@ -72,7 +72,7 @@ describe('repository-service', () => {
       const repo = await repoService.create(validCreateInput(), ACTOR);
       expect(repo.repo_id).toEqual(expect.any(String));
       expect(repo.graph_name).toBe(`OKF_${repo.repo_id}`);
-      expect(repo.okf_version).toBe('0.2');
+      expect(repo.okf_version).toBe('0.3'); // D3 (okf-046): NEW repos born v0.3
       expect(repo.lifecycle_state).toBe('register');
       expect(repo.curator).toEqual({ sub: 'steward-1', name: 'Steward' });
       expect(repo.created_at).toEqual(expect.any(String));
@@ -1784,5 +1784,69 @@ describe('review-round pins', () => {
     expect(created.created_at).toMatch(/Z$/);
     expect(created.created_at).not.toContain('+00:00');
     expect(created.updated_at).toMatch(/Z$/);
+  });
+});
+
+describe('W5.1 bundle metadata (SPEC §8.1, ADR okf-046 D3, #3288)', () => {
+  beforeEach(() => db._reset());
+
+  test('ingestBundleMetadata merges authorial keys verbatim and declares the version', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    const out = await repoService.ingestBundleMetadata(
+      repo.repo_id,
+      {
+        okf_version: '0.3',
+        title: 'Acme retail analytics',
+        description: 'Tables, metrics, and sanctioned computations.',
+        license: 'CC-BY-4.0'
+      },
+      ACTOR
+    );
+    expect(out.bundle_metadata).toEqual({
+      okf_version: '0.3',
+      title: 'Acme retail analytics',
+      description: 'Tables, metrics, and sanctioned computations.',
+      license: 'CC-BY-4.0'
+    });
+    const doc = db._stores.okf_repositories[repo.repo_id];
+    expect(doc.okf_version).toBe('0.3'); // the authorial declaration wins (D3)
+  });
+
+  test('a second import MERGES — existing authorial keys survive, new keys add (§8.1 MUST)', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    await repoService.ingestBundleMetadata(
+      repo.repo_id,
+      { title: 'Authored title', license: 'CC-BY-4.0', okf_version: '0.3' },
+      ACTOR
+    );
+    const out = await repoService.ingestBundleMetadata(
+      repo.repo_id,
+      { title: 'Different title', description: 'New description.' },
+      ACTOR
+    );
+    // the second import's title overwrites (it IS the newer authorial value);
+    // the first import's license survives (absent keys never clobber)
+    expect(out.bundle_metadata).toEqual({
+      okf_version: '0.3',
+      title: 'Different title',
+      license: 'CC-BY-4.0',
+      description: 'New description.'
+    });
+  });
+
+  test('a bundle that declares NO okf_version never touches the repo declaration', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    const out = await repoService.ingestBundleMetadata(repo.repo_id, { title: 'T' }, ACTOR);
+    expect(out.bundle_metadata).toEqual({ title: 'T' });
+    const doc = db._stores.okf_repositories[repo.repo_id];
+    expect(doc.okf_version).toBe('0.3'); // unchanged (absent = treat as ≤0.2 per §12.1, D3)
+  });
+
+  test('a garbage okf_version string is stored verbatim as DECLARED but never parsed — §12: best-effort', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    const out = await repoService.ingestBundleMetadata(repo.repo_id, { okf_version: 'banana' }, ACTOR);
+    expect(out.bundle_metadata.okf_version).toBe('banana');
+    // the DECLARED column takes it too — consumers gate on versionAllowsRootRetry, which reads unknown as no-fallback
+    expect(db._stores.okf_repositories[repo.repo_id].okf_version).toBe('banana');
   });
 });

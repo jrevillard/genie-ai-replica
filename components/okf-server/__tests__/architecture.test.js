@@ -66,7 +66,7 @@ const KNOWN_ADAPTER_PACKAGES = {
   'adapters/csv': ['shared-lib', 'xlsx'],
   'adapters/doc-repo': [],
   'adapters/documents': ['mammoth', 'pdf-parse', 'turndown'],
-  'adapters/frontmatter': ['gray-matter'],
+  'adapters/frontmatter': ['gray-matter', 'js-yaml'],
   'adapters/http': ['shared-lib'],
   'adapters/markdown': ['markdown-it'],
   'adapters/pii': ['axios', 'shared-lib'],

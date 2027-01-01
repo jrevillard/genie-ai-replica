@@ -20,6 +20,8 @@
 // the meter and the logger are the shim wiring.
 
 const { assertPort } = require('../port-check');
+const { parseTimestamp } = require('../timestamps');
+const { dirnamePosix, normalizeBundlePath } = require('../repository/path-resolution');
 
 const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 
@@ -63,6 +65,13 @@ function contentChangedSince(existing, newer) {
   const fmChanged = conformanceFm(existing.frontmatter) !== conformanceFm(newer.frontmatter);
   return hashChanged || fmChanged;
 }
+
+// W3.2 (#3288): the SETTLED index statuses — a row here is terminal by
+// conformance verdict, so an unchanged-content update must not un-settle it
+// (applyUpdate's upsert-family guard), and a conformance-relevant CHANGE
+// lifts it (patchConceptMeta's editor-path grant). 'failed' is deliberately
+// absent: it wants the retry on re-ingest.
+const SETTLED_INDEX_STATUSES = new Set(['indexed', 'rejected', 'skipped']);
 
 /** True iff the parsed input carries no concept payload (no frontmatter AND
  * no body) — a partial persist (e.g. conformance issues), not a re-ingest. */
@@ -226,6 +235,15 @@ function createConceptMetaService(deps) {
       repo_id,
       concept_id: p.concept_id,
       path,
+      // W4.1 (§6, ADR okf-046 D1): the containing directory — the §6 anchor
+      // for relative path fields and links. The INTAKE carries the real one
+      // (the zip entry's folder / the authorial path's dirname), because the
+      // stored `path` flattens to a basename before this line runs; a caller
+      // without one (editor create) falls back to the path's own dirname,
+      // which is '' for the flat rows every existing repository stores.
+      // Additive: older rows simply lack it, and the basename fallback keeps
+      // them resolving unchanged.
+      dir: typeof p.dir === 'string' ? normalizeBundlePath(p.dir).join('/') : dirnamePosix(path),
       // Born-right (David, 2026-08-31): the enqueueing ingest passes the repo's
       // CURRENT versioned graph name so the worker drains into the SAME graph
       // dataprep writes. The OKF_{repo_id} default is the legacy anchor only.
@@ -257,6 +275,8 @@ function createConceptMetaService(deps) {
       index_status: 'parsed', // orchestrator/worker transitions to indexed|failed (2.9.1/2.9.4)
       trust_tier: p.trust_tier || 'unverified',
       stale_after: staleAfter,
+      stale_after_instant: p.stale_after_instant ?? null, // W2.3: ms instant; null = never fresh (legacy rows have no column at all)
+      superseded_by: typeof p.superseded_by === 'string' && p.superseded_by ? p.superseded_by : null, // W5.3: the RESOLVED replacing concept (§5.4); null = none/unresolved
       verified: p.verified ?? null,
       sources: Array.isArray(p.sources) ? p.sources : [],
       pii_state: 'unknown', // superseded on scan (2.8 pii-service); never downgraded on update
@@ -313,14 +333,12 @@ function createConceptMetaService(deps) {
       if (existing.last_good_index_at != null && patch.last_good_index_at == null) {
         delete patch.last_good_index_at;
       }
-      if (existing.index_status === 'indexed' && patch.index_status === 'parsed' && !contentChanged) {
-        delete patch.index_status;
-      }
-      // Story 4.8-amend (2026-08-19): a REJECTED concept (hard conformance error)
-      // must not be silently un-rejected back to 'parsed' by a re-ingest of the
-      // SAME content — the steward fixes the frontmatter first, then the next
-      // ingest re-validates. Fixed content (hash changed) re-enters validation.
-      if (existing.index_status === 'rejected' && patch.index_status === 'parsed' && !contentChanged) {
+      // Story 4.8-amend (2026-08-19), widened (W3.2 #3288): a row in a SETTLED
+      // status must not be silently un-settled back to 'parsed' by a re-ingest
+      // of the SAME content — the steward fixes the frontmatter first, then the
+      // next content-changing ingest re-validates. ('failed' is deliberately
+      // NOT settled: it wants the retry on re-ingest.)
+      if (SETTLED_INDEX_STATUSES.has(existing.index_status) && patch.index_status === 'parsed' && !contentChanged) {
         delete patch.index_status;
       }
       // THE claim-stamp reset lives HERE, in the ONE update path that computes
@@ -849,6 +867,8 @@ function createConceptMetaService(deps) {
       root_title: (metaRows.find((m) => m.concept_id === root_id) || {}).title || null,
       root_is_index: (metaRows.find((m) => m.concept_id === root_id) || {}).is_index === true,
       indexed_count: metaRows.filter((m) => m.index_status === 'indexed').length,
+      // W3.2 (#3288): skipped typeless files are curator-visible as their own count
+      skipped_count: metaRows.filter((m) => m.index_status === 'skipped').length,
       rejected_count: metaRows.filter((m) => m.index_status === 'rejected').length,
       link_count: links.length
     };
@@ -1093,6 +1113,13 @@ function createConceptMetaService(deps) {
     }
     const newHash = contentHash(parsed.body || '');
     const hashChanged = existing.content_hash && existing.content_hash !== newHash;
+    // ONE evaluation of the shared predicate (#1859): it decides BOTH the
+    // settled-row escape below AND the claim reset — hoisted so the two
+    // decisions cannot drift onto different arguments.
+    const conformanceChanged = contentChangedSince(existing, {
+      content_hash: newHash,
+      frontmatter: parsed.frontmatter || {}
+    });
     const patch = {
       frontmatter: parsed.frontmatter || {},
       body: parsed.body || '',
@@ -1100,24 +1127,49 @@ function createConceptMetaService(deps) {
       links: Array.isArray(parsed.links) ? dedupeLinksForStorage(parsed.links) : existing.links || [],
       status: parsed.status || existing.status,
       stale_after: parsed.stale_after || null,
+      stale_after_instant: parsed.stale_after_instant ?? null, // W2.3 (#3276)
+      // W5.3 (#3288): the resolved supersede column travels the patch the
+      // same way verified does — the parse this patch receives (the editor
+      // re-parse) carries no bundle inventory, so an absent resolution keeps
+      // the stored value; the next import re-resolves against the bundle.
+      superseded_by:
+        typeof parsed.superseded_by === 'string' && parsed.superseded_by
+          ? parsed.superseded_by
+          : existing.superseded_by || null,
       trust_tier: parsed.trust_tier || existing.trust_tier,
+      // F1 (#3288, W2.1): the tier's first-class input travels WITH the
+      // recomputed tier — the patch already replaces the frontmatter
+      // wholesale, so leaving the stored verified column behind made the
+      // tier and its evidence disagree. No stored-fallback branch: both
+      // production callers pass a parseConcept output, which ALWAYS carries
+      // the normalized families and a derived tier (mirrors the create-path
+      // `p.verified ?? null`).
+      verified: parsed.verified ?? null,
       content_hash: newHash,
       // Hash change → reset to 'parsed' so the worker re-indexes. Otherwise
       // leave index_status alone — preserving 'indexed' when only frontmatter
-      // (e.g. labels) changed avoids re-embedding unnecessarily.
-      index_status: hashChanged ? 'parsed' : existing.index_status,
+      // (e.g. labels) changed avoids re-embedding unnecessarily. W3.2
+      // (#3288) amendment: a SKIPPED/REJECTED row escapes its terminal state
+      // on a conformance-relevant FRONTMATTER change too (Autocorrect's
+      // type→topic or a Studio edit) — the 2026-09-01 applyUpdate rationale:
+      // the conformance gate reads frontmatter, so the fix is often
+      // frontmatter-only and a body-hash key stranded the row forever. A
+      // title-only patch on a live row still never forces a re-embed.
+      index_status:
+        hashChanged || (SETTLED_INDEX_STATUSES.has(existing.index_status) && conformanceChanged)
+          ? 'parsed'
+          : existing.index_status,
       // REVIEW FIX #9 (#1020), widened to the canonical five-field reset
       // (2026-11-14): a stale park OR claim OR spent attempt budget belongs to
       // the OLD drain cycle — the reaper keys on ingest_attempts >= 8, so a
       // hash-changing edit that left the budget spent would dead-letter content
       // that was never tried in its new form. See DRAIN_CLAIM_RESET.
       // #1859: keyed on the ONE shared predicate — a conformance-frontmatter
-      // (title/type) change counts too, matching applyUpdate. index_status
-      // above stays keyed on hashChanged alone: a title-only patch must not
-      // force a re-embed.
-      ...(contentChangedSince(existing, { content_hash: newHash, frontmatter: parsed.frontmatter || {} })
-        ? DRAIN_CLAIM_RESET
-        : {}),
+      // (title/type) change counts too, matching applyUpdate. ONE evaluation
+      // drives BOTH the escape above and this reset: the arguments must stay
+      // identical, or a frontmatter-only fix lifts the row WITHOUT a fresh
+      // drain budget.
+      ...(conformanceChanged ? DRAIN_CLAIM_RESET : {}),
       updated_at: nowIso()
     };
 
@@ -1326,23 +1378,32 @@ function createConceptMetaService(deps) {
       }
     }
 
-    // 5. stale_after — normalize any PARSEABLE date to the spec'd YYYY-MM-DD
-    // (#1037): bundles commonly carry full ISO timestamps or YAML Date objects,
-    // which import-time parsing tolerates but patch-time conformance (seeing
-    // the raw frontmatter string) flags as UNPARSEABLE_STALE_AFTER — the one
-    // issue class this panel could never fix. FORMAT-level rule only: any
-    // parseable date normalizes, an unparseable value is CLEARED (the RFC
-    // 7386 null patch deletes the key) with a visible warning. Nothing here
-    // is specific to any bundle's content.
+    // 5. stale_after — conforming forms stay VERBATIM (ADR okf-046 W2.3,
+    // #3276: SPEC v0.3 §5 accepts date-only AND date-time-with-offset, so
+    // neither is "wrong" anymore — the authorial precision is preserved).
+    // Anything else normalizes when parseable (#1037: bundles carry full ISO
+    // timestamps or YAML Date objects, which import-time parsing tolerates
+    // but patch-time conformance flags — the one issue class this panel
+    // could never fix): a Date artifact or an offset-less date-time
+    // normalizes to the YYYY-MM-DD legacy form; an unparseable value is
+    // CLEARED (the RFC 7386 null patch deletes the key) with a visible
+    // warning. FORMAT-level rule only; nothing is content-specific.
     if (fm.stale_after !== undefined && fm.stale_after !== null && fm.stale_after !== '') {
-      const isSpecForm = typeof fm.stale_after === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fm.stale_after.trim());
+      // ONE grammar (ADR okf-046 W2.3): classification and remedy both ride
+      // parseTimestamp — the no-offset result carries the calendar-validated
+      // datePart, so the remedy never re-parses with a second parser (a
+      // second grammar classified and healed different value sets).
+      // A Date instance is the js-yaml 1.1 coercion ARTIFACT, never an
+      // authorial choice — it still normalizes to date-only below even
+      // though the helper accepts it as a valid datetime.
+      const sp = parseTimestamp(fm.stale_after);
+      const isSpecForm = !(fm.stale_after instanceof Date) && sp.ok;
       if (!isSpecForm) {
         let normalized = null;
         if (fm.stale_after instanceof Date) {
           normalized = DateTime.fromJSDate(fm.stale_after).toUTC().toISODate();
-        } else {
-          const dt = DateTime.fromISO(String(fm.stale_after).trim());
-          if (dt.isValid) normalized = dt.toUTC().toISODate();
+        } else if (sp.reason === 'no-offset' && sp.datePart) {
+          normalized = sp.datePart;
         }
         if (normalized) {
           changes.push({

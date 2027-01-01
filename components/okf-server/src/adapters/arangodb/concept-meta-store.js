@@ -16,6 +16,7 @@
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 const { isArangoNotFound } = require('./absence');
+const { NOT_SKIPPED_ROW } = require('../../domain/eligible-row');
 
 function createConceptMetaStore({ getDb, aql }) {
   async function findConceptDoc(repoId, conceptId) {
@@ -52,6 +53,11 @@ function createConceptMetaStore({ getDb, aql }) {
     const rows = await (
       await db.query(
         `FOR m IN okf_concepts_meta FILTER m.repo_id == @rid
+         // W3.2 (#3288): a SKIPPED row (typeless file) is not a concept — the
+         // redrain reset must never flip it to 'parsed', or the worker would
+         // chunk a non-concept on the next publish/retract cycle. The clause
+         // is the domain's ONE skip-exclusion spelling (eligible-row.js).
+         FILTER ${NOT_SKIPPED_ROW}
          UPDATE m WITH {
            index_status: 'parsed',
            graph_name: @gname != null ? @gname : m.graph_name,
@@ -110,7 +116,7 @@ function createConceptMetaStore({ getDb, aql }) {
   }
 
   const SORT = `SORT (m.index_status == 'failed' ? 0 : (m.index_status == 'parsed' ? 1 : 2)), m.title`;
-  const KEEP = `RETURN KEEP(m, ["repo_id", "concept_id", "path", "title", "type", "labels", "tags", "summary",
+  const KEEP = `RETURN KEEP(m, ["repo_id", "concept_id", "path", "dir", "superseded_by", "title", "type", "labels", "tags", "summary",
          "is_index", "index_status", "content_hash", "trust_tier", "sources", "chunk_count",
          "lifecycle_status", "pii_state", "pii_hits_summary", "pii_scanned_at",
          "conformance_issues", "created_at", "updated_at",

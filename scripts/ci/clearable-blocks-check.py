@@ -122,6 +122,7 @@ EXEMPT = {
     "gateway-helm.config.envoyGateway": "same vendored unguarded deref (.Values.config.envoyGateway.provider.kubernetes) — see gateway-helm.config",
 }
 
+
 def fixture_flags(chart_path, name):
     """The shared CI render fixture, resolved next to the chart."""
     ci_dir = os.path.join(os.path.dirname(os.path.abspath(chart_path)), "ci")
@@ -282,7 +283,11 @@ def env_rows(docs):
         for container in containers:
             for entry in container.get("env") or []:
                 if "value" in entry:
-                    key = (workload, container.get("name", "<unnamed>"), entry.get("name"))
+                    key = (
+                        workload,
+                        container.get("name", "<unnamed>"),
+                        entry.get("name"),
+                    )
                     rows[key] = entry["value"]
     return rows
 
@@ -369,7 +374,10 @@ def main():
     for label, flags in surfaces(chart_path):
         base_rc, base_err, base_docs, base_text = render(chart_path, flags)
         if base_rc != 0:
-            print("FAIL: the baseline render of the %s failed:\n%s" % (label, base_err[:800]))
+            print(
+                "FAIL: the baseline render of the %s failed:\n%s"
+                % (label, base_err[:800])
+            )
             return 1
         base_rows = env_rows(base_docs)
         base_names = object_names(base_docs)
@@ -383,7 +391,11 @@ def main():
                     emptied.append(
                         "  [%s] %s: the render carries the template engine's debug "
                         "output %r — a cleared block reached a value as nil"
-                        % (label, block, text[max(0, garbage.start() - 40):garbage.start() + 20])
+                        % (
+                            label,
+                            block,
+                            text[max(0, garbage.start() - 40) : garbage.start() + 20],
+                        )
                     )
                 cleared_rows = env_rows(docs)
                 dropped = []
@@ -447,7 +459,9 @@ def main():
                     if workload not in vanished_names
                 }
                 for workload in sorted(surviving_workloads):
-                    rows = [(key, value) for key, value in dropped if key[0] == workload]
+                    rows = [
+                        (key, value) for key, value in dropped if key[0] == workload
+                    ]
                     if not owns_drop(block, rows, vanished_names):
                         orphans.append(
                             "  [%s] %s: the block removed %d env row(s) from %s, "
@@ -488,13 +502,17 @@ def main():
         for failure in nameless:
             print(failure)
     if emptied:
-        print("a cleared block must not EMPTY a value the pods read, nor render "
-              "the template engine's debug output:")
+        print(
+            "a cleared block must not EMPTY a value the pods read, nor render "
+            "the template engine's debug output:"
+        )
         for row in emptied:
             print(row)
     if orphans:
-        print("a cleared block must not remove an env row from a workload it does "
-              "not configure:")
+        print(
+            "a cleared block must not remove an env row from a workload it does "
+            "not configure:"
+        )
         for row in orphans:
             print(row)
     if crashes or nameless or emptied or orphans:

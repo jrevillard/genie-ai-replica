@@ -24,6 +24,15 @@
 // MELT-instrumented (withSpan + shared logger + okf_parse_operations_total counter).
 'use strict';
 
+const { parseTimestamp } = require('../timestamps');
+const {
+  classifyPathValue,
+  resolvePathField,
+  versionAllowsRootRetry,
+  dirnamePosix,
+  conceptIdFromPath
+} = require('./path-resolution');
+
 class ParseError extends Error {
   constructor(code, message, status) {
     super(message);
@@ -33,49 +42,54 @@ class ParseError extends Error {
 }
 
 /**
- * Derive trust_tier from the `verified` list (ADR-okf-017 §3).
- *   unverified      — no/empty verified
- *   machine-confirmed — all `by` actors are non-`human:`
- *   human-reviewed    — any `by` actor starts with `human:`
- * Defensive: a bare-object `verified` is normalized to an array; an entry
- * missing `by` is treated as non-`human:` so it can't falsely promote.
+ * Derive trust_tier from the `verified` list (ADR-okf-017 §3 + ADR okf-046
+ * W2.1, SPEC v0.3 §5.3 — the CURRENCY rule, #3288).
+ *   unverified          — no CURRENT event
+ *   machine-confirmed   — current events, none `human:`
+ *   human-reviewed      — some current event's `by` starts with `human:`
+ * An event is CURRENT only when BOTH `by` and `at` are present and `at`
+ * parses to an instant (the ONE shared parser: offset-less and unparseable
+ * forms are never current) that is >= `generated.at` — same-instant counts.
+ * `generated` absent (or its `at` unparseable) means every present event is
+ * current — the spec's own wording, recorded deliberately: trust_tier is
+ * advisory display with zero enforcement consumers and the author controls
+ * both comparison sides, so strictness here adds no security, only a
+ * silent demotion of legacy bundles. There is NO now-relative bound in the
+ * spec (a future-dated event stays current; recorded). Compared as
+ * instantMs, never as strings. Tier can only go DOWN versus v0.2 behavior
+ * (stale/junk events stop counting) — D4: derive-time only, no recalc job.
+ * TWO recorded adjudications (review round, #3288), both amended by W5.2:
+ * - QUOTING ASYMMETRY, deliberate — RETIRED by the W5.2 engine: under the
+ *   YAML 1.2 core front-matter engine (SPEC §4) NO timestamp coerces to a
+ *   Date anymore; quoted and unquoted offset-less forms both stay strings
+ *   and both are never current (the W2.3 rule, now uniform). The strict
+ *   form the D6 invariant once forbade is what §5 itself declares: an
+ *   offset-less date-time is INVALID in v0.3, and treating it as
+ *   never-current is the spec's own consumer rule. Legacy rows keep their
+ *   stored tiers (D4: derive-time only — no value moves until its concept
+ *   is next written), and the W5.2 corpus audit names every offset-less
+ *   value a re-import would demote BEFORE the operator re-imports.
+ * - A DATE-ONLY at anchors at 00:00 UTC (SPEC §5), so a same-day
+ *   verification loses to a later-same-day generated.at. Spec anchoring,
+ *   recorded — not worth a date-component comparison on an advisory field.
+ * Defensive: a bare-object `verified` is normalized to an array; Date
+ * instances (the pre-W5.2 artifacts, still sitting in stored rows) parse.
  */
-function deriveTrustTier(verified) {
+function deriveTrustTier(verified, generated) {
   const list = Array.isArray(verified) ? verified : verified ? [verified] : [];
   if (list.length === 0) return 'unverified';
-  const anyHuman = list.some((entry) => String((entry && entry.by) || '').startsWith('human:'));
+  // parseTimestamp answers ok:false for absent/unparseable/non-string values
+  // itself — no caller-side null-guards (the shared parser's own contract).
+  const gp = generated ? parseTimestamp(generated.at) : { ok: false };
+  const generatedInstant = gp.ok ? gp.instantMs : null;
+  const current = list.filter((entry) => {
+    if (!entry || typeof entry.by !== 'string' || !entry.by) return false;
+    const ep = parseTimestamp(entry.at);
+    return ep.ok && (generatedInstant === null || ep.instantMs >= generatedInstant);
+  });
+  if (current.length === 0) return 'unverified';
+  const anyHuman = current.some((entry) => entry.by.startsWith('human:'));
   return anyHuman ? 'human-reviewed' : 'machine-confirmed';
-}
-
-/**
- * Normalize a concept path / link target to a concept_id: POSIX separators,
- * strip leading `/` and `./`, strip the `.md` suffix (PRD glossary).
- */
-function conceptIdFromPath(p) {
-  if (!p) return undefined;
-  let s = String(p).replace(/\\/g, '/'); // force POSIX
-  // strip leading slashes and ./ segments (loop to handle combinations like .//foo)
-  let changed = true;
-  while (changed) {
-    changed = false;
-    if (s.startsWith('/')) {
-      s = s.replace(/^\/+/, '');
-      changed = true;
-    }
-    if (s.startsWith('./')) {
-      s = s.slice(2);
-      changed = true;
-    }
-  }
-  if (s.toLowerCase().endsWith('.md')) s = s.slice(0, -3);
-  // Concept ids are BASENAMES (zip intake strips folder prefixes — 2026-08-30):
-  // a link target like "concepts/service-directory.md" or "kenya-okf/index.md"
-  // must resolve to "service-directory" / "index", or the author link points
-  // at a concept id that does not exist (live-caught: the Kenya Government
-  // Services index's links carried a concepts/ prefix and its graph edges
-  // dead-ended). Folder structure in a link target is presentation.
-  s = s.split('/').pop() || s;
-  return s || undefined;
 }
 
 /**
@@ -104,15 +118,34 @@ function extractCitationsFromBody(body) {
  * Wiki-style body links (David's link-resolution spec, 2026-09-05):
  * `[[entities/google_services.md|Google Inc.]]` → { to_concept_id, label }.
  * Used BOTH for body text and for frontmatter relation strings.
+ * W4.1: the fragment form resolves too (`[[other.md#intro]]` → `other`) and
+ * the §6 gate applies — an absolute URL in a wiki-link mints NO edge.
  */
 function extractWikiLinks(text) {
   const out = [];
-  const re = /\[\[([^\]|]+?\.md)(?:\|([^\]]*))?\]\]/g;
+  const re = /\[\[([^\]|]+?\.md(?:#[^\]|]*)?)(?:\|([^\]]*))?\]\]/g;
   let m;
   while ((m = re.exec(String(text || ''))) !== null) {
-    out.push({ to_concept_id: conceptIdFromPath(m[1]), label: (m[2] || '').trim() });
+    const cid = conceptIdFromReference(m[1]);
+    if (cid) out.push({ to_concept_id: cid, label: (m[2] || '').trim() });
   }
   return out;
+}
+
+/**
+ * W4.1 (§6): the ONE reference→concept-id gate, consumed by all THREE link
+ * sources (body hyperlinks, frontmatter links[], wiki-links/relations) so
+ * the §6 rules cannot drift per source. External values (absolute URLs,
+ * protocol-relative) mint no edge; in-bundle targets resolve from their RAW
+ * fragment-stripped form — links deliberately do NOT percent-decode: a
+ * stored id is verbatim data (D6), and a legacy bundle whose file is
+ * literally named `Report%201.md` must keep its resolving edge on re-parse.
+ * The decode belongs to the path-FIELD candidates (resolvePathField).
+ */
+function conceptIdFromReference(value) {
+  const c = classifyPathValue(value);
+  if (c.kind !== 'in-bundle' || !c.rawTarget.toLowerCase().endsWith('.md')) return null;
+  return conceptIdFromPath(c.rawTarget) || null;
 }
 
 function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp }) {
@@ -140,8 +173,9 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
     for (const fl of fmLinks) {
       if (!fl) continue;
       const target = typeof fl === 'string' ? fl : fl.target || (fl.to_concept_id ? fl.to_concept_id + '.md' : null);
-      if (typeof target !== 'string' || !target.toLowerCase().endsWith('.md')) continue;
-      const cid = conceptIdFromPath(target);
+      if (typeof target !== 'string') continue;
+      // W4.1 (§6): the ONE gate — see conceptIdFromReference (raw ids, D6).
+      const cid = conceptIdFromReference(target);
       if (cid && cid !== ownId)
         links.push({ to_concept_id: cid, label: (typeof fl === 'object' && (fl.label || fl.anchor)) || '' });
     }
@@ -201,8 +235,13 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
         const t = toks[i];
         if (t.type === 'link_open') {
           const href = getHref(t);
-          if (href && href.toLowerCase().endsWith('.md')) {
-            push(conceptIdFromPath(href), collectLabel(toks, i + 1));
+          // W4.1 (§6): the ONE gate — see conceptIdFromReference. The cheap
+          // `.md` prefilter runs FIRST (most real hrefs are anchors and
+          // external pages; a qualifying target must contain .md before any
+          // fragment), so classify never runs on a value it would discard.
+          if (href && href.toLowerCase().includes('.md')) {
+            const cid = conceptIdFromReference(href);
+            if (cid && cid !== ownId) push(cid, collectLabel(toks, i + 1));
           }
         }
         if (t.children && t.children.length) walk(t.children);
@@ -217,6 +256,21 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
   // spec'd string forms (ISO-8601 for generated/verified, YYYY-MM-DD for stale_after).
   const toIso = (v) => (v instanceof Date ? DateTime.fromJSDate(v).toUTC().toISO() : v);
   const toDateOnly = (v) => (v instanceof Date ? DateTime.fromJSDate(v).toUTC().toISODate() : v);
+
+  // ADR okf-046 W2.3 (#3276): the ONE timestamp parser (SPEC v0.3 §5).
+  // stale_after keeps the authorial string VERBATIM when it is a valid
+  // form (date-only OR date-time-with-offset) and gains stale_after_instant
+  // (ms, date-only = start of day UTC). The invalid forms (offset-less
+  // date-time, unparseable) keep the verbatim value but carry a NULL
+  // instant — downstream rules treat a null instant as never fresh.
+  // Backward compat: Date instances still normalize to date-only (the
+  // js-yaml 1.1 coercion artifact), strings pass through as before.
+  const staleAfterOf = (v) => {
+    if (v == null) return { stale_after: null, stale_after_instant: null };
+    const value = v instanceof Date ? toDateOnly(v) : v;
+    const p = parseTimestamp(value);
+    return { stale_after: value, stale_after_instant: p.ok ? p.instantMs : null };
+  };
 
   /**
    * Normalize frontmatter into the v0.2 families with legacy fallbacks.
@@ -250,13 +304,15 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
     }
     if (sources !== undefined && !Array.isArray(sources)) sources = [sources];
 
+    const stale = staleAfterOf(fm.stale_after);
+
     return {
       generated,
       verified,
       status: fm.status,
-      stale_after: toDateOnly(fm.stale_after),
+      ...stale,
       sources,
-      trust_tier: deriveTrustTier(verified)
+      trust_tier: deriveTrustTier(verified, generated)
     };
   }
 
@@ -266,7 +322,7 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
    * @param {object} ctx - { repo_id, path, bundle_version }
    * @returns {Promise<object>} parsed concept: { concept_id, repo_id, path,
    *   bundle_version, frontmatter, body, generated, verified, trust_tier, status,
-   *   stale_after, sources, links }
+   *   stale_after, stale_after_instant, sources, links }
    */
   async function parseConcept(markdown, ctx = {}) {
     return withSpan('okf.parse.concept', async (span) => {
@@ -321,6 +377,7 @@ function createOkfParser({ md, safeMatter, DateTime, withSpan, logger, recordOp 
         trust_tier: families.trust_tier,
         status: families.status,
         stale_after: families.stale_after,
+        stale_after_instant: families.stale_after_instant,
         sources: families.sources,
         links
       };
@@ -335,5 +392,12 @@ module.exports = {
   deriveTrustTier,
   conceptIdFromPath,
   extractCitationsFromBody,
-  extractWikiLinks
+  extractWikiLinks,
+  // W4.1 (§6): the path-resolution helper surface rides the parser module so
+  // the composition shim re-exports one authority (the domain module stays
+  // the owner; these are the same objects).
+  resolvePathField,
+  classifyPathValue,
+  versionAllowsRootRetry,
+  dirnamePosix
 };

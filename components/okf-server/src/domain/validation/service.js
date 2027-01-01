@@ -10,7 +10,8 @@
  *
  *   conformance   — the per-concept frontmatter issues conformance-service
  *                   already persists on the meta row (MISSING_TYPE,
- *                   BAD_ACTOR_PREFIX, ...), mapped to severity + remedy.
+ *                   MALFORMED_ACTOR, legacy BAD_ACTOR_PREFIX, ...), mapped to
+ *                   severity + remedy.
  *   orphan        — zero links out AND zero links in on the AUTHOR graph
  *                   (okf_concepts_meta.links[] — the markdown-link projection,
  *                   the same graph the editor renders). A real-content orphan
@@ -47,11 +48,25 @@ const { PORT_MEMBERS } = require('../../ports/validation-store');
 
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
-/** Blocker codes (conformance-service vocabulary) — everything else warns. */
+/**
+ * Blocker codes (conformance-service vocabulary) — the LEGACY backstop for
+ * rows persisted before the issue carried a severity field. Since W2.2
+ * (#3288) the persisted `severity` is authoritative: conformance derives it
+ * from HARD_ERROR_CODES (+ the per-instance MALFORMED_ACTOR rule), so the
+ * mapper reads severity first and only these two retired-vocabulary codes
+ * force a blocker when severity is absent. BAD_ACTOR_PREFIX stays listed:
+ * pre-upgrade rows still carry it as a stored 'error' verdict, and a
+ * persisted verdict keeps blocking until the concept is re-validated.
+ */
 const BLOCKER_CODES = new Set(['MISSING_TYPE', 'BAD_ACTOR_PREFIX']);
+
+/** The W2.2 actor codes — Autocorrect cannot fix an actor, the remedy is a manual frontmatter edit. */
+const ACTOR_CODES = new Set(['MALFORMED_ACTOR', 'BAD_ACTOR_PREFIX']);
 
 const REMEDIES = {
   conformance: 'Run Autocorrect (Step 8) — it fixes frontmatter issues automatically — or edit the page in the editor.',
+  actor:
+    'Edit the page in the editor: give generated.by / every verified[].by an actor scheme (":" — e.g. "human:alice", "team:data") or the id/version form ("/" — e.g. "reference_agent/gemini-2.5-pro"). Autocorrect cannot fix an actor.',
   orphan: 'Accept link suggestions for this page, or add links to related pages in the editor.',
   near_duplicate: 'Keep one copy and delete the others, or rewrite them so each carries distinct content.',
   citation:
@@ -286,12 +301,16 @@ function createValidation({ repositoryService, ingestService, conceptMeta, store
         const code = (iss && (iss.code || iss.rule)) || 'CONFORMANCE';
         issues.push({
           type: 'conformance',
-          severity: BLOCKER_CODES.has(code) ? 'blocker' : 'warning',
+          // W2.2 (#3288): the persisted severity is authoritative (the W2.2
+          // MALFORMED_ACTOR code carries BOTH severities — an integrity
+          // error blocks, the vocabulary residual warns) — the code list
+          // below is only the legacy backstop for rows predating severity.
+          severity: (iss && iss.severity === 'error') || BLOCKER_CODES.has(code) ? 'blocker' : 'warning',
           concept_id: norm(r.concept_id),
           title: titleOf(r),
           code,
           message: (iss && (iss.message || iss.detail)) || code,
-          remedy: REMEDIES.conformance
+          remedy: ACTOR_CODES.has(code) ? REMEDIES.actor : REMEDIES.conformance
         });
       }
     }

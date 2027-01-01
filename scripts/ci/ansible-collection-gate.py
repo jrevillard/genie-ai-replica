@@ -33,11 +33,10 @@ import subprocess
 import time
 
 import yaml
-from packaging.specifiers import SpecifierSet
-from packaging.version import Version
-
 from ansible.constants import COLLECTIONS_PATHS
 from ansible.release import __version__ as ANSIBLE_VERSION
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 # The gate's inputs are the job's fixed contracts: the two manifests,
 # the fallback's own collections path, and the pointer file the
@@ -52,6 +51,7 @@ FALLBACK_PATH = pathlib.Path("deploy/ansible/requirements-git.yml")
 # what the manifest's install left behind.
 FALLBACK_ROOT = pathlib.Path("/tmp/fallback-collections")
 COLLECTIONS_MANIFEST_PATH = pathlib.Path("/tmp/collections-manifest")
+
 
 def run_with_retry(cmd, retry_timeout_expired, **run_kwargs):
     """Run `cmd`, retrying ONCE on a transport failure (#3281).
@@ -94,12 +94,14 @@ def run_with_retry(cmd, retry_timeout_expired, **run_kwargs):
     # failure the caller's own handler renders.
     return subprocess.run(cmd, **run_kwargs)
 
+
 def entries_of(manifest):
     """A manifest's entries: one reader for the format."""
     return {
         entry["name"]: entry
         for entry in yaml.safe_load(manifest.read_text())["collections"]
     }
+
 
 def pins_of(text):
     """The pin of a git entry is `version: <sha> # <tag>`.
@@ -123,6 +125,7 @@ def pins_of(text):
                 pin.group(2),
             )
     return pins
+
 
 def release_commit(fqcn, entry, sha, tag):
     """The commit the release tag points at, or a named failure.
@@ -169,14 +172,13 @@ def release_commit(fqcn, entry, sha, tag):
     for line in remote.splitlines():
         commit, _, ref = line.partition("\t")
         refs[ref] = commit
-    tagged = refs.get(
-        f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}")
-    )
+    tagged = refs.get(f"refs/tags/{tag}^{{}}", refs.get(f"refs/tags/{tag}"))
     assert tagged == sha, (
         f"{fqcn} is pinned at {sha} but the {tag} release commit is "
         f"{tagged} — the pin must be the commit the tag points at, "
         f"the one galaxy serves for that release"
     )
+
 
 def installed_version(base, fqcn):
     """The version an installed collection's MANIFEST.json declares.
@@ -185,9 +187,10 @@ def installed_version(base, fqcn):
     (the same convention as `root` below).
     """
     namespace, _, name = fqcn.partition(".")
-    return yaml.safe_load(
-        (base / namespace / name / "MANIFEST.json").read_text()
-    )["collection_info"]["version"]
+    return yaml.safe_load((base / namespace / name / "MANIFEST.json").read_text())[
+        "collection_info"
+    ]["version"]
+
 
 def requires_ansible_spec(base, fqcn):
     """A collection's (spec TEXT, SpecifierSet), or None.
@@ -211,9 +214,9 @@ def requires_ansible_spec(base, fqcn):
         return spec, SpecifierSet(spec)
     except Exception as exc:
         raise AssertionError(
-            f"{fqcn} declares an unreadable requires_ansible "
-            f"({spec!r}): {exc}"
+            f"{fqcn} declares an unreadable requires_ansible ({spec!r}): {exc}"
         ) from exc
+
 
 def github_reachable():
     """Can this runner reach github.com? One cheap probe.
@@ -301,9 +304,7 @@ def main():
         f"collection - the pins and the entries must name the same set"
     )
 
-    manifest = pathlib.Path(
-        COLLECTIONS_MANIFEST_PATH.read_text().strip()
-    )
+    manifest = pathlib.Path(COLLECTIONS_MANIFEST_PATH.read_text().strip())
     manifest_text = manifest.read_text()
     entries = entries_of(manifest)
     declared = set(entries)
@@ -510,8 +511,7 @@ def main():
             tag = pins[fqcn][1]
             version = installed_version(root, fqcn)
             assert version == tag, (
-                f"{fqcn} installed at version {version}, but its pin names "
-                f"{tag}"
+                f"{fqcn} installed at version {version}, but its pin names {tag}"
             )
 
         parsed = requires_ansible_spec(root, fqcn)

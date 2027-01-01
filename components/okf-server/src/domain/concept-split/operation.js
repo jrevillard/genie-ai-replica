@@ -312,6 +312,14 @@ function createConceptSplitOperation({
     const parsedParts = plan.parts.map((part, i) => ({
       concept_id: part.concept_id,
       path: part.path,
+      // W5.1 review round: the intake dir travels with the split — the stored
+      // path is the flattened basename, so buildMetaDoc's dirname fallback
+      // would persist dir="" for a foldered concept's parts (the zip's
+      // containing directory is the ORIGINAL row's knowledge, not the
+      // path's). Carried RAW — the same spelling as ingest's raw.dir carry:
+      // buildMetaDoc's typeof guard treats absent/undefined identically
+      // (writer derives from the path), so no extra key-shape guard here.
+      dir: meta.dir,
       // Frontmatter carries to every part (title lineage suffixed on 2..N);
       // sources[] carried UNCHANGED to all parts — provenance is not
       // partitioned (David, 2026-11-14). The lineage string comes from the
@@ -321,7 +329,13 @@ function createConceptSplitOperation({
       links: safeLinks(plan.bodies[i], meta.frontmatter, part.concept_id),
       sources: meta.sources,
       status: meta.lifecycle_status, // never downgrade a row's lifecycle below what it held
-      trust_tier: meta.trust_tier
+      trust_tier: meta.trust_tier,
+      // F1 class (#3288, W2.1): the tier's evidence travels WITH the carried
+      // tier — buildMetaDoc nulls `p.verified ?? null`, so omitting it here
+      // wrote a tier beside no evidence (the split's part-1 overwrite of the
+      // ORIGINAL row included). Provenance is not partitioned, same as
+      // sources[] above.
+      verified: meta.verified
     }));
     const upsertOpts = {
       graph_name: graphName, // born-right: index_status 'parsed' + the current graph, drains immediately

@@ -155,3 +155,34 @@ def test_real_engine_detects_url():
     assert r.status_code == 200
     types = r.json()["results"][0]["counts_by_type"]
     assert "URL" in types
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("en_core_web_md") is None,
+    reason="spaCy model not installed locally — CI installs it",
+)
+def test_repo_markdown_anchor_not_a_url_hit():
+    """#3292: the corpus's own relative cross-links are not online identifiers.
+
+    `./service_directory.md` matched the UrlRecognizer as domain.TLD (.md is
+    a real ccTLD), flagging every OKF cross-link as a PII occurrence and
+    pushing every linked repository behind the steward review gate. The
+    anchor shape is exempt; genuine URLs (scheme/port/userinfo) stay hits.
+    """
+    app_module.analyzer = None  # force real lazy load
+    client = TestClient(app)
+    r = client.post(
+        "/v1/pii/scan",
+        json={
+            "texts": [
+                {"id": "anchor", "text": "See [the directory](./service_directory.md) for details"},
+                {"id": "bare", "text": "See [the directory](directory.md) for details"},
+                {"id": "real", "text": "Visit https://ecitizen.go.ke/portal today"},
+            ]
+        },
+    )
+    assert r.status_code == 200
+    by_id = {res["id"]: res["counts_by_type"] for res in r.json()["results"]}
+    assert "URL" not in by_id["anchor"], by_id
+    assert "URL" not in by_id["bare"], by_id
+    assert "URL" in by_id["real"], by_id

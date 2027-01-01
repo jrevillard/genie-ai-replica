@@ -576,7 +576,8 @@ const BLOB_ORIGINS_SRC = `${PROJECT_WEB_PATH}|${LEGACY_ORIGIN}`;
 // the literal `/-/blob/` that must follow keeps the boundary —
 // `…/genie-ai-wiki/-/blob/…` is another project.
 const BLOB_LINK_PATH = new RegExp(`^.*(?:${BLOB_ORIGINS_SRC})/-/blob/[^/]+/`);
-// A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
+// A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, GitLab's
+// `#L12-34` — a range end may carry GitLab's `L` in any branch (`:12-L34`).
 // The single-line / range grammar is one fragment (PIN_RANGE_SRC): LINE_PIN and the
 // #L-anchor spellings that read from it (LABELED_BLOB_ANCHOR's capture) must not
 // drift — a grammar change lands once and every reader sees it.

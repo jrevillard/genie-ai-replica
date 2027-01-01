@@ -1189,8 +1189,7 @@ function createCrawlConversionService(deps) {
     // while the pre-flight works (#1775: a lock with no visible owner is a
     // lock nobody can explain).
     let previous = null;
-    let meta = null;
-    let sourceSize = null;
+    let sourceSize;
     try {
       previous = await store.patchConversionReturningOld(repo_id, queued, new Date().toISOString());
 
@@ -1200,6 +1199,7 @@ function createCrawlConversionService(deps) {
       // FAIL-CLOSED (#1791): a source whose metadata cannot be verified
       // cannot be checked against the other live repositories — the same
       // refusal, the same code, as the documents path.
+      let meta;
       try {
         meta = await docRepo.fetchDocMeta(file_id);
       } catch (err) {

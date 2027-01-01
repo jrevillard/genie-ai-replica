@@ -4761,6 +4761,89 @@ lint:smoke-routes:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The chart comment path-pointer gate (#3363): a chart comment that names a
+# repo path must name a path that still exists. A recurring failure class
+# with no guard: the comment names a path, the path is renamed or deleted
+# later, and the comment dangles silently - #3361 was already the second
+# instance (the "chatqna note" pointer died with the #3143 legacy-family
+# removal and dangled for months). The path FORM is greppable, so it can be
+# gated: the gate extracts the path-shaped tokens out of the chart's comment
+# lines and resolves each one on disk. The citation census is pinned so an
+# extraction that silently narrows fails loudly, and the script carries its
+# own mutation gate (a fixture whose comment names a missing path must fail
+# naming it).
+#
+# NO `changes` FILTER, deliberately: the gate's inputs are the chart's
+# comments AND the repo tree the pointers resolve against, so a rename on
+# EITHER side can dangle a pointer - and a trigger that names one file rots
+# the moment the file moves (the same trap the config:validate rules
+# document). The gate is a text scan over the chart tree with no
+# dependency, so it costs one container start and buys the whole class
+# covered in EVERY pipeline instead of a subset that rots.
+lint:chart-comment-paths:
+  image: python:3.11-slim
+  stage: lint
+  interruptible: true
+  dependencies: []
+  before_script:
+    # git builds the repo the gate reads (the tracked paths are what the
+    # repo holds), and the slim python image ships none.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+  script:
+    - python3 scripts/ci/chart-comment-path-check.py
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: on_success
+    # EVERY branch push, not only the default and release branches: the
+    # branches pushed directly (dev/el-salvador, the PRD campaign branch)
+    # carry the same chart comments.
+    - if: '$CI_COMMIT_BRANCH'
+      when: on_success
+    # A TAG pipeline carries no branch, and a release is exactly when a
+    # dangling pointer must not ship.
+    - if: '$CI_COMMIT_TAG'
+      when: on_success
+
+# The gate's own twin: the tests that prove the gate can fail. They ride
+# their own CHANGE-SCOPED lane (the repo's idiom for a gate's tests): the
+# gate itself runs in EVERY pipeline above, and the twin runs whenever the
+# gate, its tests, the chart tree they read or this file moves. The chart
+# tree is in the list because the twin's census tests read it - a chart
+# comment that moves the census must fail the twin, not the gate.
+.chart_comment_path_changes: &chart_comment_path_changes
+  [
+    "scripts/ci/chart-comment-path-check.py",
+    "scripts/ci/test_chart_comment_path_check.py",
+    "charts/**/*",
+    ".gitlab-ci.yml"
+  ]
+
+verify:chart-comment-paths:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # git builds the repo the twin's fixtures read (the tracked paths are
+    # what the repo holds), and the slim python image ships none.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+    - pip install --cache-dir .cache/pip "pytest==${PYTEST_VERSION}"
+  cache:
+    - key: verify-chart-comment-paths-pytest
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - lint-python-
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_chart_comment_path_check.py" -q
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: *chart_comment_path_changes
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH'
+      changes: *chart_comment_path_changes
+      when: on_success
+
 # --- Test jobs ---
 
 test:backend:

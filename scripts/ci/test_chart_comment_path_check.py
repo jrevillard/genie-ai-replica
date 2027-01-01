@@ -491,7 +491,7 @@ def test_a_moved_census_fails_every_count_pin():
     failures = module.census_failures(without_one)
     assert any("pointer occurrences extracted (pinned:" in f for f in failures)
 
-    dropped_file = sorted(files)[0]
+    dropped_file = min(files)
     without_file = [
         item for item in occurrences if item[1] != dropped_file
     ]

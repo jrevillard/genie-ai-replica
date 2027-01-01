@@ -173,7 +173,7 @@ EXTERNAL_REFERENCES = {
 # A Helm template comment: {{- /* ... */ -}} (the multi-line form included).
 # The body is a capture group: the delimiters are spelled ONCE, and the
 # comment's own text is the group's content.
-HELM_COMMENT_RE = re.compile(r"\{\{-?\s*/\*(.*?)\*/\s*-?\}\}", re.S)
+HELM_COMMENT_RE = re.compile(r"\{\{-?\s*/\*(.*?)\*/\s*-?\}\}", re.DOTALL)
 
 # A URL: its path-shaped tail is another host's path, never this repo's.
 URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
@@ -609,12 +609,11 @@ def census_failures(occurrences):
             "is broken or the tree moved; a vacuous pass is a false pass"
         )
         return failures
-    for pointer in EXTERNAL_REFERENCES:
+    for pointer, reason in EXTERNAL_REFERENCES.items():
         if pointer not in seen:
             failures.append(
-                f"FAIL: external reference {pointer} "
-                f"({EXTERNAL_REFERENCES[pointer]}): the row matched nothing on "
-                f"this run - delete it or re-point it"
+                f"FAIL: external reference {pointer} ({reason}): the row "
+                f"matched nothing on this run - delete it or re-point it"
             )
     for pointer in REQUIRED_POINTERS:
         if pointer not in seen:

@@ -14,6 +14,11 @@
 // The boolean second arg (`default('x', true)` — fire on empty too) is not
 // part of the captured default.
 const DEFAULT_RE = /\|\s*default\('([^']*)'(?:\s*,\s*true\s*)?\)/;
+// The empty-string-only guard form (#3359): `{{ var if var is defined and
+// var is not none and var | string != '' else 'x' }}` — a row where a
+// falsy YAML 0 is a meaningful value, so it cannot carry default(_, true).
+// The guard's else literal IS the documented default.
+const GUARD_RE = /\bis defined\b.*\belse\s+'([^']*)'/;
 // A default expression that is itself Jinja (inline conditionals etc.) —
 // parity checks skip these; presence is still enforced.
 const JINJA_EXPR_RE = /[~?]|gpu_node_host|is defined|is not/;
@@ -46,9 +51,13 @@ function parseAnsibleEnvVars(j2Text) {
       // and the parity checks must skip it exactly like the other kind.
       const isJinja = JINJA_EXPR_RE.test(m[2]);
       const dm = m[2].match(DEFAULT_RE);
+      const gm = isJinja ? m[2].match(GUARD_RE) : null;
       if (dm || isJinja) {
         entry.defaultIsJinja = entry.defaultIsJinja || isJinja;
         if (dm && entry.default === null && !isJinja) entry.default = dm[1];
+        // The guard form reports its else literal as the documented
+        // default — the parity checks compare it like a literal.
+        if (gm && entry.default === null) entry.default = gm[1];
       }
       out[m[1]] = entry;
     }

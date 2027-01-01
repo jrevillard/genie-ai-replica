@@ -40,6 +40,39 @@ describe('api-client adapter', () => {
     });
   });
 
+  it('lets the options slot carry params, over the query bag', async () => {
+    await apiClient.read('users', { locale: 'en' }, { params: { page: 2 }, silent: true });
+
+    expect(axiosInstance.get).toHaveBeenCalledWith('https://api.example.com/api/users', {
+      params: { page: 2 },
+      silent: true
+    });
+  });
+
+  it('lets the options slot carry params over the {params} form too', async () => {
+    await apiClient.read('users', { params: { a: 1 } }, { params: { b: 2 } });
+
+    expect(axiosInstance.get).toHaveBeenCalledWith('https://api.example.com/api/users', {
+      params: { b: 2 }
+    });
+  });
+
+  it('forwards a falsy options.params verbatim instead of falling to the query bag', async () => {
+    await apiClient.read('users', { locale: 'en' }, { params: '' });
+
+    expect(axiosInstance.get).toHaveBeenCalledWith('https://api.example.com/api/users', {
+      params: ''
+    });
+  });
+
+  it('falls through to the query bag when the options slot carries no params', async () => {
+    await apiClient.read('users', { locale: 'en' }, {});
+
+    expect(axiosInstance.get).toHaveBeenCalledWith('https://api.example.com/api/users', {
+      params: { locale: 'en' }
+    });
+  });
+
   it('creates a resource at the base URL', async () => {
     await apiClient.create('queries', { text: 'hi' }, { headers: { 'X-Test': '1' } });
 

@@ -8,7 +8,7 @@ owner: docs-stewards
 last_reviewed: 2026-09-19
 pins:
   - "env:1422: # KEYCLOAK_VERIFY_EMAIL=true"
-  - "docker-compose.yaml:3440: KEYCLOAK_VERIFY_EMAIL=${KEYCLOAK_VERIFY_EMAIL:-true}"
+  - "docker-compose.yaml:3434: KEYCLOAK_VERIFY_EMAIL=${KEYCLOAK_VERIFY_EMAIL:-true}"
   - "configs/keycloak/genie-realm.yaml:8: verifyEmail: $(env:KEYCLOAK_VERIFY_EMAIL)"
   - "configs/keycloak/genie-realm.yaml:18: smtpServer:"
 ---
@@ -224,7 +224,7 @@ but the backend is not — check `docker compose logs backend`.
 ### 5.2 Sign in and run a query
 
 {{< callout type="warning" >}}
-**Before first sign-in: configure SMTP or set `KEYCLOAK_VERIFY_EMAIL=false`.** The compose default `KEYCLOAK_VERIFY_EMAIL=true` (`docker-compose.yaml:3440`, documented commented-out at `env:1422`) means the bootstrap admin's first login triggers a Verify Email required action via SMTP (`configs/keycloak/genie-realm.yaml:8,18`). If `EMAIL_*` is not configured, you will be stuck on the Keycloak Verify Email screen.
+**Before first sign-in: configure SMTP or set `KEYCLOAK_VERIFY_EMAIL=false`.** The compose default `KEYCLOAK_VERIFY_EMAIL=true` (`docker-compose.yaml:3434`, documented commented-out at `env:1422`) means the bootstrap admin's first login triggers a Verify Email required action via SMTP (`configs/keycloak/genie-realm.yaml:8,18`). If `EMAIL_*` is not configured, you will be stuck on the Keycloak Verify Email screen.
 
 Three ways to avoid this:
 1. Configure real SMTP (see Step 2 secret table), OR

@@ -6695,7 +6695,14 @@ chart:parity:
     # parity-invisible since #3142 dropped the Compose row it paired
     # with, is gone from the render. Re-measured on the chart:parity
     # render: 344 compared, 0 gaps.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=344
+    # 344 → 342 (#3345, #3347): the document-repository's dead VictoriaLogs
+    # delivery is gone from BOTH surfaces (Compose dropped the block, the
+    # chart dropped the mirrored values rows) — two compared-equal pairs
+    # (VICTORIALOGS_TENANT_ID, VL_QUERY_TIMEOUT_MS) left the compared set,
+    # and the allowlist's doc-repo mayDiffer row for VICTORIALOGS_URL went
+    # stale with the same delivery. Re-measured on the chart:parity
+    # render: 342 compared, 0 gaps.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=342
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

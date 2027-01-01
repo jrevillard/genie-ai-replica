@@ -12,7 +12,7 @@ pins:
   - "components/gov-chat-backend/src/host/tracing.js:18: const SERVICE_NAME = 'backend';"
   - "deploy/ansible/templates/env.j2:716: KONG_TRACING_INSTRUMENTATIONS={{ kong_tracing_instrumentations | default('request') }}"
   - "docker-compose.yaml:377: KONG_TRACING_INSTRUMENTATIONS=${KONG_TRACING_INSTRUMENTATIONS:-request}"
-  - 'docker-compose.yaml:3800: #   - "${GRAFANA_PORT:-3002}:3000"'
+  - 'docker-compose.yaml:3794: #   - "${GRAFANA_PORT:-3002}:3000"'
 ---
 
 The observability stack has **two layers** with different defaults. VictoriaLogs
@@ -127,7 +127,7 @@ exposed) with Keycloak OIDC SSO.
 
 | Variable | Default | Required | Notes |
 |---|---|---|---|
-| `GRAFANA_PORT` | `3002` | No | Optional local-debug host port (default of `${GRAFANA_PORT:-3002}` is **commented out** in `docker-compose.yaml:3800`). Grafana is normally reached via Kong `/grafana/`. Uncomment the `ports:` block for local debugging only. |
+| `GRAFANA_PORT` | `3002` | No | Optional local-debug host port (default of `${GRAFANA_PORT:-3002}` is **commented out** in `docker-compose.yaml:3794`). Grafana is normally reached via Kong `/grafana/`. Uncomment the `ports:` block for local debugging only. |
 | `GRAFANA_ADMIN_USER` | `admin` | No | Local admin username (break-glass only — the login form is disabled by `GF_AUTH_DISABLE_LOGIN_FORM=true`). |
 | `GRAFANA_ADMIN_PASSWORD` | _(empty)_ | **Yes, when enabled** | Local admin password. |
 | `KC_GRAFANA_CLIENT_ID` | `grafana` | No | Keycloak OIDC client id for Grafana SSO. Created by `keycloak-config-cli`. |

@@ -13,7 +13,7 @@ pins:
   - "docker-compose.yaml:535: source: ./secrets/ssl"
   - "docker-compose.yaml:943: NODE_TLS_REJECT_UNAUTHORIZED=$"
   - "docker-compose.yaml:1174: NODE_TLS_REJECT_UNAUTHORIZED=$"
-  - "docker-compose.yaml:2448: NODE_TLS_REJECT_UNAUTHORIZED=$"
+  - "docker-compose.yaml:2442: NODE_TLS_REJECT_UNAUTHORIZED=$"
   - "env:1220: Default: 1 (strict, production)"
   - "env:2253: NODE_TLS_REJECT_UNAUTHORIZED=0"
 ---
@@ -278,7 +278,7 @@ If the backend logs show
 | Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to GPU node | `MODEL_SSL_SKIP_VERIFY` not set, GPU node uses self-signed | Add `MODEL_SSL_SKIP_VERIFY=1` to `.env`, redeploy (`docker compose up -d agent-service retrieval-service dataprep-arango-service`) |
 | Dataprep log: `SSL: CERTIFICATE_VERIFY_FAILED` to Keycloak specifically | `KEYCLOAK_SSL_SKIP_VERIFY` not set | Add `KEYCLOAK_SSL_SKIP_VERIFY=1` to `.env`, redeploy dataprep-arango-service only |
 | `curl: (60) SSL certificate problem: unable to get local issuer certificate` from host shell | `CURL_CA_BUNDLE` not pointed at the dev cert | Set `CURL_CA_BUNDLE=./secrets/dev-nginx.crt` (or pass `-k` for one-off) |
-| Bypass variable set in `.env` but service still validates | Compose template overrode it; check `${NODE_TLS_REJECT_UNAUTHORIZED:-1}` (default `1`) at `docker-compose.yaml:943` (backend), `docker-compose.yaml:1174` (okf-server) and `docker-compose.yaml:2448` (document-repository) | Confirm `.env` line has no surrounding quotes; redeploy |
+| Bypass variable set in `.env` but service still validates | Compose template overrode it; check `${NODE_TLS_REJECT_UNAUTHORIZED:-1}` (default `1`) at `docker-compose.yaml:943` (backend), `docker-compose.yaml:1174` (okf-server) and `docker-compose.yaml:2442` (document-repository) | Confirm `.env` line has no surrounding quotes; redeploy |
 | `MODEL_SSL_SKIP_VERIFY=1` flipped back to `0` but service still skips | The patch only re-evaluates the env var at Python startup (the `.pth` site-init hook runs once per container start). The current container's `ssl.SSLContext.wrap_socket` is still monkey-patched. | Recreate the container — `docker compose up -d <service>`. The new container's Python process re-imports `genie_ssl_patch.py`, which checks the env var (now `0`) and applies no bypass. No rebuild needed. |
 | Browser still warns even with `NODE_TLS_REJECT_UNAUTHORIZED=0` | Browser-side trust store is independent of server-side bypass | Either accept the warning via "Advanced → Proceed", or use Trust mode (`NODE_EXTRA_CA_CERTS` etc.) — bypass does **not** install the cert into the browser's trust store |
 

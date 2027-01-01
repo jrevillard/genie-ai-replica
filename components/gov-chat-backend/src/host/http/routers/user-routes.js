@@ -7,7 +7,6 @@ const { logger } = require('../../../../shared-lib');
 const { respondInternalError } = require('../internal-error');
 const { isBuiltinRole } = require('../../../domain/user/keycloak-roles');
 const keycloakProxyService = require('../../identity/keycloak-proxy-service');
-const chatHistoryService = require('../../chat/history/chat-history-service');
 const { JIT_FORWARD_FIELDS } = require('../../../domain/user/jit-fields');
 
 /**
@@ -154,26 +153,15 @@ module.exports = (userService) => {
       const userKey = req.user._key;
       logger.info(`[RESET DATA] Reset request for user ${userId}`);
 
-      const result = await userService.resetUserData(userKey);
+      // The service owns both post-commit cleanups (files, chat history —
+      // #1473) and their flags; the route stays a thin adapter.
+      const result = await userService.resetUserData(userKey, userId);
       logger.info(`[RESET DATA] User profile data reset successfully for user ${userId}`);
-
-      // The chat purge runs after the profile reset committed (#1473) — the
-      // dialog copy promises "profile data and chat history". Same
-      // warn-and-report shape as the files cleanup: a purge failure after a
-      // committed reset must not answer 500, it surfaces through the flag.
-      let chatDeletionFailed = false;
-      try {
-        await chatHistoryService.purgeChatData(userKey, userId);
-      } catch (chatError) {
-        chatDeletionFailed = true;
-        logger.warn(`[RESET DATA] Chat history purge failed after reset for user ${userId}: ${chatError.message}`);
-      }
 
       res.json({
         success: true,
         message: 'User profile data has been reset successfully',
-        ...result,
-        chatDeletionFailed
+        ...result
       });
     } catch (error) {
       // Typed AppErrors carry their own status and a client-facing message;

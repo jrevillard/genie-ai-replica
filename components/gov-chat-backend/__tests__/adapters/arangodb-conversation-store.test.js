@@ -1292,11 +1292,11 @@ describe('adapters/arangodb conversation-store', () => {
     db.query.mockImplementation((template) => {
       // Every write runs while its step is active.
       expect(active).toBe(true);
-      // The read step answers the ownership sets; every removal answers one
-      // count row.
+      // The read step answers the ownership sets; the removal step answers
+      // one counts row.
       const row = template.query.includes('RETURN { convIds')
         ? { convIds: [], folderIds: [], convKeys: [], msgIds: [], queryIds: [] }
-        : 3;
+        : { conversations: 3, messages: 3, folders: 3, queries: 3, edges: 18 };
       return Promise.resolve({ next: jest.fn().mockResolvedValue(row) });
     });
 
@@ -1310,7 +1310,6 @@ describe('adapters/arangodb conversation-store', () => {
       messages: 3,
       folders: 3,
       queries: 3,
-      // six edge/reference removals × the mocked count of 3
       edges: 18
     });
     expect(trx.commit).toHaveBeenCalled();
@@ -1348,6 +1347,11 @@ describe('adapters/arangodb conversation-store', () => {
       expect(texts).toContain(fragment);
     }
 
+    // Two round trips only: the ownership-set read and ONE removal query —
+    // the transaction's write locks on ten collections are held across
+    // every round trip, so each extra step queues concurrent chat writes.
+    expect(db.query.mock.calls.length).toBe(2);
+
     // The ownership anchors are bound values, never inlined: the user edges
     // read the users/<key> id, the queries leg the caller's iss_sub.
     const readTemplate = db.query.mock.calls
@@ -1360,16 +1364,15 @@ describe('adapters/arangodb conversation-store', () => {
     // Both ownership legs filter on edge.role == 'owner' (#2441) — a shared
     // (viewer/editor) edge gives access, not ownership, so a reset must
     // never destroy a conversation or folder another user created and
-    // shared. The ownership-edge REMOVALS carry the same filter, so a
-    // removed owned document can never leave a non-owner edge dangling.
-    const ownerLegs = db.query.mock.calls
-      .map(([template]) => template.query)
-      .filter((text) => text.includes("edge.role == 'owner'"));
-    // Three templates: the read step carries BOTH id-set legs in one query,
-    // and each ownership-edge removal is its own query.
-    expect(ownerLegs.length).toBe(3);
-    expect(ownerLegs.filter((text) => text.includes('userConversations')).length).toBe(2);
-    expect(ownerLegs.filter((text) => text.includes('userFolders')).length).toBe(2);
+    // shared. FOUR occurrences: the two id-set reads in the read template
+    // and the two ownership-edge removals in the removal template — the
+    // shared predicate is the same fragment helper at all four sites.
+    const ownerOccurrences =
+      db.query.mock.calls
+        .map(([template]) => template.query)
+        .join('\n')
+        .split("edge.role == 'owner'").length - 1;
+    expect(ownerOccurrences).toBe(4);
   });
 
   it('skips the queries leg when the caller carries no iss_sub', async () => {
@@ -1380,7 +1383,7 @@ describe('adapters/arangodb conversation-store', () => {
     db.query.mockImplementation((template) => {
       const row = template.query.includes('RETURN { convIds')
         ? { convIds: [], folderIds: [], convKeys: [], msgIds: [], queryIds: [] }
-        : 0;
+        : { conversations: 0, messages: 0, folders: 0, queries: 0, edges: 0 };
       return Promise.resolve({ next: jest.fn().mockResolvedValue(row) });
     });
 

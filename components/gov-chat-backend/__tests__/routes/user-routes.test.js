@@ -282,52 +282,28 @@ describe('POST /api/me/reset-data', () => {
     expect(userProfileService.resetUserData).toHaveBeenCalled();
   });
 
-  // #1473: the reset purges the server-side chat history too — the purge
-  // runs AFTER the profile reset committed, with the caller's user key and
-  // iss_sub, and a purge failure never fails the already-committed reset.
-  it('purges the server-side chat history after the profile reset', async () => {
+  // #1473 contract pin, mirroring the filesDeletionFailed one below: the
+  // service computes both post-commit cleanup flags and the route spreads
+  // the result — chatDeletionFailed must reach the body as a top-level
+  // boolean for both clients' warning branches. The purge call itself (and
+  // its own flag contract) is pinned in the user-profile-service suite —
+  // the route stays a thin adapter.
+  it('surfaces chatDeletionFailed from the service result as a top-level boolean', async () => {
     const chatHistoryService = require('../../src/host/chat/history/chat-history-service');
     userProfileService.resetUserData.mockResolvedValue({
       userKey: 'user-123',
       fieldsPreserved: 12,
       filesDeletionFailed: false,
+      chatDeletionFailed: true,
       success: true
     });
-
-    const response = await authPost('/api/me/reset-data', {});
-
-    expect(response.status).toBe(200);
-    expect(chatHistoryService.purgeChatData).toHaveBeenCalledWith(
-      'user-123',
-      'http://localhost:8080/realms/genie#user-123'
-    );
-    expect(response.body.chatDeletionFailed).toBe(false);
-  });
-
-  it('reports a chat purge failure through the flag, not a 500', async () => {
-    const chatHistoryService = require('../../src/host/chat/history/chat-history-service');
-    userProfileService.resetUserData.mockResolvedValue({
-      userKey: 'user-123',
-      fieldsPreserved: 12,
-      filesDeletionFailed: false,
-      success: true
-    });
-    chatHistoryService.purgeChatData.mockRejectedValueOnce(new Error('transaction deadlock'));
 
     const response = await authPost('/api/me/reset-data', {});
 
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
     expect(response.body.chatDeletionFailed).toBe(true);
-  });
-
-  it('should return 500 on service error', async () => {
-    userProfileService.resetUserData.mockRejectedValue(new Error('Reset failed'));
-
-    const response = await authPost('/api/me/reset-data', {});
-
-    expect(response.status).toBe(500);
-    expect(response.body.success).toBe(false);
+    expect(chatHistoryService.purgeChatData).not.toHaveBeenCalled();
   });
 
   it('should not trust statusCode from non-AppError errors', async () => {

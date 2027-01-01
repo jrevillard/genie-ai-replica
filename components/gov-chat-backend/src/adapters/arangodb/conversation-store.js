@@ -47,6 +47,14 @@ const queryLinkTraversal = (messageRef) => aql`
       FILTER q._id == edge._from
 `;
 
+// The ONE ownership predicate of the chat purge (#1473, the #2441 rule):
+// the caller's OWNER edge. A shared (viewer/editor) edge gives access, not
+// ownership. The id-set reads and the ownership-edge removals of
+// purgeUserChatGraph MUST use this same predicate — drift would delete a
+// shared row or leave an owned document dangling. `fromRef` is an AQL
+// fragment naming the user document id (a bound value or an AQL variable).
+const ownerEdgeFrom = (fromRef) => aql`edge._from == ${fromRef} AND edge.role == 'owner'`;
+
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
  *   each call (the service may reconnect)
@@ -1267,8 +1275,8 @@ function createConversationStore({ getDb }) {
     // conversation or folder another user created and shared (the id sets
     // and the ownership-edge removals use the same filter, so no shared
     // row is removed and no owned document is left dangling). The id sets
-    // are read in the first step and bound into the removals, so a removal
-    // can never race past a set it already computed. Analytics rows are NOT
+    // are read in the first step and bound into the removal query, so the
+    // removal can never race past a set it already computed. Analytics rows are NOT
     // touched: they are derived data, and the reset contract
     // (api-contracts.md) promises chat history, not usage statistics.
     async purgeUserChatGraph({ userKey, issSub }) {
@@ -1300,8 +1308,8 @@ function createConversationStore({ getDb }) {
           const sets = await trx.step(async () => {
             const cursor = await db.query(aql`
               LET uid = ${uid}
-              LET convIds = (FOR edge IN userConversations FILTER edge._from == uid AND edge.role == 'owner' RETURN edge._to)
-              LET folderIds = (FOR edge IN userFolders FILTER edge._from == uid AND edge.role == 'owner' RETURN edge._to)
+              LET convIds = (FOR edge IN userConversations FILTER ${ownerEdgeFrom(aql`uid`)} RETURN edge._to)
+              LET folderIds = (FOR edge IN userFolders FILTER ${ownerEdgeFrom(aql`uid`)} RETURN edge._to)
               LET convKeys = (FOR c IN conversations FILTER c._id IN convIds RETURN c._key)
               LET msgIds = (FOR m IN messages FILTER m.conversationId IN convKeys RETURN m._id)
               ${queryLeg}
@@ -1310,86 +1318,39 @@ function createConversationStore({ getDb }) {
             return cursor.next();
           });
 
-          // One removal per step, each returning its own count: the server
-          // computes the count, so no JS-side summing of cursors.
-          const removeCountOf = (aqlQuery) =>
-            trx.step(async () => {
-              const cursor = await db.query(aqlQuery, {}, { batchSize: 1 });
-              return cursor.next();
-            });
+          // Step 2: ONE query carries every removal — the transaction's
+          // write locks on ten collections (including messages and
+          // conversations, the hottest chat-write collections) are held
+          // across each round trip, so eleven sequential round trips would
+          // queue every concurrent chat write behind them. Every filter
+          // reads ONLY the bound id sets of step 1 — no removal reads a
+          // collection another removal modifies — so order-independence
+          // holds inside the single query, and each id array binds exactly
+          // once.
+          const counts = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              LET removedMessages = (FOR doc IN messages FILTER doc._id IN ${sets.msgIds} REMOVE doc IN messages RETURN 1)
+              LET removedQueries = (FOR q IN queries FILTER q._id IN ${sets.queryIds} REMOVE q IN queries RETURN 1)
+              LET removedQueryMessages = (FOR edge IN queryMessages FILTER edge._to IN ${sets.msgIds} OR edge._from IN ${sets.queryIds} REMOVE edge IN queryMessages RETURN 1)
+              LET removedCategories = (FOR edge IN conversationCategories FILTER edge._from IN ${sets.convIds} REMOVE edge IN conversationCategories RETURN 1)
+              LET removedFiles = (FOR doc IN conversationFiles FILTER doc.conversationId IN ${sets.convKeys} REMOVE doc IN conversationFiles RETURN 1)
+              LET removedFolderConversations = (FOR edge IN folderConversations FILTER edge._to IN ${sets.convIds} OR edge._from IN ${sets.folderIds} REMOVE edge IN folderConversations RETURN 1)
+              LET removedUserConversations = (FOR edge IN userConversations FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userConversations RETURN 1)
+              LET removedUserFolders = (FOR edge IN userFolders FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userFolders RETURN 1)
+              LET removedConversations = (FOR c IN conversations FILTER c._id IN ${sets.convIds} REMOVE c IN conversations RETURN 1)
+              LET removedFolders = (FOR f IN folders FILTER f._id IN ${sets.folderIds} REMOVE f IN folders RETURN 1)
+              RETURN {
+                conversations: LENGTH(removedConversations),
+                messages: LENGTH(removedMessages),
+                folders: LENGTH(removedFolders),
+                queries: LENGTH(removedQueries),
+                edges: LENGTH(removedQueryMessages) + LENGTH(removedCategories) + LENGTH(removedFiles) + LENGTH(removedFolderConversations) + LENGTH(removedUserConversations) + LENGTH(removedUserFolders)
+              }
+            `);
+            return cursor.next();
+          });
 
-          const messages = await removeCountOf(aql`
-            LET removed = (FOR doc IN messages FILTER doc._id IN ${sets.msgIds} REMOVE doc IN messages RETURN 1)
-            RETURN LENGTH(removed)
-          `);
-          const queries = await removeCountOf(aql`
-            LET removed = (FOR q IN queries FILTER q._id IN ${sets.queryIds} REMOVE q IN queries RETURN 1)
-            RETURN LENGTH(removed)
-          `);
-          const queryMessages = await removeCountOf(aql`
-            LET removed = (
-              FOR edge IN queryMessages
-                FILTER edge._to IN ${sets.msgIds} OR edge._from IN ${sets.queryIds}
-                REMOVE edge IN queryMessages
-                RETURN 1
-            )
-            RETURN LENGTH(removed)
-          `);
-          const conversationCategories = await removeCountOf(aql`
-            LET removed = (
-              FOR edge IN conversationCategories
-                FILTER edge._from IN ${sets.convIds}
-                REMOVE edge IN conversationCategories
-                RETURN 1
-            )
-            RETURN LENGTH(removed)
-          `);
-          const conversationFiles = await removeCountOf(aql`
-            LET removed = (
-              FOR doc IN conversationFiles
-                FILTER doc.conversationId IN ${sets.convKeys}
-                REMOVE doc IN conversationFiles
-                RETURN 1
-            )
-            RETURN LENGTH(removed)
-          `);
-          const folderConversations = await removeCountOf(aql`
-            LET removed = (
-              FOR edge IN folderConversations
-                FILTER edge._to IN ${sets.convIds} OR edge._from IN ${sets.folderIds}
-                REMOVE edge IN folderConversations
-                RETURN 1
-            )
-            RETURN LENGTH(removed)
-          `);
-          const userConversations = await removeCountOf(
-            aql`LET removed = (FOR edge IN userConversations FILTER edge._from == ${uid} AND edge.role == 'owner' REMOVE edge IN userConversations RETURN 1) RETURN LENGTH(removed)`
-          );
-          const userFolders = await removeCountOf(
-            aql`LET removed = (FOR edge IN userFolders FILTER edge._from == ${uid} AND edge.role == 'owner' REMOVE edge IN userFolders RETURN 1) RETURN LENGTH(removed)`
-          );
-          const conversationsRemoved = await removeCountOf(aql`
-            LET removed = (FOR c IN conversations FILTER c._id IN ${sets.convIds} REMOVE c IN conversations RETURN 1)
-            RETURN LENGTH(removed)
-          `);
-          const folders = await removeCountOf(aql`
-            LET removed = (FOR f IN folders FILTER f._id IN ${sets.folderIds} REMOVE f IN folders RETURN 1)
-            RETURN LENGTH(removed)
-          `);
-
-          return {
-            conversations: conversationsRemoved,
-            messages,
-            folders,
-            queries,
-            edges:
-              queryMessages +
-              conversationCategories +
-              conversationFiles +
-              folderConversations +
-              userConversations +
-              userFolders
-          };
+          return counts;
         }
       );
     },

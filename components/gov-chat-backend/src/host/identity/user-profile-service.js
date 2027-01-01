@@ -6,6 +6,7 @@ const { assertPort } = require('../../domain/port-check');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
 const { PORT_MEMBERS: FILE_STORE_MEMBERS } = require('../../ports/file-store');
 const { PORT_MEMBERS: USER_PROFILE_STORE_MEMBERS } = require('../../ports/user-profile-store');
+const chatHistoryService = require('../chat/history/chat-history-service');
 
 // The connector shape list, ONE home: the constructor (deps optional) and
 // setConnectors (the injection point, all required) walk the same pairs.
@@ -392,11 +393,19 @@ class UserProfileService {
   }
 
   /**
-   * Reset user profile data while preserving essential account information
+   * Reset user profile data while preserving essential account information,
+   * and purge the user's server-side chat history (#1473). The two
+   * post-commit cleanups (uploaded files, chat history) live HERE, beside
+   * each other — one layer, one contract: a cleanup failure after a
+   * committed reset must not answer 500 for a reset that happened; it
+   * surfaces through the matching flag.
    * @param {string} userKey - User ID
-   * @returns {Promise<Object>} Result with preserved fields count
+   * @param {string|null} issSub - The caller's iss_sub (the chat purge's
+   *   queries-leg owner filter; the reset preserves iss_sub on the document)
+   * @returns {Promise<Object>} Result with preserved fields count and the
+   *   filesDeletionFailed / chatDeletionFailed flags
    */
-  async resetUserData(userKey) {
+  async resetUserData(userKey, issSub = null) {
     const startTime = Date.now();
     try {
       logger.info('UserProfileService.reset_user_data_start', { userKey });
@@ -444,16 +453,31 @@ class UserProfileService {
         });
       }
 
+      // The chat purge is the second post-commit cleanup (#1473), the same
+      // warn-and-report shape as the files removal above.
+      let chatDeletionFailed = false;
+      try {
+        await chatHistoryService.purgeChatData(userKey, issSub);
+      } catch (chatError) {
+        chatDeletionFailed = true;
+        logger.warn('UserProfileService.chat_history_deletion_failed_after_reset', {
+          userKey,
+          error: chatError.message
+        });
+      }
+
       logger.info('UserProfileService.reset_user_data_completed', {
         userKey,
         fieldsPreserved,
         filesDeletionFailed,
+        chatDeletionFailed,
         durationMs: Date.now() - startTime
       });
       return {
         userKey,
         fieldsPreserved,
         filesDeletionFailed,
+        chatDeletionFailed,
         success: true
       };
     } catch (error) {

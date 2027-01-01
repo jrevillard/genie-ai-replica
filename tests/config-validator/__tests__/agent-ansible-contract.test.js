@@ -87,7 +87,9 @@ describe('the Ansible agent-tier contract', () => {
     // active, so a venue with okf_enabled=1 deployed every OKF surface
     // except the containers themselves.
     expect(composeProfilesBlock).toContain('--profile okf');
-    expect(composeProfilesBlock).toMatch(/okf_enabled\s*\|\s*default\('0',\s*true\)\s*\|\s*string\s*\|\s*trim\s*\|\s*lower\)\s*not\s+in\s+\['',\s*'false',\s*'0'\s*\]/);
+    expect(composeProfilesBlock).toMatch(
+      /okf_enabled\s*\|\s*default\('0',\s*true\)\s*\|\s*string\s*\|\s*trim\s*\|\s*lower\)\s*not\s+in\s+\['',\s*'false',\s*'0'\s*\]/
+    );
   });
 
   it('passes the profile list to BOTH compose invocations', () => {

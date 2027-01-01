@@ -588,7 +588,9 @@ describe('the web-search egress is deployed behind the pii service', () => {
     const varsMatch = task.match(/vars:\n(?:(?!- name:)[\s\S])*/);
     expect(varsMatch).not.toBeNull();
     expect(varsMatch[0]).toMatch(/_deploy_files_searxng: "[^"]*configs\/agent\/searxng-settings\.yml[^"]*"/);
-    expect(varsMatch[0]).toMatch(/agent_web_search_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\]/);
+    expect(varsMatch[0]).toMatch(
+      /agent_web_search_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\]/
+    );
     expect(task).toMatch(/union\(_deploy_files_searxng \| default\(\[\]\)\)/);
   });
 

@@ -4,7 +4,7 @@
     "same application. The parity gate (scripts/config-parity-check.py) compares",
     "the environment both surfaces give that application.",
     "",
-    "Three categories, per service. Every entry carries the reason it is one —",
+    "Categories, per service. Every entry carries the reason it is one —",
     "an entry without a reason is a gap in disguise.",
     "",
     "  mayDiffer    : the chart sets the variable and its value is the",
@@ -12,15 +12,22 @@
     "                 deliberate policy difference. The variable must still be",
     "                 present: the application needs it on both surfaces.",
     "  composeOnly  : the variable only makes sense on the Compose surface.",
+    "  chartOnly    : the chart renders the row and Compose never sets it —",
+    "                 the Kubernetes-surface wiring (the pod's listen port, an",
+    "                 in-cluster address, a Secret-carried value, the",
+    "                 convergence Job's plumbing), with the reason.",
     "  notRead      : no code in the repository reads the variable.",
     "",
-    "A variable in none of the three must be configured the same way on both",
+    "A variable in none of the categories must be configured the same way on both",
     "surfaces — that is the parity this gate protects."
   ],
   "services": {
     "backend": {
       "compose": "backend",
       "chart": "backend",
+      "chartOnly": {
+        "PORT": "the backend's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default"
+      },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
@@ -71,6 +78,11 @@
     "agent-service": {
       "compose": "agent-service",
       "chart": "agent-service",
+      "chartOnly": {
+        "PORT": "the agent's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
+        "AGENT_RUN_FS_ENABLED": "the chart pins the empty (off) state, which is the code default Compose also runs; the row exists so the switch is visible at the pod",
+        "AGENT_SKILLS_DIR": "the chart pins the empty state (the built-in skills directory), which is the code default Compose also runs"
+      },
       "mayDiffer": {
         "AGENT_DOCREPO_URL": "the chart points the agent's document port at the in-cluster document-repository Service the chart renders; Compose leaves the base URL to the operator's env file",
         "AGENT_OKF_URL": "the chart renders the okf-server Service address when the OKF tier is on (the same knob the backend and the frontend read) and leaves it empty when the pillar is off - the flag and the address agree by construction. Compose leaves the URL to the operator's env file",
@@ -122,6 +134,11 @@
     "documentRepository": {
       "compose": "document-repository",
       "chart": "documentRepository",
+      "chartOnly": {
+        "PORT": "the document repository's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
+        "DATAPREP_HOST": "in-cluster Service DNS instead of the code default Compose runs",
+        "DATAPREP_PORT": "the in-cluster dataprep port; Compose leaves it to the code default"
+      },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
@@ -147,6 +164,13 @@
     "dataprep": {
       "compose": "dataprep-arango-service",
       "chart": "dataprep",
+      "chartOnly": {
+        "PORT": "the dataprep's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
+        "GPU_NODE_HOST": "the GPU node the chart's dataprep reaches for the translation model; Compose's dataprep reaches the in-network vLLM services directly",
+        "HF_TOKEN": "the gated-model token, carried by the vllm-api-key Secret the operator provides; Compose delivers the same token as HUGGINGFACEHUB_API_TOKEN",
+        "GUARDRAIL_URL": "dead row: the guardrail tier is not rendered by the chart and no reader of the name remains on either surface; the row should be removed from the template",
+        "VLLM_MAX_MODEL_LEN": "dead row: dataprep discovers the served window at runtime instead of reading the variable, so no reader remains on either surface; the row should be removed from the template"
+      },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
@@ -191,6 +215,10 @@
     "frontend": {
       "compose": "frontend",
       "chart": "frontend",
+      "chartOnly": {
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name; Compose's frontend ships with the observability tier off and no collector row",
+        "VUE_APP_KEYCLOAK_URL": "the deployment's public issuer, baked into the runtime config the entrypoint writes; Compose's frontend leaves the issuer to its own origin"
+      },
       "codeDefault": {
         "VUE_APP_AVAILABLE_LOCALES": "empty in Compose; the frontend treats an unset value as 'every locale available'",
         "VUE_APP_STREAM_IDLE_TIMEOUT_MS": "Compose leaves it empty (the env template line is commented) and the frontend entrypoint injects the empty value into the runtime config.js — the code default applies on both surfaces. The chart leaves it unset for the same result; a deployment that tunes it adds the env row to services.frontend.env."
@@ -208,7 +236,10 @@
     },
     "redisCache": {
       "compose": "redis-cache",
-      "chart": "redis-cache"
+      "chart": "redis-cache",
+      "chartOnly": {
+        "TRANSLATION_CACHE_PASSWORD": "the password the redis-server requires: Compose passes it on the redis-server --requirepass command line, the chart renders the row from a Secret"
+      }
     },
     "migrations": {
       "compose": "db-migrations",
@@ -272,6 +303,11 @@
     "keycloakConvergence": {
       "compose": "keycloak-config",
       "chart": "identity",
+      "chartOnly": {
+        "IMPORT_PATH": "the convergence Job's realm-import path inside its own container — chart plumbing; the Compose keycloak-config container mounts its config differently",
+        "KEYCLOAK_AVAILABILITYCHECK_ENABLED": "the Keycloak availability-check flags the convergence Job's wait loop consumes; Compose's keycloak-config waits differently",
+        "KEYCLOAK_AVAILABILITYCHECK_TIMEOUT": "the Keycloak availability-check flags the convergence Job's wait loop consumes; Compose's keycloak-config waits differently"
+      },
       "mayDiffer": {
         "EMAIL_FROM": "the chart's convergence Job takes its SMTP settings from data.keycloak.smtp; its defaults are placeholders for a deployment with no SMTP, and Compose takes them from the root env file",
         "EMAIL_HOST": "see EMAIL_FROM",
@@ -321,6 +357,13 @@
     "okf-server": {
       "compose": "okf-server",
       "chart": "okf-server",
+      "chartOnly": {
+        "PORT": "the okf-server's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
+        "DOCUMENT_REPOSITORY_URL": "in-cluster Service DNS instead of the code default Compose runs",
+        "OKF_RAGAS_SERVE_URL": "the agent-service runs URL the RAGAS suite serves against; Compose takes the same code default",
+        "CHATQNA_ENFORCE_ABSTENTION": "dead row: the legacy chat's abstention switch, retired with the legacy-query family — no reader remains on either surface; the row should be removed from the template",
+        "CHATQNA_SYSTEM_PROMPT": "dead row: the legacy chat's prompt override, retired with the legacy-query family — no reader remains on either surface; the row should be removed from the template"
+      },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database — the same adaptation the backend, dataprep and retriever entries carry",
         "ARANGO_URL": "the chart's ArangoDB is the kube-arangodb operator's service; Compose points at its own container name",
@@ -368,11 +411,17 @@
     },
     "pii-service": {
       "compose": "pii-service",
-      "chart": "pii-service"
+      "chart": "pii-service",
+      "chartOnly": {
+        "PORT": "the pii sidecar's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default"
+      }
     },
     "ragas-service": {
       "compose": "ragas-service",
       "chart": "ragas-service",
+      "chartOnly": {
+        "PORT": "the ragas service's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default"
+      },
       "mayDiffer": {
         "VLLM_ENDPOINT": "the deployment's own LLM base, the anchor of the #1209 credential-scoping rule (#2771): the chart derives it from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose takes the operator's VLLM_ENDPOINT, defaulting to its own vllm container (the remote-GPU topology sets the GPU node's /llm path)",
         "RAGAS_JUDGE_BASE_URL": "the chart derives the LLM endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose points at its own vllm container",
@@ -410,6 +459,9 @@
     "retrieval-service": {
       "compose": "retrieval-service",
       "chart": "retrieval-service",
+      "chartOnly": {
+        "PORT": "the retrieval service's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default"
+      },
       "mayDiffer": {
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
         "ARANGO_PASSWORD": "Compose resolves the credential from the deployment env (RETRIEVAL_SERVICE_ARANGO_PASSWORD); the chart reads the same per-service user from arango-retrieval-service-secret (#2457). Same user, different Secret delivery.",

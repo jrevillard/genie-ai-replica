@@ -28,7 +28,12 @@ For every service pair (a Compose service and the chart component that runs
 the same application), every variable Compose sets must be configured by the
 chart — rendered, or declared in the chart's values. A variable the chart
 never mentions is a knob an operator can turn on one surface and not the
-other.
+other. The walk runs in BOTH directions: every env row the chart renders
+into the paired pod must have a Compose counterpart too (or a filed
+`chartOnly` reason) — a row configured on the chart surface only is the
+same drift mirrored, and it used to ship green: the forward-only walk
+never judged it (!1856's VICTORIALOGS_URL row is how the gate learned
+this direction).
 
 The VALUES, on the other hand, are allowed to differ for one class of
 variable only: the WIRING — the addresses and topology each surface
@@ -46,13 +51,22 @@ must carry the same effective value on both surfaces. That is the parity
 that matters: the same deployment, configured the same way, wherever it
 runs.
 
-Three categories in the allowlist, per service:
+Categories in the allowlist, per service:
 
   * `mayDiffer`  — the variable names an address, a topology fact, or a
                    deliberate policy difference. The chart must set it; its
                    value is the Kubernetes one.
   * `composeOnly` — the variable only makes sense on the Compose surface
                    (Docker GPU passthrough). The chart must not need it.
+  * `chartOnly`  — the mirror of `composeOnly`: the chart renders the row
+                   and Compose never sets it — a Kubernetes-surface wiring
+                   fact (the pod's listen port, an in-cluster address, a
+                   Secret-carried value, the convergence Job's plumbing).
+                   Each entry carries the reason, and its two claims are
+                   asserted: Compose must not set the name, and the chart
+                   must still carry the row (rendered or declared) — an
+                   entry that outlives either fact is a suppression nobody
+                   checks.
   * `notRead`    — the variable is read by no code in the repository. It
                    is configuration theatre on both surfaces.
   * `codeDefault` — Compose leaves the variable empty and the code's own
@@ -559,8 +573,11 @@ def main(argv):
         code_default = pair.get("codeDefault") or {}
         secret_provided = pair.get("secretProvided") or {}
         not_applicable = pair.get("notApplicable") or {}
+        chart_only = pair.get("chartOnly") or {}
 
-        for name, (value, required) in sorted(compose_vars(service).items()):
+        compose_environment = compose_vars(service)
+        compose_names = set(compose_environment)
+        for name, (value, required) in sorted(compose_environment.items()):
             if (
                 name in compose_only
                 or name in not_read
@@ -703,6 +720,43 @@ def main(argv):
                     "the difference is the Kubernetes adaptation"
                 )
 
+        # The chart-only claims first, so an entry whose claim reversed is
+        # reported even though the sweep below would never reach it (the
+        # compose-set branch skips the name; a dropped row is invisible to
+        # a walk over the render). A suppression that outlives its claim is
+        # the suppression nobody checks.
+        for name in sorted(chart_only):
+            if name in compose_names:
+                gaps.append(
+                    f"{component}.{name}: filed chartOnly, but Compose sets it — "
+                    "the claim reversed; the forward walk judges the row, so "
+                    "remove the entry"
+                )
+            elif name not in rendered_rows and name not in declared_rows:
+                gaps.append(
+                    f"{component}.{name}: filed chartOnly, but the chart no longer "
+                    "carries the row (nothing rendered, nothing declared) — "
+                    "remove the entry"
+                )
+
+        # The reverse walk: every env row the chart renders into this
+        # component's pods must have a Compose counterpart or a filed
+        # chartOnly reason. A chart-only row is the same "configured on one
+        # surface only" drift the forward walk exists for, mirrored — the
+        # forward walk never judges it, which is how a dead template row
+        # shipped green (!1856's VICTORIALOGS_URL). Declared-only rows are
+        # not walked: nothing renders them, and the chart has none today.
+        for name, value in sorted(rendered_rows.items()):
+            if name in compose_names or name in chart_only:
+                continue
+            checked += 1
+            gaps.append(
+                f"{component}.{name}: the chart renders it "
+                f"({_scalar_text(value)!r}), Compose never sets it — "
+                "declare it under chartOnly with the reason, or set it on "
+                "Compose"
+            )
+
     # The `notRead` claims, checked against the source they describe. They
     # remove variables from the compared set, and a claim nobody verifies is
     # a way to make this gate green. Every name must be absent from shipped
@@ -789,7 +843,7 @@ def main(argv):
             f"in {allowlist_path}."
         )
         return 1
-    print("every variable Compose sets is configured the same way by the chart")
+    print("every variable either surface sets is configured the same way by the other")
     return 0
 
 

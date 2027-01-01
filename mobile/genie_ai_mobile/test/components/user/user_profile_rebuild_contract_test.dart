@@ -193,5 +193,16 @@ void main() {
           'The initials update must rebuild only the initials subtree, '
           'never the whole screen.',
     );
+
+    // Regression: a name with CONSECUTIVE spaces used to index ''[0] —
+    // RangeError mid-keystroke on the notifier path (#2018 quality pass).
+    await tester.enterText(field, 'Maria  X');
+    await tester.pump();
+    expect(
+      find.text('MX'),
+      findsOneWidget,
+      reason: 'empty segments skipped: first two words',
+    );
+    expect(tester.takeException(), isNull);
   });
 }

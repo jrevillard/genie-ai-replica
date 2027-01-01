@@ -298,7 +298,7 @@ with open(tmp + "/expressions.json", "w") as fh:
 with open(tmp + "/flags.json", "w") as fh:
     json.dump(sorted(flags), fh)
 with open(tmp + "/domains.json", "w") as fh:
-    json.dump(sorted(validation_domains.keys()), fh)
+    json.dump(validation_domains, fh)
 with open(tmp + "/profiles.j2", "w") as fh:
     fh.write(profile_block if profile_block.endswith("\n") else profile_block + "\n")
 with open(tmp + "/validate.yml", "w") as fh:
@@ -372,8 +372,8 @@ PYEOF
 #    flag alone at 1 (the rest at 0). One flag at a time is what an OR-ed
 #    expression needs: with every flag at 1, one leg of
 #    `okf_enabled or agent_web_search_enabled` always masks the other.
-#    The probe runs twice — the quoted and the unquoted spelling — and the
-#    two must render EXACTLY the same.
+#    The probe runs once per spelling — the quoted, the unquoted and the
+#    boolean one — and the three must render EXACTLY the same.
 # ---------------------------------------------------------------------------
 # The probe playbook is GENERATED: each extracted expression is embedded in
 # the template SOURCE (an expression handed to a loop as an ITEM would be
@@ -381,7 +381,7 @@ PYEOF
 # equal no matter what the gate decided), and the per-case values bind the
 # DERIVED flag set — a gate on a new flag must be probed like the others.
 python3 - "$TMP" <<'PYEOF'
-import json, os, sys
+import json, os, re, sys
 tmp = sys.argv[1]
 expressions = json.load(open(tmp + "/expressions.json"))
 flags = json.load(open(tmp + "/flags.json"))
@@ -420,9 +420,21 @@ with open(os.path.join(tmp, "probe.yml"), "w") as fh:
 # the case matrix: the whole flag set at 1, the whole set at 0, and each
 # flag alone at 1 (the rest at 0) — one flag at a time is what an OR-ed
 # expression needs, or one leg always masks the other.
-for spelling in ("quoted", "unquoted"):
+# The BOOLEAN spelling is the YAML-idiomatic one the operator writes unquoted
+# (`okf_enabled: true`): the validation play accepts it for the switches
+# (#3362), so every gate has to read it the way it reads the 1/0 pair. A
+# COUNT is not a switch — the boolean spelling is not a count and the
+# validation play refuses it there — so the count flags keep their integer
+# spelling in that case.
+domains = json.load(open(os.path.join(tmp, "domains.json")))
+switches = set(f for f in flags if re.match(domains[f]["pattern"], "true"))
+for spelling in ("quoted", "unquoted", "boolean"):
     def value(flag, on):
-        return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
+        if spelling == "quoted":
+            return "1" if on else "0"
+        if spelling == "unquoted":
+            return 1 if on else 0
+        return (True if on else False) if flag in switches else (1 if on else 0)
     cases = []
     for on_all in (True, False):
         cases.append({f: value(f, on_all) for f in flags})
@@ -433,7 +445,7 @@ for spelling in ("quoted", "unquoted"):
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
 PYEOF
 
-for spelling in quoted unquoted; do
+for spelling in quoted unquoted boolean; do
   ansible-playbook -i localhost, "$TMP/probe.yml" -e "@$TMP/cases-$spelling.json" \
     > "$TMP/probe-$spelling.log" 2>&1 ||
     { tail -20 "$TMP/probe-$spelling.log" >&2; fail "probe run ($spelling) failed"; }
@@ -443,44 +455,50 @@ done
 # results, and each flag-alone case must differ from the all-zero case —
 # a flag whose value never reaches its own expressions would render the
 # same whatever the gate decided.
-python3 - "$TMP/out-quoted.txt" <<'PYEOF'
+python3 - "$TMP/out-quoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
 import json, sys
-cases = json.loads(open(sys.argv[1]).read())
-if len(set(cases)) < 2:
-    print("FAIL: every probe case rendered the same result — the per-case flag "
-          "values do not reach the expressions", file=sys.stderr)
-    sys.exit(1)
 flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
-for i, flag in enumerate(flags):
-    alone = cases[2 + i]
-    zero = cases[1]
-    if alone == zero:
-        print("FAIL: setting %s alone does not change any gate result — the flag "
-              "never reaches the expressions that gate on it" % flag, file=sys.stderr)
+for path in sys.argv[1:]:
+    cases = json.loads(open(path).read())
+    if len(set(cases)) < 2:
+        print("FAIL: every probe case rendered the same result — the per-case flag "
+              "values do not reach the expressions", file=sys.stderr)
         sys.exit(1)
+    for i, flag in enumerate(flags):
+        alone = cases[2 + i]
+        zero = cases[1]
+        if alone == zero:
+            print("FAIL: setting %s alone does not change any gate result — the flag "
+                  "never reaches the expressions that gate on it" % flag, file=sys.stderr)
+            sys.exit(1)
 PYEOF
 
-if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" <<'PYEOF'
+if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
 import json, sys
-quoted = json.loads(open(sys.argv[1]).read())
-unquoted = json.loads(open(sys.argv[2]).read())
-if quoted == unquoted:
-    sys.exit(0)
-print("--- the gate results differ between the quoted and the unquoted spelling ---",
-      file=sys.stderr)
-if len(quoted) != len(unquoted):
-    print("  case counts differ: %d vs %d" % (len(quoted), len(unquoted)), file=sys.stderr)
-for index, (a, b) in enumerate(zip(quoted, unquoted)):
-    if a == b:
+spellings = {name: json.loads(open(path).read())
+             for name, path in zip(("quoted", "unquoted", "boolean"), sys.argv[1:4])}
+quoted = spellings["quoted"]
+for name, other in spellings.items():
+    if name == "quoted":
         continue
-    print("  case %d:" % (index + 1), file=sys.stderr)
-    for line, (x, y) in enumerate(zip(a.splitlines(), b.splitlines()), 1):
-        if x != y:
-            print("    expression %d: quoted %r vs unquoted %r" % (line, x, y), file=sys.stderr)
-sys.exit(1)
+    if quoted == other:
+        continue
+    print("--- the gate results differ between the quoted and the %s spelling ---" % name,
+          file=sys.stderr)
+    if len(quoted) != len(other):
+        print("  case counts differ: %d vs %d" % (len(quoted), len(other)), file=sys.stderr)
+    for index, (a, b) in enumerate(zip(quoted, other)):
+        if a == b:
+            continue
+        print("  case %d:" % (index + 1), file=sys.stderr)
+        for line, (x, y) in enumerate(zip(a.splitlines(), b.splitlines()), 1):
+            if x != y:
+                print("    expression %d: quoted %r vs %s %r" % (line, x, name, y), file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
 PYEOF
 then
-  fail "a gate reads the flag's raw type — the quoted and the unquoted value do not gate identically"
+  fail "a gate reads the flag's raw type — the quoted, the unquoted and the boolean spelling do not gate identically"
 fi
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@
 // is platform glue the harness cannot execute — the tests cover the fetch
 // contract and the response ladder; the glue is analyze-verified.
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,7 @@ import 'package:genie_ai_mobile/services/auth/token_storage.dart';
 import 'package:genie_ai_mobile/services/i18n_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:openapi/api.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import '../../okf/helpers/browser_fakes.dart';
 
@@ -36,9 +38,27 @@ class FakeRepositoryClient extends http.BaseClient {
   Uint8List body = Uint8List.fromList(utf8.encode('%PDF-1.4 fake'));
   String contentType = 'application/pdf';
 
+  /// Per-file-id bodies, keyed by the id in the `/api/files/<id>/viewbrowser`
+  /// path — lets one client serve several documents distinct bytes.
+  final Map<String, String> bodyByFileId = {};
+
+  /// Per-file-id streamed bodies emitted as successive chunks — a body
+  /// larger than one chunk, the shape a streaming consumer must assemble.
+  final Map<String, List<String>> chunkBodiesByFileId = {};
+
+  /// When set, the streamed body errors after the chunks were delivered —
+  /// the connection died mid-download, not before it.
+  Object? streamError;
+
   /// When set, the client throws instead of answering — the interceptor's
   /// expired-session shape (it throws AuthException, never returns a 401).
   Object? throwOnSend;
+
+  String? _fileIdOf(Uri url) {
+    final segments = url.pathSegments;
+    final i = segments.indexOf('files');
+    return (i >= 0 && segments.length > i + 1) ? segments[i + 1] : null;
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -46,8 +66,24 @@ class FakeRepositoryClient extends http.BaseClient {
     authorizationHeaders.add(request.headers['Authorization']);
     final thrown = throwOnSend;
     if (thrown != null) throw thrown;
+    final fileId = _fileIdOf(request.url);
+    final chunks = chunkBodiesByFileId[fileId];
+    if (chunks != null) {
+      final error = streamError;
+      return http.StreamedResponse(
+        () async* {
+          for (final chunk in chunks) {
+            yield utf8.encode(chunk);
+          }
+          if (error != null) throw error;
+        }(),
+        status,
+        headers: {'content-type': contentType},
+      );
+    }
+    final specific = bodyByFileId[fileId];
     return http.StreamedResponse(
-      Stream.value(body),
+      Stream.value(specific == null ? body : utf8.encode(specific)),
       status,
       headers: {'content-type': contentType},
     );
@@ -58,6 +94,7 @@ void main() {
   late FakeConceptBrowserRepository fake;
   late FakeRepositoryClient client;
   late ProviderContainer container;
+  late Directory tmpDir;
 
   setUp(() {
     fake = FakeConceptBrowserRepository();
@@ -66,6 +103,20 @@ void main() {
       overrides: [conceptBrowserRepositoryProvider.overrideWithValue(fake)],
     );
     addTearDown(container.dispose);
+    // The temp-file assertions need a real directory: the open path writes
+    // the fetched document there, and the tests read the result back.
+    tmpDir = Directory.systemTemp.createTempSync('sidebar-open-test');
+    final previousPlatform = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = FakePathProviderPlatform(
+      tmpDir.path,
+      tempPath: tmpDir.path,
+    );
+    addTearDown(() {
+      PathProviderPlatform.instance = previousPlatform;
+      try {
+        tmpDir.deleteSync(recursive: true);
+      } on FileSystemException catch (_) {}
+    });
   });
 
   /// The sidebar under test rides the REAL AuthInterceptor over the fake
@@ -109,17 +160,33 @@ void main() {
 
   /// Bounded settle: pump until [done] turns true or [maxPumps] frames —
   /// pumpAndSettle only drains frames (and never settles past a pending
-  /// fetch future), so the condition, not frame quiescence, ends the wait.
+  /// fetch future), so the condition, not frame quiescence, ends the
+  /// wait; checked up front too, so a satisfied wait costs nothing.
+  ///
+  /// [realIo] adds a `tester.runAsync` window per pump: the temp-file
+  /// write chain is REAL async I/O (dart:io) interleaved with fake-zone
+  /// microtasks — the write only lands when BOTH run (a pump advances
+  /// the fake zone's steps, the window lets the real I/O complete; the
+  /// house pattern from the OKF browser download suite). [reason] names
+  /// the wait on failure.
   Future<void> settleUntil(
     WidgetTester tester,
     bool Function() done, {
     int maxPumps = 30,
+    bool realIo = false,
+    String? reason,
   }) async {
+    if (done()) return;
     for (var i = 0; i < maxPumps; i++) {
       await tester.pump(const Duration(milliseconds: 50));
+      if (realIo) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+      }
       if (done()) return;
     }
-    fail('settleUntil exhausted $maxPumps pumps');
+    fail(reason ?? 'settleUntil exhausted $maxPumps pumps');
   }
 
   testWidgets('a document row fetches through the authenticated client — '
@@ -458,4 +525,322 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('valid.pdf'), findsOneWidget);
   });
+
+  List<File> tempFiles() => tmpDir.listSync().whereType<File>().toList();
+
+  testWidgets('two same-named documents land in distinct temp files with '
+      'their own bytes', (tester) async {
+    // The temp file used to be the raw metadata name in the SHARED temp
+    // dir: two docs named report.pdf raced one path, the second write
+    // clobbered the first, and a viewer could open the other document's
+    // bytes. Each document gets its own temp name.
+    client.bodyByFileId
+      ..['file-1'] = 'PDF-A body'
+      ..['file-2'] = 'PDF-B body';
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-1', 'fileName': 'report.pdf', 'title': 'Doc A'},
+        {'id': 'file-2', 'fileName': 'report.pdf', 'title': 'Doc B'},
+      ],
+    );
+
+    await tester.tap(find.text('Doc A'));
+    await settleUntil(tester, () => client.requested.length == 1);
+    await tester.tap(find.text('Doc B'));
+    await settleUntil(tester, () => client.requested.length == 2);
+    await settleUntil(
+      tester,
+      () =>
+          tempFiles().length == 2 &&
+          tempFiles().every((f) => f.lengthSync() > 0),
+      maxPumps: 40,
+      realIo: true,
+    );
+
+    final files = tempFiles();
+    expect(
+      files,
+      hasLength(2),
+      reason:
+          'both documents must survive their own temp names — '
+          'the raw name let report.pdf overwrite report.pdf',
+    );
+    expect(
+      files.map((f) => f.readAsStringSync()).toSet(),
+      containsAll(['PDF-A body', 'PDF-B body']),
+    );
+  });
+
+  testWidgets('a name without an extension takes it from the served '
+      'content-type', (tester) async {
+    client.contentType = 'text/markdown; charset=utf-8';
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-3', 'fileName': 'notes', 'title': 'No extension'},
+      ],
+    );
+
+    await tester.tap(find.text('No extension'));
+    await settleUntil(
+      tester,
+      () => tempFiles().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
+    );
+
+    final files = tempFiles();
+    expect(files, hasLength(1));
+    expect(
+      files.single.path,
+      endsWith('.md'),
+      reason:
+          'the served Content-Type carries the type the metadata '
+          'name lacks — <id>.bin hides it from the OS viewer',
+    );
+  });
+
+  testWidgets('a markdown document renders in-app, not through the OS '
+      'viewer', (tester) async {
+    // OpenFilex finds no markdown viewer on stock Android/iOS: the fetch
+    // succeeded and the rung then answered "could not open". The rung
+    // renders .md itself instead of handing it to the OS.
+    client.body = Uint8List.fromList(
+      utf8.encode('# Service Report\n\nBody text.'),
+    );
+    client.contentType = 'text/markdown';
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-4', 'fileName': 'notes.md', 'title': 'Md doc'},
+      ],
+    );
+
+    await tester.tap(find.text('Md doc'));
+    await settleUntil(
+      tester,
+      () => find.text('Service Report').evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
+      reason: 'the markdown page never rendered from the fetched file',
+    );
+    await tester.pump();
+
+    expect(
+      find.text('Service Report'),
+      findsOneWidget,
+      reason:
+          'the markdown renders in-app — no OS viewer exists for '
+          '.md on stock Android/iOS',
+    );
+    expect(
+      find.text(tr('sidebar.documentOpenError')),
+      findsNothing,
+      reason:
+          'the OS-open verb was skipped for markdown — its failure '
+          'notice must not answer a document that did render',
+    );
+  });
+
+  testWidgets('a mid-stream failure answers the notice and leaves no '
+      'partial temp file', (tester) async {
+    // The streamed fetch owns the temp file: when the connection dies
+    // mid-download the partial file must not survive as a truncated
+    // document a viewer could open. Regression pin for the cleanup rung
+    // (it passes on the buffering implementation too — that one never
+    // reached the write).
+    client.chunkBodiesByFileId['file-5'] = ['%PDF-1.4 partial '];
+    client.streamError = Exception('connection reset mid-stream');
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-5', 'fileName': 'truncated.pdf', 'title': 'Cut doc'},
+      ],
+    );
+
+    await tester.tap(find.text('Cut doc'));
+    await settleUntil(
+      tester,
+      () => find.text(tr('sidebar.documentOpenError')).evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
+      reason: 'the mid-stream failure never answered its notice',
+    );
+    await tester.pump();
+
+    expect(
+      tempFiles(),
+      isEmpty,
+      reason:
+          'the partial download must be cleaned up, not left as a '
+          'truncated document',
+    );
+  });
+
+  testWidgets('the markdown temp file is deleted when the viewer page '
+      'pops', (tester) async {
+    // The unique temp name made every open a fresh file nothing removed —
+    // repeated browsing accumulated one copy per tap in the shared temp
+    // dir (#3379 review). The in-app markdown viewer holds no external
+    // reader: its file goes when the route pops.
+    client.body = Uint8List.fromList(
+      utf8.encode('# Service Report\n\nBody text.'),
+    );
+    client.contentType = 'text/markdown';
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-8', 'fileName': 'notes.md', 'title': 'Pop doc'},
+      ],
+    );
+
+    await tester.tap(find.text('Pop doc'));
+    await settleUntil(
+      tester,
+      () => find.text('Service Report').evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
+      reason: 'the markdown page never rendered from the fetched file',
+    );
+    await tester.pump();
+    expect(tempFiles(), isNotEmpty);
+
+    final NavigatorState nav = tester.state(find.byType(Navigator));
+    nav.pop();
+    await settleUntil(
+      tester,
+      () => tempFiles().isEmpty,
+      maxPumps: 40,
+      realIo: true,
+    );
+    await tester.pump();
+    expect(
+      tempFiles(),
+      isEmpty,
+      reason:
+          'the markdown viewer owns its temp file — popped, it is '
+          'removed, not left to accumulate',
+    );
+  });
+
+  testWidgets('stale temp files are swept at the next open — fresh and '
+      'foreign files are untouched', (tester) async {
+    // The OS-open handoff cannot be awaited: deleting the file when
+    // OpenFilex returns races the external viewer still reading it. The
+    // growth bound is a staleness sweep instead — only the rung's OWN
+    // naming pattern, only past the staleness age.
+    final stale = File('${tmpDir.path}/old-doc_1700000000000000_report.pdf')
+      ..writeAsStringSync('stale bytes')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 25)));
+    final fresh = File('${tmpDir.path}/new-doc_1900000000000000_report.pdf')
+      ..writeAsStringSync('fresh bytes');
+    final foreign = File('${tmpDir.path}/unrelated.txt')
+      ..writeAsStringSync('not ours')
+      ..setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 25)));
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-7', 'fileName': 'recent.pdf', 'title': 'Sweep doc'},
+      ],
+    );
+
+    await tester.tap(find.text('Sweep doc'));
+    await settleUntil(
+      tester,
+      () => tempFiles().any((f) => f.path.contains('file-7_')),
+      maxPumps: 40,
+      realIo: true,
+      reason:
+          'the fetch wrote its own temp file — the sweep ran before '
+          'it, so the assertions below read the post-sweep state',
+    );
+    await tester.pump();
+
+    expect(
+      tempFiles().map((f) => f.path),
+      isNot(contains(stale.path)),
+      reason: 'the swept pattern + past the staleness age → gone',
+    );
+    expect(
+      File(fresh.path).existsSync(),
+      isTrue,
+      reason: 'a fresh temp file may still be a live viewer payload',
+    );
+    expect(
+      File(foreign.path).existsSync(),
+      isTrue,
+      reason: 'the sweep never touches files outside its own pattern',
+    );
+  });
+
+  testWidgets('markdown served under a misnamed extension still renders '
+      'in-app', (tester) async {
+    // A metadata name with a wrong-but-present extension (report.txt)
+    // keeps that name — but the server knows better: text/markdown. The
+    // OS-open handoff would answer "could not open" for a document the
+    // web twin renders; the served type decides.
+    client.body = Uint8List.fromList(
+      utf8.encode('# Misnamed Report\n\nBody text.'),
+    );
+    client.contentType = 'text/markdown';
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-9', 'fileName': 'report.txt', 'title': 'Misnamed'},
+      ],
+    );
+
+    await tester.tap(find.text('Misnamed'));
+    await settleUntil(
+      tester,
+      () => find.text('Misnamed Report').evaluate().isNotEmpty,
+      maxPumps: 40,
+      realIo: true,
+      reason: 'the served text/markdown type never routed to the viewer',
+    );
+    await tester.pump();
+
+    expect(
+      find.text('Misnamed Report'),
+      findsOneWidget,
+      reason:
+          'the served text/markdown type routes to the in-app '
+          'viewer despite the .txt name',
+    );
+    expect(find.text(tr('sidebar.documentOpenError')), findsNothing);
+  });
+
+  testWidgets('a temp-dir failure answers the notice, not a crash', (
+    tester,
+  ) async {
+    // The streaming fetch owns the temp write; the temp directory it
+    // opens can fail (the plugin absent, the dir unwritable) — the rung
+    // answers the honest notice like every other failure, never an
+    // uncaught throw from a tap handler.
+    PathProviderPlatform.instance = ThrowingPathProviderPlatform();
+    await pumpSidebar(
+      tester,
+      documents: const <Map<String, dynamic>>[
+        {'id': 'file-6', 'fileName': 'report.pdf', 'title': 'Tmp doc'},
+      ],
+    );
+
+    await tester.tap(find.text('Tmp doc'));
+    await settleUntil(
+      tester,
+      () => find.text(tr('sidebar.documentOpenError')).evaluate().isNotEmpty,
+    );
+
+    expect(tester.takeException(), isNull);
+  });
+}
+
+/// A platform fake whose temp path answers with a throw — the temp dir is
+/// unavailable, the shape the open rung must survive honestly.
+class ThrowingPathProviderPlatform extends PathProviderPlatform {
+  @override
+  Future<String?> getTemporaryPath() async {
+    throw Exception('temp dir unavailable');
+  }
 }

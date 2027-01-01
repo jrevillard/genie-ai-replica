@@ -186,10 +186,19 @@ function request(method, path, options = {}) {
     // String(), not JSON.stringify: the guard exists FOR garbage values,
     // and a BigInt or a circular object would make the serializer throw
     // synchronously out of request() — the helper always returns a
-    // promise, even about a bad flag.
+    // promise, even about a bad flag. Even String() can throw (an object
+    // engineered to refuse its ToPrimitive conversion), so the rendering
+    // carries its own fallback: the refusal still names the option and
+    // the inventory entry.
+    let rendered;
+    try {
+      rendered = String(options.edgeResetRetry);
+    } catch {
+      rendered = 'an unrenderable value';
+    }
     return Promise.reject(
       new Error(
-        `edgeResetRetry is POST-only and literal-true: ${method} with ${String(options.edgeResetRetry)} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
+        `edgeResetRetry is POST-only and literal-true: ${method} with ${rendered} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
       )
     );
   }

@@ -289,9 +289,10 @@ The switch flags accept the YAML-idiomatic boolean the operator wrote
 unquoted (`okf_enabled: true`). The three profile switches
 (`agent_web_search_enabled`, `enable_observability`, `okf_enabled`) render
 the CANONICAL `1` / `0` into the `.env` — the spelling every consumer
-compares against — and their `.env` row and the `PII_SERVICE_ENABLED`
-derivation read the same spelling, so a flag and its derivation cannot
-disagree. The boolean flags (`certbot_staging`, `chat_streaming_enabled`)
+compares against — and the two of them that feed a derivation
+(`okf_enabled` and `agent_web_search_enabled`) read the same spelling as
+the `PII_SERVICE_ENABLED` row derives from, so a flag and its derivation
+cannot disagree. The boolean flags (`certbot_staging`, `chat_streaming_enabled`)
 render the canonical lowercase `true` / `false` their own consumers
 compare against, and `rocm_pooling` gates the ROCm tier without an `.env`
 row of its own.

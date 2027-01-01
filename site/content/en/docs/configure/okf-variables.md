@@ -18,7 +18,7 @@ machine has spare capacity.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OKF_ENABLED` | `0` (parked) | `1` runs the full OKF stack; `0` parks every OKF surface. Must be `0` or `1`. |
+| `OKF_ENABLED` | `0` (parked) | `1` runs the full OKF stack; `0` parks every OKF surface. In `.env` it must be `0` or `1`; the Ansible flag `okf_enabled` also accepts `true` / `false`, quoted or not. |
 
 With the flag **parked** (`0`):
 

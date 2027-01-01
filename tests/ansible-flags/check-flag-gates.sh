@@ -509,6 +509,18 @@ for spelling in ("quoted", "unquoted", "boolean"):
         cases.append({f: value(f, on_all) for f in flags})
     for flag in flags:
         cases.append({f: value(f, f == flag) for f in flags})
+    if spelling == "unquoted":
+        # The second spelling must be REAL: the unquoted matrix binds
+        # INTEGERS. Binding the quoted STRINGS would turn this matrix into a
+        # copy of the quoted one — a copy renders DIFFERENT results per case
+        # (so the vacuity check cannot see it) and renders the same as the
+        # quoted one (so the equality check skips it): the script would stay
+        # green while claiming an unquoted spelling it no longer probes.
+        for case in cases:
+            for f in flags:
+                if isinstance(case[f], bool) or not isinstance(case[f], int):
+                    sys.exit("the unquoted case matrix binds %r for %s — the second "
+                             "spelling is a copy of the quoted one" % (case[f], f))
     if spelling == "boolean":
         # The third spelling must be REAL: a boolean for the switches, an
         # integer for the counts. Neutralising the boolean branch would
@@ -539,6 +551,11 @@ import json, sys
 flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
 for path in sys.argv[1:]:
     cases = json.loads(open(path).read())
+    if len(cases) != 2 + len(flags):
+        print("FAIL: the probe matrix holds %d cases (expected %d) — the per-case "
+              "flag values do not reach the expressions" % (len(cases), 2 + len(flags)),
+              file=sys.stderr)
+        sys.exit(1)
     if len(set(cases)) < 2:
         print("FAIL: every probe case rendered the same result — the per-case flag "
               "values do not reach the expressions", file=sys.stderr)

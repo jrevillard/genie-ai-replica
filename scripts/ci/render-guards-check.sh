@@ -1385,6 +1385,43 @@ expect_fail "an empty extraArgs value" \
   "is empty: every flag renders as -<key>=<value>" \
   $(valid_flags) --set 'observability.logs.extraArgs.x='
 
+# 36. The VictoriaLogs tenant guard (otel-collector.yaml, #3348):
+#     observability.logs.tenantId is split into the AccountID/ProjectID
+#     headers the collector writes AND the Grafana datasource queries,
+#     and VictoriaLogs defines both as 32-bit unsigned integers — a
+#     non-numeric part would render fine and then VL rejects EVERY log
+#     write (the exporter retries forever, the sending_queue fills, the
+#     logs tier goes dark silently). Each part must be a 32-bit unsigned
+#     integer (digit-bounded regex + range check) or the render fails
+#     BY NAME, and a third colon segment is refused (VL's tenant is
+#     exactly account:project).
+expect_fail "a non-numeric AccountID part in observability.logs.tenantId" \
+  "the AccountID part \"prod\" is not a 32-bit unsigned integer" \
+  $(valid_flags) --set observability.logs.tenantId=prod:1
+expect_fail "a non-numeric ProjectID part in observability.logs.tenantId" \
+  "the ProjectID part \"staging\" is not a 32-bit unsigned integer" \
+  $(valid_flags) --set observability.logs.tenantId=42:staging
+expect_fail "an AccountID part past the 32-bit bound" \
+  "the AccountID part \"4294967296\" is not a 32-bit unsigned integer" \
+  $(valid_flags) --set observability.logs.tenantId=4294967296:0
+expect_fail "a third colon segment in observability.logs.tenantId" \
+  "carries 3 colon-separated parts and the extra ones would be silently dropped" \
+  $(valid_flags) --set observability.logs.tenantId=1:2:3
+# One render asserts BOTH exporter headers and the 32-bit bound: the
+# account rides the default 42 and the project pins the boundary value,
+# so the accepted-boundary row is on the page, not inferred from render
+# success.
+expect_render_contains_all "a numeric tenantId override renders BOTH headers, project at the 32-bit bound" \
+  'AccountID: "42"' 'ProjectID: "4294967295"' \
+  -- $(valid_flags) --set observability.logs.tenantId=42:4294967295
+# The Grafana half of the fix: the datasource's multitenancyHeaders
+# (render-global needles would pass on the collector's headers alone —
+# the datasource renders only with grafana enabled).
+expect_doc_contains_all "the Grafana VictoriaLogs datasource renders the tenant headers" \
+  "GrafanaDatasource:victorialogs" \
+  'AccountID: "42"' 'ProjectID: "7"' \
+  -- $(valid_flags) --set observability.grafana.enabled=true --set observability.logs.tenantId=42:7
+
 # 37. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
@@ -1472,7 +1509,16 @@ tier_flags() {
 expect_env_values "the RERANKING_STRATEGY override reaches the lane that reads it" \
   test-genieai-umbrella-retrievalservice RERANKING_STRATEGY threshold \
   -- $(tier_flags) --set retrieval.server.env.RERANKING_STRATEGY=threshold
-#     a2) the embedding query instruction is one key (#2451): the
+#     b) the backend's reader row derives from observability.logs.tenantId
+#        (#3348): the same override that moves the collector's write
+#        headers and the Grafana datasource moves the reader — the
+#        derivation the static values row used to pin at "0:0".
+#        document-repository carries no VL rows at all (#3345/#3347
+#        dropped the dead delivery; the reader is the backend alone).
+expect_env_values "the derived reader row moves with the tenantId override" \
+  test-genieai-umbrella-backend VICTORIALOGS_TENANT_ID "42:7" \
+  -- $(valid_flags) --set observability.logs.tenantId=42:7
+#     c) the embedding query instruction is one key (#2451): the
 #        retrieval service the agent reads through renders
 #        opea.models.embedding.queryInstructions, the same key the
 #        compose lane's EMBEDDING_QUERY_INSTRUCTIONS row tunes;

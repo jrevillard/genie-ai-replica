@@ -16,6 +16,17 @@ class ConceptBrowserRepository {
 
   final OkfApi _api;
 
+  // Session cache for [#1938]: the citation surfaces resolve the same
+  // concept independently (the sidebar's origin rows at render, the shared
+  // open path at tap) and a fast tap can race the render-time resolution —
+  // one resolved answer serves both. Successes only: a failure re-resolves
+  // (the open path's resolve is its fresh attempt). Deliberately NOT the
+  // web's shape: the web meta cache (okfTitleCache) also caches definitive
+  // nulls and keys by repo+concept; this cache is a success-only
+  // concept->repo memo whose staleness costs one redundant GET, never a
+  // stale serving set.
+  final Map<String, String> _resolveCache = {};
+
   Future<ConceptTreePage> fetchTreePage(
     String repoId, {
     required int offset,
@@ -55,9 +66,13 @@ class ConceptBrowserRepository {
   /// 404 CONCEPT_NOT_FOUND (foreign and fenced are indistinguishable), which
   /// the generated client raises as an [ApiException].
   Future<String?> resolveRepo(String conceptId) async {
+    final cached = _resolveCache[conceptId];
+    if (cached != null) return cached;
     final resolved = await _api.apiOkfConceptsResolveRepoGet(conceptId);
     final repoId = resolved?.repoId.trim() ?? '';
-    return repoId.isEmpty ? null : repoId;
+    if (repoId.isEmpty) return null;
+    _resolveCache[conceptId] = repoId;
+    return repoId;
   }
 }
 

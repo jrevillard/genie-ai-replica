@@ -1019,6 +1019,8 @@ const Map<String, dynamic> idLocale = {
   "chatbot": {
     "sourcesBarLabel": "Sumber terkait ({n})",
     "sourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
+    "okfOriginMissing": "Dokumen sumber ini tidak ada di repositori dokumen.",
+    "okfOriginalSource": "Sumber asli",
     "aiGeneratedNoDocs":
         "Dihasilkan oleh AI — tidak berdasarkan dokumen perpustakaan",
     "translationUnavailable":

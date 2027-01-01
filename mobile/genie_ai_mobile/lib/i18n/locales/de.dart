@@ -1033,6 +1033,9 @@ const Map<String, dynamic> deLocale = {
   "chatbot": {
     "sourcesBarLabel": "Verwandte Quellen ({n})",
     "sourceUnavailable": "Diese Quelle kann nicht angezeigt werden.",
+    "okfOriginMissing":
+        "Dieses Quelldokument ist nicht im Dokumentrepository vorhanden.",
+    "okfOriginalSource": "Originalquelle",
     "aiGeneratedNoDocs":
         "KI-generiert — nicht auf Bibliotheksdokumenten basierend",
     "translationUnavailable":

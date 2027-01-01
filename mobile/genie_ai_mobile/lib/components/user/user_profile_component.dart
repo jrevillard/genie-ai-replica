@@ -54,6 +54,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
 
   Map<String, dynamic> _formData = {};
 
+  // #2018 follow-up: the initials avatar reads the typed full name, and
+  // with the per-keystroke setState gone it would go stale until an
+  // unrelated rebuild. The notifier rebuilds ONLY the initials subtrees.
+  final ValueNotifier<String> _fullNameForInitials = ValueNotifier<String>('');
+
   bool _showIconSelector = false;
   String _iconTab = 'preset';
   Color _initialsColor = ThemeManager().tokens.brand;
@@ -124,11 +129,14 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
     } else {
       _loadProfile();
     }
+    _fullNameForInitials.value =
+        _formData['personalIdentification']?['fullName']?.toString() ?? '';
   }
 
   @override
   void dispose() {
     debugPrint('[PROFILE SCREEN] dispose() called');
+    _fullNameForInitials.dispose();
     _tabController.dispose();
     super.dispose();
   }
@@ -173,6 +181,8 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
           debugPrint('[PROFILE SCREEN] Stack trace: $stack');
           rethrow;
         }
+        _fullNameForInitials.value =
+            _formData['personalIdentification']?['fullName']?.toString() ?? '';
       });
     } catch (e, stack) {
       debugPrint('[PROFILE SCREEN] FAILED TO LOAD PROFILE: $e');
@@ -363,9 +373,16 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
 
   String _getInitials(String? name) {
     if (name == null || name.trim().isEmpty) return '?';
-    final parts = name.trim().split(' ');
+    // Empty segments (a double space) would index ''[0] — a RangeError
+    // mid-keystroke on the avatar's notifier path. Take the first two
+    // NON-empty segments.
+    final parts = name
+        .trim()
+        .split(' ')
+        .where((segment) => segment.isNotEmpty)
+        .toList();
     if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-    return name[0].toUpperCase();
+    return parts.first[0].toUpperCase();
   }
 
   Future<void> _pickImageForIcon() async {
@@ -617,14 +634,15 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
                     xfile == null &&
                     file == null &&
                     assetPath == null
-                ? Text(
-                    _getInitials(
-                      _formData['personalIdentification']?['fullName'],
-                    ),
-                    style: TextStyle(
-                      fontSize: 50,
-                      color: tokens.fg,
-                      fontWeight: FontWeight.bold,
+                ? ValueListenableBuilder<String>(
+                    valueListenable: _fullNameForInitials,
+                    builder: (context, fullName, _) => Text(
+                      _getInitials(fullName),
+                      style: TextStyle(
+                        fontSize: 50,
+                        color: tokens.fg,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   )
                 : null,
@@ -671,13 +689,16 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
         ),
         maxLines: multiline ? 4 : 1,
         onChanged: (v) {
-          setState(() {
-            _formData[section] ??= {};
-            _formData[section][field] = v.isEmpty ? null : v;
-            debugPrint(
-              '[UI] TextField updated $section.$field = "${v.isEmpty ? "null" : v}"',
-            );
-          });
+          // #2018: NO setState here. The TextFormField owns its displayed
+          // text state — a setState on every keystroke rebuilt the whole
+          // 12-section screen (the rebuild churn the profile screen cannot
+          // be interacted with under). Recording the value is enough; the
+          // initials avatar follows through its own notifier subtree.
+          _formData[section] ??= {};
+          _formData[section][field] = v.isEmpty ? null : v;
+          if (section == 'personalIdentification' && field == 'fullName') {
+            _fullNameForInitials.value = v;
+          }
         },
       ),
     );
@@ -720,11 +741,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
             ) // Translate Item
             .toList(),
         onChanged: (v) {
-          setState(() {
-            _formData[section] ??= {};
-            _formData[section][field] = v;
-            debugPrint('[UI] Dropdown updated $section.$field = "$v"');
-          });
+          // #2018: NO setState here — the DropdownButtonFormField displays
+          // its own selection; a full-screen setState per pick is the same
+          // 12-section rebuild churn the text fields shed.
+          _formData[section] ??= {};
+          _formData[section][field] = v;
         },
       ),
     );
@@ -1528,14 +1549,15 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
                               CircleAvatar(
                                 radius: 70,
                                 backgroundColor: _initialsColor,
-                                child: Text(
-                                  _getInitials(
-                                    _formData['personalIdentification']?['fullName'],
-                                  ),
-                                  style: TextStyle(
-                                    fontSize: 70,
-                                    color: tokens.fg,
-                                    fontWeight: FontWeight.bold,
+                                child: ValueListenableBuilder<String>(
+                                  valueListenable: _fullNameForInitials,
+                                  builder: (context, fullName, _) => Text(
+                                    _getInitials(fullName),
+                                    style: TextStyle(
+                                      fontSize: 70,
+                                      color: tokens.fg,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ),
                               ),

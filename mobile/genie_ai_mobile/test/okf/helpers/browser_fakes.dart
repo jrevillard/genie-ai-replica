@@ -36,6 +36,7 @@ class FakeConceptBrowserRepository implements ConceptBrowserRepository {
   // the concept id -> serving repository, and the per-concept throwable.
   final Map<String, String> repoByConcept = {};
   final Map<String, Object> resolveThrows = {};
+  final Map<String, Completer<String>> heldResolves = {};
   int treeCalls = 0;
   int cardCalls = 0;
   int resolveCalls = 0;
@@ -49,6 +50,14 @@ class FakeConceptBrowserRepository implements ConceptBrowserRepository {
   Completer<ConceptCard> holdCard(String conceptId) {
     final completer = Completer<ConceptCard>();
     heldCards[conceptId] = completer;
+    return completer;
+  }
+
+  /// Holds a repository RESOLUTION in flight — the resolve leg's own
+  /// window, distinct from the card fetch's.
+  Completer<String> holdResolve(String conceptId) {
+    final completer = Completer<String>();
+    heldResolves[conceptId] = completer;
     return completer;
   }
 
@@ -87,6 +96,8 @@ class FakeConceptBrowserRepository implements ConceptBrowserRepository {
     resolveCalls++;
     final throwable = resolveThrows[conceptId];
     if (throwable != null) throw throwable;
+    final held = heldResolves[conceptId];
+    if (held != null) return held.future;
     // An unknown concept resolves to nothing — the honest "no visible
     // repository holds it" answer.
     return repoByConcept[conceptId];

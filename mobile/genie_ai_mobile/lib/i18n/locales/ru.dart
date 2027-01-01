@@ -1021,6 +1021,9 @@ const Map<String, dynamic> ruLocale = {
   "chatbot": {
     "sourcesBarLabel": "Связанные источники ({n})",
     "sourceUnavailable": "Этот источник недоступен для просмотра.",
+    "okfOriginMissing":
+        "Этого исходного документа нет в репозитории документов.",
+    "okfOriginalSource": "Первоисточник",
     "aiGeneratedNoDocs":
         "Сгенерировано ИИ — не основано на документах библиотеки",
     "translationUnavailable":

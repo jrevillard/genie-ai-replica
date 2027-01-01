@@ -1257,15 +1257,20 @@ function createConversationStore({ getDb }) {
     },
 
     // The reset's server-side chat purge (#1473): in one transaction, every
-    // chat-history row the user owns — the conversations their
-    // userConversations edge names, their messages and message-query edges,
-    // their queries (the Q&A records that carry the feedback), the folders
-    // their userFolders edge names, and every edge or reference row anchored
-    // on either side. The id sets are read in the first step and bound into
-    // the removals, so a removal can never race past a set it already
-    // computed. Analytics rows are NOT touched: they are derived data, and
-    // the reset contract (api-contracts.md) promises chat history, not usage
-    // statistics.
+    // chat-history row the user OWNS — the conversations their
+    // userConversations OWNER edge names, their messages and message-query
+    // edges, their queries (the Q&A records that carry the feedback), the
+    // folders their userFolders OWNER edge names, and every edge or
+    // reference row anchored on either side. Both ownership legs filter on
+    // edge.role == 'owner' — the #2441 predicate: a shared (viewer/editor)
+    // edge gives ACCESS, not ownership, so a reset must never destroy a
+    // conversation or folder another user created and shared (the id sets
+    // and the ownership-edge removals use the same filter, so no shared
+    // row is removed and no owned document is left dangling). The id sets
+    // are read in the first step and bound into the removals, so a removal
+    // can never race past a set it already computed. Analytics rows are NOT
+    // touched: they are derived data, and the reset contract
+    // (api-contracts.md) promises chat history, not usage statistics.
     async purgeUserChatGraph({ userKey, issSub }) {
       const db = getDb();
       const uid = userDocId(userKey);
@@ -1295,8 +1300,8 @@ function createConversationStore({ getDb }) {
           const sets = await trx.step(async () => {
             const cursor = await db.query(aql`
               LET uid = ${uid}
-              LET convIds = (FOR edge IN userConversations FILTER edge._from == uid RETURN edge._to)
-              LET folderIds = (FOR edge IN userFolders FILTER edge._from == uid RETURN edge._to)
+              LET convIds = (FOR edge IN userConversations FILTER edge._from == uid AND edge.role == 'owner' RETURN edge._to)
+              LET folderIds = (FOR edge IN userFolders FILTER edge._from == uid AND edge.role == 'owner' RETURN edge._to)
               LET convKeys = (FOR c IN conversations FILTER c._id IN convIds RETURN c._key)
               LET msgIds = (FOR m IN messages FILTER m.conversationId IN convKeys RETURN m._id)
               ${queryLeg}
@@ -1357,8 +1362,12 @@ function createConversationStore({ getDb }) {
             )
             RETURN LENGTH(removed)
           `);
-          await removeCountOf(aql`LET removed = (FOR edge IN userConversations FILTER edge._from == ${uid} REMOVE edge IN userConversations RETURN 1) RETURN LENGTH(removed)`);
-          await removeCountOf(aql`LET removed = (FOR edge IN userFolders FILTER edge._from == ${uid} REMOVE edge IN userFolders RETURN 1) RETURN LENGTH(removed)`);
+          const userConversations = await removeCountOf(
+            aql`LET removed = (FOR edge IN userConversations FILTER edge._from == ${uid} AND edge.role == 'owner' REMOVE edge IN userConversations RETURN 1) RETURN LENGTH(removed)`
+          );
+          const userFolders = await removeCountOf(
+            aql`LET removed = (FOR edge IN userFolders FILTER edge._from == ${uid} AND edge.role == 'owner' REMOVE edge IN userFolders RETURN 1) RETURN LENGTH(removed)`
+          );
           const conversationsRemoved = await removeCountOf(aql`
             LET removed = (FOR c IN conversations FILTER c._id IN ${sets.convIds} REMOVE c IN conversations RETURN 1)
             RETURN LENGTH(removed)
@@ -1373,7 +1382,13 @@ function createConversationStore({ getDb }) {
             messages,
             folders,
             queries,
-            edges: queryMessages + conversationCategories + conversationFiles + folderConversations
+            edges:
+              queryMessages +
+              conversationCategories +
+              conversationFiles +
+              folderConversations +
+              userConversations +
+              userFolders
           };
         }
       );

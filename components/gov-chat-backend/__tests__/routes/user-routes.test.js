@@ -297,7 +297,10 @@ describe('POST /api/me/reset-data', () => {
     const response = await authPost('/api/me/reset-data', {});
 
     expect(response.status).toBe(200);
-    expect(chatHistoryService.purgeChatData).toHaveBeenCalledWith('user-123', 'http://localhost:8080/realms/genie#user-123');
+    expect(chatHistoryService.purgeChatData).toHaveBeenCalledWith(
+      'user-123',
+      'http://localhost:8080/realms/genie#user-123'
+    );
     expect(response.body.chatDeletionFailed).toBe(false);
   });
 

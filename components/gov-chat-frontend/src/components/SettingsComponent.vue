@@ -529,21 +529,29 @@ export default {
       try {
         this.isLoading = true;
         const response = await userService.resetUserData();
-        if (response && response.filesDeletionFailed === true) {
+        // Independent ifs, never an else-if chain: the files cleanup and the
+        // chat purge are two separate post-commit steps and can fail
+        // together — a chain would report only the first failure and stay
+        // silent about the other (a false deletion claim, #1486 review).
+        const filesFailed = response && response.filesDeletionFailed === true;
+        const chatFailed = response && response.chatDeletionFailed === true;
+        if (filesFailed) {
           notificationService.warning(
             this.translate(
               'settings.userDataResetFilesFailed',
               'Your profile data has been reset, but some stored files could not be removed. Please contact an administrator.'
             )
           );
-        } else if (response && response.chatDeletionFailed === true) {
+        }
+        if (chatFailed) {
           notificationService.warning(
             this.translate(
               'settings.userDataResetChatFailed',
               'Your profile data has been reset, but some chat history could not be deleted. Please contact an administrator.'
             )
           );
-        } else {
+        }
+        if (!filesFailed && !chatFailed) {
           notificationService.success(
             this.translate('settings.userDataReset', 'Your profile data has been successfully reset.')
           );

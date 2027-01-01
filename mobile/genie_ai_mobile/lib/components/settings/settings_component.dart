@@ -314,12 +314,18 @@ class _SettingsComponentState extends ConsumerState<SettingsComponent> {
             });
             try {
               final response = await _userService.resetUserData();
+              // Independent ifs, never an else-if chain: the files cleanup
+              // and the chat purge are two separate post-commit steps and
+              // can fail together — a chain would report only the first
+              // failure and stay silent about the other (#1486 review). The
+              // ScaffoldMessenger queues the two SnackBars.
               if (response['filesDeletionFailed'] == true) {
                 _showSettingsSnackBar(
                   messenger,
                   "settings.userDataResetFilesFailed",
                 );
-              } else if (response['chatDeletionFailed'] == true) {
+              }
+              if (response['chatDeletionFailed'] == true) {
                 _showSettingsSnackBar(
                   messenger,
                   "settings.userDataResetChatFailed",

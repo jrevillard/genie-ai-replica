@@ -191,10 +191,10 @@ each knob governs and when to touch it.
 
 | Env var | What it governs | When to touch it |
 |---|---|---|
-| `MELT_PROVIDER` | Future-proof seam selector. Whitelisted by `tests/config-validator/` so a deployer can override the env file; the runtime constant is the actual current value. | Never today — there is only one backend implementation. |
+| `MELT_PROVIDER` | Future-proof seam selector — today only `victorialogs` exists, a hardcoded constant in `components/shared/lib/melt/index.js` (the variable is not read at runtime). | Never — overriding the variable does nothing. |
 | `VICTORIALOGS_URL` | VL HTTP base URL the MELT client reads; the client's constructor `baseURL` argument overrides it. | Only to point the Logs tab at a VictoriaLogs other than the stack's own (external cluster, remote node). |
 | `VICTORIALOGS_TENANT_ID` | Tenant header sent on `/select/logsql/*` calls (`AccountID:ProjectID`). | Only against a VL deployment that enforces multitenancy. |
-| `VL_QUERY_TIMEOUT_MS` | axios timeout for VL `query` and `hits` methods. | Raise for long scans that aggregate many rows. Lower for fast-fail dashboards. |
+| `VL_QUERY_TIMEOUT_MS` | axios timeout for VL `query` and `hits` methods. | Raise for long scans that aggregate many rows (the 7-day security scans are the precedent). Lower for fast-fail dashboards. |
 | `ENABLE_OBSERVABILITY` | Gate for the OTel SDK self-telemetry. The Logs tab itself stays functional regardless — VL + OTel Collector + LogsService do not depend on this flag. | Only when enabling or disabling the observability stack. |
 
 > **Tunables worth knowing** (not env vars, but operator-facing knobs in

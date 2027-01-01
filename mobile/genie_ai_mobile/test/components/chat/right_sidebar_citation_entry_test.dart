@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/right_sidebar_component.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
+import 'package:openapi/api.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_screen.dart';
 import 'package:genie_ai_mobile/services/i18n_service.dart';
 
@@ -89,12 +90,26 @@ void main() {
     // it through okf-server and opens the browser anyway.
     fake.repoByConcept['svc'] = 'repo-9';
     fake.pagesByRepo['repo-9'] = page(1, [row('svc')]);
-    const doc = {
+    // The origin resolver (#1938) reads the concept card's sources too.
+    fake.cardsByRepo['repo-9'] = {
+      'svc': ConceptCard(
+        repoId: 'repo-9',
+        conceptId: 'svc',
+        title: 'Service Directory',
+      ),
+    };
+    // Mutable like the production citation rows: the origin resolver
+    // (#1938) grafts the resolved repo id onto the row for the open path.
+    final doc = {
       'source': 'okf-concept',
       'concept_id': 'svc',
       'document_name': 'Service Directory',
     };
     await pumpSidebar(tester, documents: [doc]);
+    // #1938: the sidebar resolves the row's origin sources at render (one
+    // resolve, grafted onto the row) — let it land before the tap so the
+    // open path reuses the graft instead of racing its own resolve.
+    await tester.pump(const Duration(milliseconds: 50));
 
     await tester.tap(find.text('Service Directory'));
     await tester.pumpAndSettle();

@@ -9,6 +9,8 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:http/http.dart' as http;
 
 import 'package:genie_ai_mobile/config/keycloak_config.dart';
+import 'package:genie_ai_mobile/services/auth/auth_interceptor.dart'
+    show AuthException;
 import 'package:genie_ai_mobile/services/i18n_service.dart';
 import 'package:genie_ai_mobile/utils/theme_manager.dart';
 
@@ -44,6 +46,14 @@ Future<void> openRepositoryFile({
   try {
     // 2. Fetch the content through the authenticated client.
     response = await client.get(Uri.parse(viewUrl));
+  } on AuthException {
+    // The interceptor's refresh also failed — the session is over, not
+    // the document (the ladder's honest expired-session rung).
+    debugPrint("[WEB_UTILS] session expired");
+    _closeQuietly(openedWindow);
+    if (!context.mounted) return;
+    _notice(context, tr('sidebar.authError'));
+    return;
   } catch (e) {
     debugPrint("[WEB_UTILS] Network error: $e");
     _closeQuietly(openedWindow);
@@ -89,7 +99,7 @@ Future<void> openRepositoryFile({
     );
 
     if (isMarkdown) {
-      _handleMarkdownRender(openedWindow, blob, docMetadata);
+      _handleMarkdownRender(context, openedWindow, blob, docMetadata);
     } else {
       // Standard File
       final url = html.Url.createObjectUrlFromBlob(blob);
@@ -126,11 +136,19 @@ void _notice(BuildContext context, String message) {
 // --- HELPER FUNCTIONS (Restored Logic) ---
 
 void _handleMarkdownRender(
+  BuildContext context,
   html.WindowBase win,
   html.Blob blob,
   Map<String, dynamic> doc,
 ) {
   final reader = html.FileReader();
+  reader.onError.listen((e) {
+    // The read itself failed: the blank popup must not stand in for the
+    // document (the old completer closed the window + surfaced the error).
+    debugPrint("[WEB_UTILS] FileReader error: $e");
+    _closeQuietly(win);
+    if (context.mounted) _notice(context, tr('sidebar.launchError'));
+  });
   reader.onLoadEnd.listen((e) {
     try {
       final String text = reader.result as String;
@@ -191,7 +209,9 @@ $htmlContent
         () => html.Url.revokeObjectUrl(url),
       );
     } catch (err) {
+      debugPrint("[WEB_UTILS] Markdown render failed: $err");
       _downloadFallback(win, blob, doc);
+      if (context.mounted) _notice(context, tr('sidebar.launchError'));
     }
   });
   reader.readAsText(blob);
@@ -204,7 +224,7 @@ void _downloadFallback(
 ) {
   final url = html.Url.createObjectUrlFromBlob(blob);
   final anchor = html.AnchorElement(href: url)
-    ..download = doc['fileName'] ?? 'document.md';
+    ..download = doc['fileName'] ?? doc['file_name'] ?? 'document.md';
   anchor.click();
   html.Url.revokeObjectUrl(url);
   win.close();
@@ -250,7 +270,10 @@ bool _isMarkdown(Map<String, dynamic> doc) {
   final String? type = doc['type']?.toString().toLowerCase();
   if (type == 'markdown' || type == 'md') return true;
   final String name =
-      (doc['fileName'] ?? doc['document_name'] ?? doc['title'])
+      (doc['fileName'] ??
+              doc['document_name'] ??
+              doc['file_name'] ??
+              doc['title'])
           ?.toString()
           .toLowerCase() ??
       '';
@@ -260,7 +283,10 @@ bool _isMarkdown(Map<String, dynamic> doc) {
 String _getMimeType(Map<String, dynamic> doc) {
   final String? type = doc['type']?.toString().toLowerCase();
   final String name =
-      (doc['fileName'] ?? doc['document_name'] ?? doc['title'])
+      (doc['fileName'] ??
+              doc['document_name'] ??
+              doc['file_name'] ??
+              doc['title'])
           ?.toString()
           .toLowerCase() ??
       '';

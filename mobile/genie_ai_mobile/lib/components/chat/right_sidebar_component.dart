@@ -53,6 +53,15 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
   bool _faqTranslationFailed = false;
   String _currentLangCode = 'en';
 
+  // CAP-4 (W5): the origin documents an OKF concept card names. Backend
+  // citation rows NEVER carry `okfSources` — the web twin's store patches
+  // the same narrowed projection from the concept meta at load time; the
+  // mobile surface has no store, so the rows resolve the meta LIVE (one
+  // fetch per concept per session: the cache, guarded by the requested
+  // set) and a failure leaves no rows — the honest absence.
+  final Map<String, List<Map<String, dynamic>>> _originSourcesByConcept = {};
+  final Set<String> _originSourcesRequested = {};
+
   @override
   void initState() {
     super.initState();
@@ -730,22 +739,81 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
 
   /// CAP-4 (W5): the origin documents an OKF concept card names — the same
   /// secondary rows the Vue citizen surface renders under the answer cards
-  /// and this sidebar. A row the store settled as MISSING is a fact, not a
-  /// click: the muted row names it, the working file keeps its tap.
+  /// and this sidebar. The row's own `okfSources` wins (a caller that
+  /// carries them hands them in); otherwise the session cache, else the
+  /// live meta resolution fires. A row the store settled as MISSING is a
+  /// fact, not a click: the muted row names it, the working file keeps its
+  /// tap.
   List<Widget> _buildOriginRows(Map<String, dynamic> doc, AppTokens tokens) {
-    final dynamic sources = doc['okfSources'];
-    if (!isOkfConceptCitation(doc) || sources is! List || sources.isEmpty) {
-      return const [];
-    }
+    if (!isOkfConceptCitation(doc)) return const [];
+    final List<Map<String, dynamic>>? sources = _sourcesFor(doc);
+    if (sources == null || sources.isEmpty) return const [];
     return [
       for (var i = 0; i < sources.length; i++)
-        if (sources[i] is Map)
-          _buildOriginRow(
-            (sources[i] as Map).cast<String, dynamic>(),
-            i,
-            tokens,
-          ),
+        _buildOriginRow(sources[i], i, tokens),
     ];
+  }
+
+  /// The row's origin sources: the row's own `okfSources` when it carries
+  /// one, else the session cache — and a null return means "not resolved
+  /// yet", which fires the live resolution.
+  List<Map<String, dynamic>>? _sourcesFor(Map<String, dynamic> doc) {
+    final dynamic direct = doc['okfSources'];
+    if (direct is List) return direct.cast<Map<String, dynamic>>();
+    final conceptRef = okfConceptRef(doc);
+    if (conceptRef == null) return null;
+    final cached = _originSourcesByConcept[conceptRef.conceptId];
+    if (cached != null) return cached;
+    _resolveOriginSources(doc, conceptRef);
+    return null;
+  }
+
+  /// Resolves one concept's origin sources through okf-server (the same
+  /// narrowing the CAP-2 projection serves the web store) and lands them in
+  /// the session cache. A failure caches an EMPTY list — the rows stay
+  /// absent, and the concept is never re-fetched this session.
+  ///
+  /// A resolution that ANSWERED also grafts the repo id onto the row, so
+  /// the shared open path (`openOkfCitation`) reuses it instead of running
+  /// a second resolve for the same concept. A FAILED resolution grafts
+  /// nothing — the open path's own resolve is its fresh attempt.
+  Future<void> _resolveOriginSources(
+    Map<String, dynamic> doc,
+    OkfConceptRef conceptRef,
+  ) async {
+    final conceptId = conceptRef.conceptId;
+    _originSourcesRequested.add(conceptId);
+    List<Map<String, dynamic>> sources = const [];
+    try {
+      final repository = ref.read(conceptBrowserRepositoryProvider);
+      String? repoId = conceptRef.repoId.isEmpty ? null : conceptRef.repoId;
+      repoId ??= await repository.resolveRepo(conceptId);
+      if (repoId != null) {
+        // The graft serves the shared open path (one resolve per concept).
+        // An immutable row (a const test fixture) cannot carry it — the
+        // open path's own resolve answers instead.
+        try {
+          doc['repo_id'] = repoId;
+        } catch (_) {}
+        final card = await repository.fetchCard(repoId, conceptId);
+        sources = [
+          for (final s in card.sources)
+            {
+              if (s.kind != null) 'kind': s.kind,
+              if (s.fileId != null) 'file_id': s.fileId,
+              if (s.fileName != null) 'file_name': s.fileName,
+              if (s.resource != null) 'resource': s.resource,
+              if (s.missing != null) 'missing': s.missing,
+            },
+        ];
+      }
+    } catch (e) {
+      debugPrint(
+        'sidebar.originSources resolve_failed concept=$conceptId error=$e',
+      );
+    }
+    if (!mounted) return;
+    setState(() => _originSourcesByConcept[conceptId] = sources);
   }
 
   Widget _buildOriginRow(

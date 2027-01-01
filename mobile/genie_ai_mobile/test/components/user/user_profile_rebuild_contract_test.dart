@@ -158,4 +158,38 @@ void main() {
           'the 12-section setState churn.',
     );
   });
+
+  testWidgets('the initials avatar follows the typed name without a screen '
+      'rebuild', (tester) async {
+    // The avatar's initials read the fullName; with the per-keystroke
+    // setState gone they follow through their own notifier subtree.
+    await pumpScreen(tester);
+    expect(
+      await wentQuiet(tester, 10),
+      isTrue,
+      reason: 'screen storming before interaction',
+    );
+
+    final field = find.widgetWithText(
+      TextFormField,
+      'Full name (including aliases)',
+    );
+    final saveBefore = appBarSaveButton(tester);
+    await tester.enterText(field, 'Maria');
+    await tester.pump();
+    final saveAfter = appBarSaveButton(tester);
+
+    expect(
+      find.text('M'),
+      findsOneWidget,
+      reason: 'single-word name initials = first letter',
+    );
+    expect(
+      identical(saveBefore, saveAfter),
+      isTrue,
+      reason:
+          'The initials update must rebuild only the initials subtree, '
+          'never the whole screen.',
+    );
+  });
 }

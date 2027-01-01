@@ -20,8 +20,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/right_sidebar_component.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
+import 'package:genie_ai_mobile/services/auth/auth_interceptor.dart';
 import 'package:genie_ai_mobile/services/i18n_service.dart';
 import 'package:http/http.dart' as http;
+import 'package:openapi/api.dart';
 
 import '../../okf/helpers/browser_fakes.dart';
 
@@ -32,9 +34,15 @@ class FakeRepositoryClient extends http.BaseClient {
   Uint8List body = Uint8List.fromList(utf8.encode('%PDF-1.4 fake'));
   String contentType = 'application/pdf';
 
+  /// When set, the client throws instead of answering — the interceptor's
+  /// expired-session shape (it throws AuthException, never returns a 401).
+  Object? throwOnSend;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requested.add(request.url);
+    final thrown = throwOnSend;
+    if (thrown != null) throw thrown;
     return http.StreamedResponse(
       Stream.value(body),
       status,
@@ -194,5 +202,88 @@ void main() {
 
     expect(client.requested, hasLength(1));
     expect(find.text(tr('chatbot.sourceUnavailable')), findsOneWidget);
+  });
+
+  testWidgets(
+    'origin rows resolve LIVE from the concept meta when the row carries '
+    'none',
+    (tester) async {
+      // Backend citation rows never carry okfSources; the web twin's store
+      // patches the CAP-2 projection from the concept meta — the sidebar
+      // resolves it live, once per concept per session.
+      fake.repoByConcept['svc'] = 'repo-9';
+      fake.cardsByRepo['repo-9'] = {
+        'svc': ConceptCard(
+          repoId: 'repo-9',
+          conceptId: 'svc',
+          title: 'Service Directory',
+          sources: [
+            ConceptCardSource(
+              kind: 'file',
+              fileId: 'f-1',
+              fileName: 'origin.pdf',
+            ),
+          ],
+        ),
+      };
+      const doc = {
+        'source': 'okf-concept',
+        'concept_id': 'svc',
+        'document_name': 'Service Directory',
+      };
+      await pumpSidebar(tester, documents: [doc]);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('origin.pdf'), findsOneWidget);
+      expect(fake.cardCalls, 1);
+
+      // A second row naming the SAME concept reuses the session cache.
+      const doc2 = {
+        'source': 'okf-concept',
+        'concept_id': 'svc',
+        'document_name': 'Service Directory (again)',
+      };
+      await pumpSidebar(tester, documents: [doc2]);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('origin.pdf'), findsOneWidget);
+      expect(fake.cardCalls, 1, reason: 'one fetch per concept per session');
+    },
+  );
+
+  testWidgets(
+    'a failed meta resolution leaves no origin rows (honest absence)',
+    (tester) async {
+      fake.repoByConcept['svc'] = 'repo-9';
+      fake.cardThrows['svc'] = Exception('404');
+      const doc = {
+        'source': 'okf-concept',
+        'concept_id': 'svc',
+        'document_name': 'Service Directory',
+      };
+      await pumpSidebar(tester, documents: [doc]);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('origin.pdf'), findsNothing);
+    },
+  );
+
+  testWidgets('an expired session answers the auth notice, not the generic '
+      'open error', (tester) async {
+    client.throwOnSend = AuthException('Session expired');
+    const doc = {
+      'id': 'file-1',
+      'fileName': 'report.pdf',
+      'title': 'The report',
+    };
+    await pumpSidebar(tester, documents: [doc]);
+
+    await tester.tap(find.text('The report'));
+    await settleUntil(
+      tester,
+      () => find.text(tr('sidebar.authError')).evaluate().isNotEmpty,
+    );
+
+    expect(client.requested, hasLength(1));
+    expect(find.text(tr('sidebar.authError')), findsOneWidget);
   });
 }

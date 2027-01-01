@@ -54,6 +54,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
 
   Map<String, dynamic> _formData = {};
 
+  // #2018 follow-up: the initials avatar reads the typed full name, and
+  // with the per-keystroke setState gone it would go stale until an
+  // unrelated rebuild. The notifier rebuilds ONLY the initials subtrees.
+  final ValueNotifier<String> _fullNameForInitials = ValueNotifier<String>('');
+
   bool _showIconSelector = false;
   String _iconTab = 'preset';
   Color _initialsColor = ThemeManager().tokens.brand;
@@ -124,11 +129,14 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
     } else {
       _loadProfile();
     }
+    _fullNameForInitials.value =
+        _formData['personalIdentification']?['fullName']?.toString() ?? '';
   }
 
   @override
   void dispose() {
     debugPrint('[PROFILE SCREEN] dispose() called');
+    _fullNameForInitials.dispose();
     _tabController.dispose();
     super.dispose();
   }
@@ -173,6 +181,8 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
           debugPrint('[PROFILE SCREEN] Stack trace: $stack');
           rethrow;
         }
+        _fullNameForInitials.value =
+            _formData['personalIdentification']?['fullName']?.toString() ?? '';
       });
     } catch (e, stack) {
       debugPrint('[PROFILE SCREEN] FAILED TO LOAD PROFILE: $e');
@@ -617,14 +627,15 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
                     xfile == null &&
                     file == null &&
                     assetPath == null
-                ? Text(
-                    _getInitials(
-                      _formData['personalIdentification']?['fullName'],
-                    ),
-                    style: TextStyle(
-                      fontSize: 50,
-                      color: tokens.fg,
-                      fontWeight: FontWeight.bold,
+                ? ValueListenableBuilder<String>(
+                    valueListenable: _fullNameForInitials,
+                    builder: (context, fullName, _) => Text(
+                      _getInitials(fullName),
+                      style: TextStyle(
+                        fontSize: 50,
+                        color: tokens.fg,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   )
                 : null,
@@ -674,9 +685,13 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
           // #2018: NO setState here. The TextFormField owns its displayed
           // text state — a setState on every keystroke rebuilt the whole
           // 12-section screen (the rebuild churn the profile screen cannot
-          // be interacted with under). Recording the value is enough.
+          // be interacted with under). Recording the value is enough; the
+          // initials avatar follows through its own notifier subtree.
           _formData[section] ??= {};
           _formData[section][field] = v.isEmpty ? null : v;
+          if (section == 'personalIdentification' && field == 'fullName') {
+            _fullNameForInitials.value = v;
+          }
           debugPrint(
             '[UI] TextField updated $section.$field = "${v.isEmpty ? "null" : v}"',
           );
@@ -1531,14 +1546,15 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
                               CircleAvatar(
                                 radius: 70,
                                 backgroundColor: _initialsColor,
-                                child: Text(
-                                  _getInitials(
-                                    _formData['personalIdentification']?['fullName'],
-                                  ),
-                                  style: TextStyle(
-                                    fontSize: 70,
-                                    color: tokens.fg,
-                                    fontWeight: FontWeight.bold,
+                                child: ValueListenableBuilder<String>(
+                                  valueListenable: _fullNameForInitials,
+                                  builder: (context, fullName, _) => Text(
+                                    _getInitials(fullName),
+                                    style: TextStyle(
+                                      fontSize: 70,
+                                      color: tokens.fg,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ),
                               ),

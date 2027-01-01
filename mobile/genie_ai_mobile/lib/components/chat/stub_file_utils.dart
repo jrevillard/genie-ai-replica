@@ -13,6 +13,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../config/keycloak_config.dart';
+import '../../services/auth/auth_interceptor.dart' show AuthException;
 import '../../services/i18n_service.dart';
 import '../../utils/theme_manager.dart';
 
@@ -45,6 +46,13 @@ Future<({Uint8List bytes, String fileName})?> fetchRepositoryFile({
   final http.Response response;
   try {
     response = await client.get(Uri.parse(viewUrl));
+  } on AuthException {
+    // The interceptor's refresh also failed — the session is over, not
+    // the document (the ladder's honest expired-session rung).
+    debugPrint('$logTag session_expired exception');
+    if (!context.mounted) return null;
+    _notice(context, tr('sidebar.authError'));
+    return null;
   } catch (e) {
     debugPrint('$logTag fetch_failed error=$e');
     if (!context.mounted) return null;
@@ -120,9 +128,13 @@ Future<void> openRepositoryFile({
 
 /// The name the temp file carries — the metadata's file name when it has
 /// one (the OS viewer picks the application by extension), the file id
-/// otherwise. Path separators never survive into it.
+/// otherwise. Path separators never survive into it. OKF origin rows carry
+/// the snake_case `file_name` (the CAP-2 projection's shape).
 String _resolveFileName(Map<String, dynamic> docMetadata, String fileId) {
-  final dynamic raw = docMetadata['fileName'] ?? docMetadata['document_name'];
+  final dynamic raw =
+      docMetadata['fileName'] ??
+      docMetadata['document_name'] ??
+      docMetadata['file_name'];
   final String name = raw?.toString() ?? '';
   final String safe = name.replaceAll(RegExp(r'[/\\]'), '_');
   return safe.isEmpty || !safe.contains('.') ? '$fileId.bin' : safe;

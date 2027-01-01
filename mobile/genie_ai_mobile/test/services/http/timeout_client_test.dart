@@ -98,11 +98,11 @@ void main() {
       'the bound covers time-to-HEADERS only — a body that streams longer than the bound is not cut',
       () async {
         final client = TimeoutClient(
-          inner: DelayedStreamingClient(
-            const Duration(milliseconds: 20),
-            ['chunk-1', 'chunk-2', 'chunk-3'],
-            chunkDelay: const Duration(milliseconds: 30),
-          ),
+          inner: DelayedStreamingClient(const Duration(milliseconds: 20), [
+            'chunk-1',
+            'chunk-2',
+            'chunk-3',
+          ], chunkDelay: const Duration(milliseconds: 30)),
           timeout: const Duration(milliseconds: 50),
         );
         final response = await client

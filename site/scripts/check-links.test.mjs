@@ -594,6 +594,18 @@ test('accepts a blob link whose label carries no line number', () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test('ignores a label whose digit run is a version, not a tail line pin', () => {
+  // `main.js:0.2.149` ends in `.149`: the tail-anchored pin read finds no
+  // `:digits` at the label's end, so the version is never taken for a line
+  // and compared against the anchor (#3378 review).
+  const root = sourcePage(
+    '[`main.js:0.2.149`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L430)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /label cites/);
+});
+
 test('compares a line RANGE between label and anchor', () => {
   const root = sourcePage(
     '[`main.js:434-436`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434-L436) then [`main.js:434-436`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434-435)\n'

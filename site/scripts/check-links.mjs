@@ -617,6 +617,16 @@ const LABELED_BLOB_ANCHOR = new RegExp(
   String.raw`\[([^\]]+)\]\([^)\s]*(?:${BLOB_ORIGINS_SRC})/-/blob/[^)\s]*#L(\d+(?:-L?\d+)?)\)`,
   'g'
 );
+// The line pin a link LABEL carries, for the agreement check: the pin must be
+// the label's TAIL — a citation label names a path and ends with its line.
+// A pin read from the middle of a label would take a version (`charts:0.2.149`)
+// for a line — the same non-reference shape the prose scans leave alone — and
+// report a mismatch against the anchor that is no fault of the citation.  The
+// tail anchor is what rejects it: `:0` inside `charts:0.2.149` is not the
+// label's end, so no tail match survives.  A citation label is usually a code
+// span, so the pin may be followed by the span's closing marks — those (and
+// emphasis/space) are the only things allowed after the pin.
+const LABEL_TAIL_PIN = new RegExp(`(${LINE_PIN.source})[\`*_~\\s]*$`);
 
 // Schemes whose run is never a document reference: the text after the scheme
 // is an address or a number, not a path any scan can check (#3369).  The list
@@ -838,9 +848,9 @@ function checkSourcePaths(file, lineNo, text) {
   const inSpan = (index) => spans.some(([from, to]) => index >= from && index < to);
   for (const m of text.matchAll(LABELED_BLOB_ANCHOR)) {
     if (inSpan(m.index)) continue;
-    const labelPin = LINE_PIN.exec(m[1]);
+    const labelPin = LABEL_TAIL_PIN.exec(m[1]);
     if (!labelPin) continue;
-    const label = parsePins(labelPin[0]);
+    const label = parsePins(labelPin[1]);
     const anchor = parsePins(`#L${m[2]}`);
     const same = label.length === anchor.length && label.every(([s, e], i) => anchor[i][0] === s && anchor[i][1] === e);
     if (!same) {

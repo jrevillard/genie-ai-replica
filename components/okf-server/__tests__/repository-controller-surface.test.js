@@ -900,6 +900,17 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     });
   });
 
+  it('transitionLifecycle forwards declare_okf_version into the payload (W5.1 — the Joi schema must not strip it)', async () => {
+    const lifecycleService = require('../src/host/composition').lifecycleService;
+    const { res } = await drive(controller.transitionLifecycle, {
+      body: { action: 'publish', declare_okf_version: '0.3' }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(lifecycleService.transition).toHaveBeenCalledWith('r1', 'publish', expect.anything(), {
+      payload: { declare_okf_version: '0.3' }
+    });
+  });
+
   it('exportRepoZip streams the bundle with attachment headers', async () => {
     const { res } = await drive(controller.exportRepoZip);
     expect(res.statusCode).toBe(200);

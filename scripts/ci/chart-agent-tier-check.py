@@ -59,7 +59,10 @@ def workloads(docs):
         if not isinstance(doc, dict) or doc.get("kind") != "Deployment":
             continue
         labels = (
-            doc.get("spec", {}).get("template", {}).get("metadata", {}).get("labels", {})
+            doc.get("spec", {})
+            .get("template", {})
+            .get("metadata", {})
+            .get("labels", {})
         )
         component = labels.get("genieai.io/component")
         if component:
@@ -169,7 +172,8 @@ def check_tier_on(docs, failures):
         fleet = containers(agent)
         mounts = fleet[0].get("volumeMounts", []) if fleet else []
         if not any(
-            mount.get("mountPath") == CATALOG_MOUNT and mount.get("readOnly") for mount in mounts
+            mount.get("mountPath") == CATALOG_MOUNT and mount.get("readOnly")
+            for mount in mounts
         ):
             failures.append(
                 f"the {AGENT_COMPONENT} Deployment mounts no read-only tool catalog at "
@@ -179,7 +183,9 @@ def check_tier_on(docs, failures):
 
     service = services(docs).get(AGENT_SERVICE)
     if service is None:
-        failures.append(f"the agent tier is on, but the chart renders no {AGENT_SERVICE} Service")
+        failures.append(
+            f"the agent tier is on, but the chart renders no {AGENT_SERVICE} Service"
+        )
     else:
         published = service_ports(service)
         if not published:
@@ -267,7 +273,9 @@ def main(argv):
         for failure in failures:
             print(f"  {failure}")
         print()
-        print("the agent tier does not render as a whole, or one switch does not drive it")
+        print(
+            "the agent tier does not render as a whole, or one switch does not drive it"
+        )
         return 1
     print("the agent tier renders whole, and one switch drives it")
     return 0

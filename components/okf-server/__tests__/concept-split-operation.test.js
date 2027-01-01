@@ -59,6 +59,7 @@ const META_ROW = (over = {}) => ({
   body: BODY,
   lifecycle_status: 'draft',
   trust_tier: 'curated',
+  verified: [{ by: 'human:carol', at: '2026-01-01' }],
   bundle_version: 4,
   ingest_labels: ['acl:open'],
   graph_name: 'OKF_r1_v1',
@@ -205,6 +206,11 @@ describe('splitConcept — CAP-1: the lossless, ceiling-bounded split', () => {
     // ...and parts 2..N carry sources[] UNCHANGED — provenance is not partitioned.
     for (const call of upsertConceptMeta.mock.calls.slice(0, -1)) {
       expect(call[1].sources).toEqual(META_ROW().sources);
+    }
+    // F1 class (#3288, W2.1): the tier's evidence column travels WITH the
+    // carried tier — a split part is never a tier beside no evidence.
+    for (const call of upsertConceptMeta.mock.calls) {
+      expect(call[1].verified).toEqual([{ by: 'human:carol', at: '2026-01-01' }]);
     }
   });
 
@@ -726,5 +732,27 @@ describe('splitConcept controller — CAP-4: the write surface holds', () => {
     expect(nextErr).toBeTruthy();
     expect(nextErr.status).toBe(404);
     expect(upsertConceptMeta).not.toHaveBeenCalled();
+  });
+});
+
+describe('W5.1 review round — the split carries the intake dir (code-review finding, #3288)', () => {
+  test('every part inherits the ORIGINAL row dir (the flattened path would re-derive "")', async () => {
+    getConceptMeta.mockResolvedValue(META_ROW({ dir: 'sub/deep' }));
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    const calls = upsertConceptMeta.mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2); // a real split happened
+    for (const call of calls) {
+      expect(call[1].dir).toBe('sub/deep'); // never clobbered to '', not even on the part-1 overwrite
+    }
+  });
+
+  test('a row with NO dir field (legacy) still splits cleanly (parts carry undefined — writer derives)', async () => {
+    getConceptMeta.mockResolvedValue(META_ROW({}));
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    for (const call of upsertConceptMeta.mock.calls) {
+      // buildMetaDoc's typeof guard treats undefined exactly like absence —
+      // dirnamePosix(path) fallback
+      expect(call[1].dir).toBeUndefined();
+    }
   });
 });

@@ -19,6 +19,7 @@ const {
   sinceQuerySchema
 } = require('../validators/repository-validator.js');
 const { intentName, nameFromSource, slugFor } = require('../../../../src/domain/repository/slug');
+const { isRootConceptId } = require('../../../../src/domain/repository/okf-vocabulary');
 // Story #978 — metrics helpers (fail-soft if OTel collector is unavailable).
 // Lazy + try/catch because getMeter() may throw at module-load when the SDK
 // is uninitialized (notably in jest unit tests that mock the shared-lib).
@@ -1866,7 +1867,7 @@ function createRepositoryController({
       // and body/label writes anywhere else, stay frozen until retract (their
       // content is baked into the serving graph's chunks).
       const repoDoc = await repoService.getById(repo_id, { authz: authzForService(req) });
-      if (!(concept_id === 'index' && hasMarkdown)) {
+      if (!(isRootConceptId(concept_id) && hasMarkdown)) {
         assertWritable(repoDoc);
       }
       let updated;
@@ -2479,11 +2480,12 @@ function createRepositoryController({
     try {
       const { repo_id } = req.params;
       const body = validate(lifecycleSchema, req.body || {});
-      const { action, frontmatter } = body;
+      const { action, frontmatter, declare_okf_version } = body;
       await repoService.getById(repo_id, { authz: authzForService(req) });
-      const result = await lifecycleService.transition(repo_id, action, actorFrom(req), {
-        payload: frontmatter ? { frontmatter } : {}
-      });
+      const payload = {};
+      if (frontmatter) payload.frontmatter = frontmatter;
+      if (declare_okf_version) payload.declare_okf_version = declare_okf_version; // W5.1: the declare action
+      const result = await lifecycleService.transition(repo_id, action, actorFrom(req), { payload });
       res.status(200).json(result);
     } catch (err) {
       next(err);
@@ -2499,7 +2501,7 @@ function createRepositoryController({
   async function exportRepoZip(req, res, next) {
     try {
       const repo = await repoService.getById(req.params.repo_id, { authz: authzForService(req) });
-      const { buffer } = await bundleExportService.buildBundleZip(repo.repo_id);
+      const { buffer } = await bundleExportService.buildBundleZip(repo.repo_id, { okf_version: repo.okf_version });
       const fileName = bundleExportService.bundleFileName(repo, repo.version || 0);
       // AUDIT (David, 2026-08-31: every repository action is traceable) — an
       // export hands the full content to the caller; it belongs in the log.
@@ -2555,12 +2557,13 @@ function createRepositoryController({
     try {
       const { repo_id } = req.params;
       const repo = await repoService.getById(repo_id, { authz: authzForService(req) });
-      const [conformance, parsed, indexed, failed, rejected] = await Promise.all([
+      const [conformance, parsed, indexed, failed, rejected, skipped] = await Promise.all([
         conformanceService.getRepoMetrics(repo_id),
         conceptMetaService.countByIndexStatus(repo_id, 'parsed'),
         conceptMetaService.countByIndexStatus(repo_id, 'indexed'),
         conceptMetaService.countByIndexStatus(repo_id, 'failed'),
-        conceptMetaService.countByIndexStatus(repo_id, 'rejected')
+        conceptMetaService.countByIndexStatus(repo_id, 'rejected'),
+        conceptMetaService.countByIndexStatus(repo_id, 'skipped') // W3.2 (#3288)
       ]);
       res.status(200).json({
         repo_id,
@@ -2569,7 +2572,7 @@ function createRepositoryController({
         conversion: repo.conversion || null,
         rag_drain_active: repo.rag_drain_active === true,
         rag_ingestion: repo.rag_ingestion || null,
-        indexing: { parsed, indexed, failed, rejected },
+        indexing: { parsed, indexed, failed, rejected, skipped },
         ...conformance
       });
     } catch (err) {

@@ -11,9 +11,8 @@ homes: the env template; compose when a path is given).
 import json
 import math
 
-import pytest
-
 import capture_baseline as cb
+import pytest
 
 
 def _approx(a, b):
@@ -300,7 +299,9 @@ def test_capture_anchor_refuses_report_missing_a_counter(monkeypatch):
 
     monkeypatch.setattr(cb, "_run_anchor_eval", fake_run)
     with pytest.raises(RuntimeError, match="n_unmapped_chunk_keys"):
-        cb.capture_anchor(runs=1, gold=cb.Path("gold.json"), out_dir=cb.Path("/tmp/z1"), seed=1)
+        cb.capture_anchor(
+            runs=1, gold=cb.Path("gold.json"), out_dir=cb.Path("/tmp/z1"), seed=1
+        )
 
 
 def _artifact_kw(anchor=None):

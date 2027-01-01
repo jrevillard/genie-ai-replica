@@ -58,20 +58,28 @@ describe('conformance-service — validateConcept (pure)', () => {
     }
   });
 
-  test('BAD_ACTOR_PREFIX — generated.by with bad prefix', () => {
+  test('W2.2 actor tolerance — a bare actor (no scheme, no id/version) warns MALFORMED_ACTOR', () => {
     const { issues } = validateConcept(parsedConcept({ generated: { by: 'unknown-actor', at: '2026-01-01' } }));
-    expect(issues.some((i) => i.code === 'BAD_ACTOR_PREFIX')).toBe(true);
+    expect(issues.some((i) => i.code === 'MALFORMED_ACTOR' && i.severity === 'warning')).toBe(true);
+    expect(issues.some((i) => i.code === 'BAD_ACTOR_PREFIX')).toBe(false); // the retired code
   });
 
-  test('BAD_ACTOR_PREFIX — accepts agent/ and agent: and human: and process:', () => {
-    for (const by of ['agent/llm', 'agent:okf-producer', 'human:alice', 'process:batch']) {
+  test('W2.2 actor tolerance — the legacy prefixes and the spec forms all pass', () => {
+    for (const by of [
+      'agent/llm',
+      'agent:okf-producer',
+      'human:alice',
+      'process:batch',
+      'team:data',
+      'reference_agent/gemini-2.5-pro'
+    ]) {
       expect(validateConcept(parsedConcept({ generated: { by } })).issues).toEqual([]);
     }
   });
 
-  test('BAD_ACTOR_PREFIX — checks verified[].by too', () => {
+  test('W2.2 actor tolerance — checks verified[].by too', () => {
     const { issues } = validateConcept(parsedConcept({ verified: [{ by: 'badbot' }] }));
-    expect(issues.some((i) => i.code === 'BAD_ACTOR_PREFIX')).toBe(true);
+    expect(issues.some((i) => i.code === 'MALFORMED_ACTOR' && i.severity === 'warning')).toBe(true);
     expect(issues[0].field_path).toContain('verified');
   });
 
@@ -93,19 +101,70 @@ describe('conformance-service — validateConcept (pure)', () => {
     expect(validateConcept(parsedConcept({ sources: [{ resource: 'https://x.com' }] })).issues).toEqual([]);
   });
 
+  test('W5.4 attested computation — missing runtime warns (SPEC §10)', () => {
+    const { issues } = validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', title: 'Run' } }));
+    const w = issues.find((i) => i.code === 'ATTESTED_MISSING_RUNTIME');
+    expect(w).toBeTruthy();
+    expect(w.severity).toBe('warning');
+    expect(w.field_path).toBe('frontmatter.runtime');
+  });
+
+  test('W5.4 attested computation — runtime present passes clean', () => {
+    expect(
+      validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'python:3.11' } })).issues
+    ).toEqual([]);
+  });
+
+  test('W5.4 attested computation — executor without attester warns (SPEC §10)', () => {
+    const { issues } = validateConcept(
+      parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'python:3.11', executor: 'ci-runner-1' } })
+    );
+    const w = issues.find((i) => i.code === 'ATTESTED_MISSING_ATTESTER');
+    expect(w).toBeTruthy();
+    expect(w.severity).toBe('warning');
+    expect(w.field_path).toBe('frontmatter.attester');
+  });
+
+  test('W5.4 attested computation — executor+attester passes; attester alone fine; other types unscoped', () => {
+    expect(
+      validateConcept(
+        parsedConcept({
+          frontmatter: { type: 'Attested Computation', runtime: 'py', executor: 'ci', attester: 'sigstore' }
+        })
+      ).issues
+    ).toEqual([]);
+    expect(
+      validateConcept(
+        parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'py', attester: 'sigstore' } })
+      ).issues
+    ).toEqual([]);
+    // the MAY warnings scope to the Attested Computation type ONLY — a
+    // Policy concept carrying an executor is none of conformance's business
+    expect(validateConcept(parsedConcept({ frontmatter: { type: 'Policy', executor: 'ci' } })).issues).toEqual([]);
+  });
+
+  test('W5.4 attested computation — blank runtime is missing; blank executor demands no attester', () => {
+    const missing = validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: '  ' } }));
+    expect(missing.issues.some((i) => i.code === 'ATTESTED_MISSING_RUNTIME')).toBe(true);
+    expect(
+      validateConcept(parsedConcept({ frontmatter: { type: 'Attested Computation', runtime: 'py', executor: '' } }))
+        .issues
+    ).toEqual([]);
+  });
+
   test('multiple issues collected, no throw — with a hard/warning severity split', () => {
     const parsed = parsedConcept({
       frontmatter: {}, // MISSING_TYPE (hard)
       status: 'bad', // INVALID_STATUS_ENUM (warning)
       stale_after: 'nope', // UNPARSEABLE_STALE_AFTER (warning)
       sources: [{ author: 'X' }], // SOURCE_MISSING_RESOURCE (warning)
-      generated: { by: 'robot:unknown' } // BAD_ACTOR_PREFIX (hard)
+      generated: { by: '' } // MALFORMED_ACTOR (hard — the W2.2 integrity case)
     });
     const result = validateConcept(parsed);
     expect(result.issues.length).toBe(5);
     expect(result.valid).toBe(false);
     // hardErrors = the structural integrity violations; the rest are warnings.
-    expect(result.hardErrors.map((i) => i.code).sort()).toEqual(['BAD_ACTOR_PREFIX', 'MISSING_TYPE']);
+    expect(result.hardErrors.map((i) => i.code).sort()).toEqual(['MALFORMED_ACTOR', 'MISSING_TYPE']);
     expect(result.hardErrors.every((i) => i.severity === 'error')).toBe(true);
     const warnings = result.issues.filter((i) => i.severity === 'warning');
     expect(warnings.map((i) => i.code).sort()).toEqual([

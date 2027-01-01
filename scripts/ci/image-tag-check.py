@@ -81,10 +81,7 @@ import yaml
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-HELPER = (
-    REPO_ROOT
-    / "charts/genieai-umbrella/templates/_lib/_service-factory.tpl"
-)
+HELPER = REPO_ROOT / "charts/genieai-umbrella/templates/_lib/_service-factory.tpl"
 
 # The GENIE.AI image repositories the chart owns: every image under the
 # chart's registry is one of these; the upstream images are not.
@@ -95,9 +92,7 @@ OWNED = "registry.gitlab.com/international-telecommunications-union/genie-ai/"
 # lane is dataprep-only; the family lanes retired with the legacy-query
 # family, #3143) — so a value the operator could set wrong (and break the
 # pull of an image that has no slim build) is not a values knob.
-SLIM_CAPABLE = (
-    "genie-ai-dataprep-arango",
-)
+SLIM_CAPABLE = ("genie-ai-dataprep-arango",)
 
 # The upstream images the chart installs with their own pins. They are
 # never affected by the version or the variant.
@@ -158,7 +153,7 @@ def assert_helper_agreement():
     block = re.search(
         r'define "genieai-umbrella\.imagePullPolicy"(.*?)\{\{-? *end -?\}\}',
         text,
-        re.S,
+        re.DOTALL,
     )
     if not block:
         return [
@@ -175,7 +170,8 @@ def assert_helper_agreement():
         return [
             "the pull-policy rule drifted: the helper matches %r, this check "
             "matches %r — one rule, two homes, and a render that follows one "
-            "while this check follows the other" % (pattern.group(1), RELEASE_VERSION.pattern)
+            "while this check follows the other"
+            % (pattern.group(1), RELEASE_VERSION.pattern)
         ]
     return []
 
@@ -190,7 +186,9 @@ def images(rendered):
         pod_spec = (
             spec.get("template", {}).get("spec", {}) if "template" in spec else spec
         )
-        containers = (pod_spec.get("containers") or []) + (pod_spec.get("initContainers") or [])
+        containers = (pod_spec.get("containers") or []) + (
+            pod_spec.get("initContainers") or []
+        )
         for container in containers:
             image = container.get("image")
             if not image:
@@ -353,7 +351,9 @@ def main():
         )
         return 1
 
-    print("the version, the variant and the pin resolve as documented, and the pull-policy rule is the helper's own")
+    print(
+        "the version, the variant and the pin resolve as documented, and the pull-policy rule is the helper's own"
+    )
     return 0
 
 

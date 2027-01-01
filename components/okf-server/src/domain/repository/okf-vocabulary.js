@@ -58,9 +58,39 @@ const ALL_TYPES = [...CONTENT_TYPES, ...RESERVED_INDEX_TYPES];
  */
 const STATUS_VALUES = ['draft', 'stable', 'deprecated'];
 
+/**
+ * SPEC v0.3 §3.1 reserved basenames that are NEVER a concept: `log.md` is
+ * the crawl/bundle run log at every level, and the zip intake drops it
+ * silently (never a concept, never an error). `index.md` is ALSO reserved —
+ * but as IDENTITY (the bundle root imports as a concept, concept_id
+ * 'index'), so it deliberately does NOT appear in this intake-filter set.
+ */
+const RESERVED_NON_CONCEPT_BASENAMES = ['log.md'];
+
+/**
+ * THE BUNDLE-ROOT identity — the BARE concept_id `'index'` (W5.1, ADR okf-046
+ * §8.1). Deliberately narrower than concept-meta's `is_index` disjunction
+ * (which also accepts path 'index.md' and the authorial types): the zip
+ * intake's `uniquifySlug` guarantees exactly ONE entry per import carries the
+ * bare id — any second index.md in the tree gets a hash suffix — so this
+ * predicate names the BUNDLE ROOT whatever folder the producer wrapped it in
+ * (the live Kenya class: `kenya-okf/index.md` imports flattened with a
+ * non-empty dir), while a section index never collides. Consumers today: the
+ * two §8.1 gates in ingest/_importOneConcept (frontmatter merge + metadata
+ * landing) and the controller's index-is-the-head maintenance gate.
+ *
+ * @param {string} conceptId
+ * @returns {boolean}
+ */
+function isRootConceptId(conceptId) {
+  return conceptId === 'index';
+}
+
 module.exports = {
   CONTENT_TYPES,
   RESERVED_INDEX_TYPES,
   ALL_TYPES,
-  STATUS_VALUES
+  STATUS_VALUES,
+  RESERVED_NON_CONCEPT_BASENAMES,
+  isRootConceptId
 };

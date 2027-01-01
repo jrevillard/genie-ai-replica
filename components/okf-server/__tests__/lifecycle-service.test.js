@@ -1368,3 +1368,49 @@ describe('#2537 — the repo-transition hold bound', () => {
     }
   });
 });
+
+describe('W5.1 declare_okf_version at publish (ADR okf-046 D3, #3288)', () => {
+  test('publish with payload declare_okf_version stamps the repo doc (registry declaration flips)', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null, okf_version: '0.2' });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const res = await lifecycleService.transition(
+      REPO,
+      'publish',
+      { sub: 'steward-1' },
+      { payload: { declare_okf_version: '0.3' } }
+    );
+    expect(res).toMatchObject({ ok: true, action: 'publish' });
+    expect(mockDb._stores.okf_repositories[REPO].okf_version).toBe('0.3');
+  });
+
+  test('the declare SURVIVES a no-change publish (declaration recorded, the 409 still names the version)', async () => {
+    seedRepo({
+      lifecycle_state: 'publish',
+      version: 1,
+      okf_version: '0.2',
+      bundles: [{ bundle_version: 1, file_id: 'f1' }]
+    });
+    fingerprintOfCurrentVersion.mockResolvedValueOnce('live-fp'); // the noop gate sees a match
+    await expect(
+      lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }, { payload: { declare_okf_version: '0.3' } })
+    ).rejects.toMatchObject({ code: 'PUBLISH_NO_CHANGES', status: 409 });
+    expect(mockDb._stores.okf_repositories[REPO].okf_version).toBe('0.3');
+    expect(mintVersion).not.toHaveBeenCalled();
+  });
+
+  test('a declare with a non-string value is refused 400 — nothing written', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null, okf_version: '0.2' });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] });
+    await expect(
+      lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }, { payload: { declare_okf_version: 3 } })
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
+    expect(mockDb._stores.okf_repositories[REPO].okf_version).toBe('0.2'); // untouched
+  });
+
+  test('publish WITHOUT a declare leaves okf_version untouched', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null, okf_version: '0.2' });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] });
+    await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
+    expect(mockDb._stores.okf_repositories[REPO].okf_version).toBe('0.2');
+  });
+});

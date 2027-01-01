@@ -52,12 +52,17 @@ describeWithDatabase('concept-meta store against a real ArangoDB', () => {
   test('requeueRepoForRedrain resets the drain fields and only sets a graph when given', async () => {
     await seed({ _key: 'q1', repo_id: 'rq', index_status: 'failed', graph_name: 'G1', ingest_attempts: 5 });
     await seed({ _key: 'q2', repo_id: 'rq', index_status: 'indexed', graph_name: 'G1' });
+    // W3.2 (#3288): a SKIPPED row is not a concept — the reset must leave it
+    // skipped (the worker would otherwise chunk a non-concept on redrain).
+    await seed({ _key: 'q3', repo_id: 'rq', index_status: 'skipped', graph_name: 'G1' });
     const n = await store.requeueRepoForRedrain('rq', null);
     expect(n).toBe(2);
     const q1 = await db.collection(META).document('q1');
     expect(q1).toMatchObject({ index_status: 'parsed', graph_name: 'G1', ingest_attempts: 0, last_error: null });
+    await expect(db.collection(META).document('q3')).resolves.toMatchObject({ index_status: 'skipped' });
     await store.requeueRepoForRedrain('rq', 'G2');
     await expect(db.collection(META).document('q1')).resolves.toMatchObject({ graph_name: 'G2' });
+    await expect(db.collection(META).document('q3')).resolves.toMatchObject({ graph_name: 'G1' });
   });
 
   test('requeueFailedForReingest: the repo-wide call binds nothing extra (the live-500 trap)', async () => {

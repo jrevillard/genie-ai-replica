@@ -278,7 +278,8 @@ function createVersionService(deps) {
         // serving completion, not publishing).
         const gateReasons = [];
         // CONFORMANCE gate — severity is the contract (David, 2026-09-12):
-        // HARD_ERROR_CODES (MISSING_TYPE, BAD_ACTOR_PREFIX → severity 'error')
+        // severity-'error' issues (MISSING_TYPE, the W2.2 MALFORMED_ACTOR
+        // integrity case; the MALFORMED_ACTOR vocabulary residual warns)
         // BLOCK publishing; warnings are advisory — recorded on the meta row
         // and fixable via Autocorrect, never a silent blocker. The previous
         // any-issue gate bricked crawl-imported repos on trivial warnings like

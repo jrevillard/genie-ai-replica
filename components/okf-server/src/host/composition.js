@@ -758,6 +758,7 @@ function conformanceService() {
       conceptMeta: () => conceptMetaService(),
       statusValues: require('../domain/repository/okf-vocabulary').STATUS_VALUES,
       utcToday: () => require('luxon').DateTime.now().toUTC().toISODate(),
+      utcNow: () => require('luxon').DateTime.now().toUTC().toMillis(),
       recordOp,
       withSpan,
       logger
@@ -824,7 +825,15 @@ function parserService() {
       deriveTrustTier: domainParser.deriveTrustTier,
       conceptIdFromPath: domainParser.conceptIdFromPath,
       extractCitationsFromBody: domainParser.extractCitationsFromBody,
-      extractWikiLinks: domainParser.extractWikiLinks
+      extractWikiLinks: domainParser.extractWikiLinks,
+      // W4.1 (§6, ADR okf-046 D1): the path-resolution helper surface — the
+      // ONE §6/§12.1 authority (pathResolution is the domain module; the shim
+      // re-exports so the flat services' callers and W5.3's superseded_by
+      // resolve through the same objects).
+      resolvePathField: domainParser.resolvePathField,
+      classifyPathValue: domainParser.classifyPathValue,
+      versionAllowsRootRetry: domainParser.versionAllowsRootRetry,
+      dirnamePosix: domainParser.dirnamePosix
     });
     _parser = svc;
   }
@@ -1858,6 +1867,9 @@ module.exports = {
   },
   get parserService() {
     return parserService();
+  },
+  get repositoryService() {
+    return repoService();
   },
   get vllmModelCache() {
     return vllmModelCacheSvc();

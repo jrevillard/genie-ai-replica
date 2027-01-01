@@ -7,12 +7,19 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 /// The path_provider fake the browser widget suites share (hoisted from
 /// the screen suite — one copy to extend when a test needs another path).
 class FakePathProviderPlatform extends PathProviderPlatform {
-  FakePathProviderPlatform(this.documentsPath);
+  FakePathProviderPlatform(this.documentsPath, {this.tempPath});
 
   final String documentsPath;
 
+  /// Optional temp-dir override (the document-open suites write there);
+  /// null leaves getTemporaryPath unanswered.
+  final String? tempPath;
+
   @override
   Future<String?> getApplicationDocumentsPath() async => documentsPath;
+
+  @override
+  Future<String?> getTemporaryPath() async => tempPath;
 }
 
 /// Manual fake over the repository seam (house pattern — no mocking

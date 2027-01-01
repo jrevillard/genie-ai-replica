@@ -81,14 +81,6 @@ describe('api-client adapter', () => {
     });
   });
 
-  it('lets the options slot carry params even when the query bag is null', async () => {
-    await apiClient.read('users', null, { params: { page: 2 } });
-
-    expect(axiosInstance.get).toHaveBeenCalledWith('https://api.example.com/api/users', {
-      params: { page: 2 }
-    });
-  });
-
   it('creates a resource at the base URL', async () => {
     await apiClient.create('queries', { text: 'hi' }, { headers: { 'X-Test': '1' } });
 

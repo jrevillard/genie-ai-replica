@@ -401,7 +401,7 @@ describe('agentic activation wiring on the BFF container', () => {
     // the flag and its target must never half-wire on one deployment
     // channel).
     const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
-    expect(envJ2).toMatch(/AGENT_SERVICE_URL=\{\{ agent_service_url \| default\('http:\/\/agent-service:8010'\) \}\}/);
+    expect(envJ2).toMatch(/AGENT_SERVICE_URL=\{\{ agent_service_url \| default\('http:\/\/agent-service:8010', true\) \}\}/);
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     expect(groupVars).toMatch(/^agent_service_url: "http:\/\/agent-service:8010"$/m);
   });
@@ -552,24 +552,26 @@ describe('the web-search egress is deployed behind the pii service', () => {
     const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
     expect(envJ2).toMatch(/AGENT_SEARXNG_URL=\{\{ agent_searxng_url \| default\(''\) \}\}/);
     // The ONE PII_SERVICE_URL render is the okf-server's line 294, UNCHANGED —
-    // the agent container drinks it through compose interpolation. A second
-    // render with default('') (or a pii_service_url group var at "") would
-    // flip this line to EMPTY (jinja's default fires on undefined only).
-    expect(envJ2).toMatch(/PII_SERVICE_URL=\{\{ pii_service_url \| default\('http:\/\/pii-service:8000'\) \}\}/);
+    // the agent container drinks it through compose interpolation. The row
+    // carries the empty-string flag (#3359), so a pii_service_url group var
+    // at "" renders the working endpoint, not the EMPTY value that (with
+    // jinja's default firing on undefined only) used to flip this line.
+    expect(envJ2).toMatch(/PII_SERVICE_URL=\{\{ pii_service_url \| default\('http:\/\/pii-service:8000', true\) \}\}/);
     expect(envJ2).toMatch(
-      /AGENT_WEB_SEARCH_ENABLED=\{\{ agent_web_search_enabled \| default\('0'\) \| string \| trim \}\}/
+      /AGENT_WEB_SEARCH_ENABLED=\{\{ agent_web_search_enabled \| default\('0', true\) \| string \| trim \}\}/
     );
     // The DERIVATION, not a passthrough: the pii service runs when EITHER
     // consumer needs it — the OKF pillar or the agent's web search.
     expect(envJ2).toMatch(
-      /PII_SERVICE_ENABLED=\{\{ '1' if \(okf_enabled \| default\('0'\) \| string \| trim\) == '1' or \(agent_web_search_enabled \| default\('0'\) \| string \| trim\) == '1' else '0' \}\}/
+      /PII_SERVICE_ENABLED=\{\{ '1' if \(okf_enabled \| default\('0', true\) \| string \| trim\) == '1' or \(agent_web_search_enabled \| default\('0', true\) \| string \| trim\) == '1' else '0' \}\}/
     );
 
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     expect(groupVars).toMatch(/^agent_web_search_enabled: "0"$/m);
     expect(groupVars).toMatch(/^agent_searxng_url: ""$/m);
-    // pii_service_url is deliberately ABSENT from group_vars — a definition,
-    // even at "", would flip env.j2 line 294's default to an empty render.
+    // pii_service_url is deliberately ABSENT from group_vars — the compose
+    // default is the right shape for every deployment, and since #3359 even
+    // an "" definition renders safely; absence stays the documented shape.
     expect(groupVars).not.toMatch(/^pii_service_url:/m);
 
     // The seeded file, ANCHORED (the tool-catalog gate's pattern): the var

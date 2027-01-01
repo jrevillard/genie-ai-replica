@@ -20,6 +20,8 @@ pins:
   - "docker-compose.yaml:3556: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
   - "configs/otel/otel-collector-config.yaml:92: VICTORIALOGS_URL_HOST"
   - "docker-compose.yaml:3557: VICTORIALOGS_URL_HOST=${VICTORIALOGS_URL_HOST:-victorialogs}"
+  - "docker-compose.yaml:327: ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}"
+  - "docker-compose.yaml:1066: VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}"
   - "docker-compose.yaml:1311: VLLM_MODEL_ID=$"
   - "docker-compose.yaml:1314: VLLM_LLM_MODEL_ID=$"
   - "docker-compose.yaml:2731: ibm-granite/granite-4.1-8b"
@@ -218,7 +220,7 @@ reader is fail-closed), not a budget.
 
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
-| `ENABLE_OBSERVABILITY` | `0` | root | `0`/`1` (not `true`/`false`) |
+| `ENABLE_OBSERVABILITY` | `0` (Compose defaults it at `docker-compose.yaml:327`) | root | `0`/`1` (not `true`/`false`) |
 | `GRAFANA_ADMIN_USER` | `admin` | grafana | |
 | `GRAFANA_PORT` | `3002` | grafana | Host port; avoids Backend port conflict |
 | `VICTORIAMETRICS_RETENTION` | `30d` | victoriametrics | |
@@ -229,14 +231,14 @@ reader is fail-closed), not a budget.
 | `VICTORIALOGS_TENANT_ID_ACCOUNT_ID` | `0` (Ansible derives it from `victorialogs_tenant_id` at `deploy/ansible/templates/env.j2:743`; Compose passes it to the collector at `docker-compose.yaml:3558`) | otel-collector | AccountID HTTP header on the collector's VictoriaLogs writes. The collector does not split `VICTORIALOGS_TENANT_ID` — override the combined variable without the matching split vars and collector writes land on tenant `0:0` while the backend reads the overridden tenant. An EMPTY part of the tenant (`42:`) falls back to `0` on every surface — the Ansible split (`default('0', true)`), the backend client (`part || '0'`, `components/shared/lib/melt/victorialogs-client.js:146`) and Compose (`${VAR:-0}`) — and writer and reader must keep agreeing on that rule. |
 | `VICTORIALOGS_TENANT_ID_PROJECT_ID` | `0` (Ansible derives it at `deploy/ansible/templates/env.j2:744`; Compose passes it to the collector at `docker-compose.yaml:3559`) | otel-collector | ProjectID HTTP header on the collector's VictoriaLogs writes. Same pairing rule as `VICTORIALOGS_TENANT_ID_ACCOUNT_ID`. |
 | `VICTORIATRACES_RETENTION` | `30d` | victoriatraces | |
-| `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`) | backend | Future-proof seam selector for the OTel metrics/logs/traces exporter. Whitelisted by `tests/config-validator/` so a deployer may override the env file; the runtime constant is the actual current value. Today there is only one backend implementation. |
+| `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`; the variable is not read at runtime, so overriding it does nothing) | backend | Future-proof seam selector for the OTel metrics/logs/traces exporter. Today there is only one backend implementation. |
 | `OTEL_TRACES_SAMPLER_RATE` | `100.0` | backend, opea | 0.0–100.0 |
 | `KONG_TRACING_INSTRUMENTATIONS` | `request` | kong | |
 | `KONG_TRACING_SAMPLING_RATE` | `1.0` | kong | 0.0–1.0 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` | backend, opea, kong | Base URL for OTLP |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | _(not set — collector derives `/v1/logs` from `OTEL_EXPORTER_OTLP_ENDPOINT`)_ | backend, opea | Set only when the logs endpoint must override the inferred one (signal-specific URL is used as-is; no path appended). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | _(not set — collector derives `/v1/traces` from `OTEL_EXPORTER_OTLP_ENDPOINT`)_ | backend, opea | Set only when the traces endpoint must override the inferred one. |
-| `VL_QUERY_TIMEOUT_MS` | `30000` | backend | axios timeout for VictoriaLogs `query` / `hits` |
+| `VL_QUERY_TIMEOUT_MS` | `30000` (Compose defaults it at `docker-compose.yaml:1066`) | backend | axios timeout for VictoriaLogs `query` / `hits` |
 
 ## Prompts (override defaults)
 

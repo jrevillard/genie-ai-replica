@@ -46,6 +46,10 @@ let config = { ...defaults };
  * A document with no top-level `properties` carries no schema to compile
  * and is accepted as-is — a schema-less config is a legacy config, not a
  * broken one.
+ *
+ * Exported so the build-time contract test
+ * (src/__tests__/config-quickhelp-contract.test.js) enforces the SAME
+ * schema verdict on the files that ship — one copy of the rules, not two.
  */
 const validateConfig = (data) => {
   if (!data || typeof data !== 'object' || !data.properties) return true;
@@ -211,4 +215,4 @@ async function loadConfig() {
 }
 
 export { loadConfig as default };
-export { config, validateQuickHelpButtons };
+export { config, validateConfig, validateQuickHelpButtons };

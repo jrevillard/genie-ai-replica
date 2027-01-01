@@ -18,7 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { validateQuickHelpButtons } = require('../config-loader');
+const { validateConfig, validateQuickHelpButtons } = require('../config-loader');
 
 const SOURCES = [
   {
@@ -166,5 +166,45 @@ describe('Quick Help button contract across every shipped configuration', () => 
     expect(wrongPlacement).toEqual([]);
     expect(missingSchema).toEqual([]);
     expect(schemaWithoutEnum).toEqual([]);
+  });
+
+  // The title contract (#3384): the runtime title gate owns the
+  // failure. A schema-carrying configuration with a valid id and a
+  // missing title used to be refused at boot by the document's own
+  // schema (`title` in the buttons' `required`) while the runtime gate
+  // renders a per-card broken card with its caption — the module's own
+  // rule — and the mobile (which parses ungated) degrades the same
+  // way. The schema no longer requires `title`: a title-less button
+  // boots and renders broken, on both platforms.
+  it.each(SOURCES.map((source) => [source.label, source]))(
+    '%s: the button schema no longer requires a title',
+    (_label, source) => {
+      for (const name of shippedFiles(source)) {
+        const cfg = readJson(path.join(source.dir, name));
+        const items = cfg?.properties?.features?.properties?.chat?.properties?.quickHelp?.properties?.buttons?.items;
+        expect(Array.isArray(items?.required)).toBe(true);
+        expect(items.required).not.toContain('title');
+      }
+    }
+  );
+
+  // The loader verdict, on the WEB source only: those are the files the
+  // web's loader fetches and compiles (the document is its own schema,
+  // so the mutation validates against itself). The mobile document
+  // carries its own dialect the web never serves — its bundled file's
+  // schema block is inert metadata the mobile never compiles — so the
+  // schema-verdict assertion would test nothing there.
+  it('web: a title-less button still validates — the runtime gate owns the failure', () => {
+    const source = SOURCES.find((s) => s.label.startsWith('web'));
+    expect(source).toBeTruthy();
+    for (const name of shippedFiles(source)) {
+      const cfg = readJson(path.join(source.dir, name));
+      const buttons = buttonsOf(cfg);
+      expect(buttons.length).toBeGreaterThanOrEqual(1);
+      for (const button of buttons) delete button.title;
+      expect(() => validateConfig(cfg)).not.toThrow();
+      // The id contract is untouched by the title relaxation.
+      expect(() => validateQuickHelpButtons(cfg)).not.toThrow();
+    }
   });
 });

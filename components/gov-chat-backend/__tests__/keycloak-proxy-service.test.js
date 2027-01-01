@@ -76,7 +76,7 @@ require('../src/host/identity/user-provisioning-service').setAdapterFactories({
 });
 
 function mockCursor(result) {
-  return { next: jest.fn().mockResolvedValue(result), all: jest.fn().mockResolvedValue([]) };
+  return { next: jest.fn().mockResolvedValue(result) };
 }
 
 // A cursor-shaped answer for queries whose rows the code only counts or
@@ -85,6 +85,13 @@ function mockCursor(result) {
 function mockEmptyCursor() {
   return mockCursor(undefined);
 }
+
+// The EXPECTED tombstone digest, computed here rather than through
+// erasureTombstoneKey: this suite must remain an INDEPENDENT oracle of the
+// digest scheme (a change to the shared function must turn these tests red,
+// not pass both sides), while the AQL-site coupling it guards is pinned by
+// the adapter test.
+const sha256hex = (s) => require('crypto').createHash('sha256').update(s).digest('hex');
 
 // The invalidation broadcasts every Redis client created during the test
 // published — one entry per publish call.
@@ -318,20 +325,20 @@ describe('keycloak-proxy-service', () => {
       expect(cleanupAql.query).toContain('u._key !=');
       expect(cleanupAql.query).toContain('SHA256(u.iss_sub) == ');
       expect(cleanupAql.query).toContain('REMOVE u IN users');
-      const expectedDigest = require('crypto').createHash('sha256').update('https://kc.example#sub-1').digest('hex');
+      const expectedDigest = sha256hex('https://kc.example#sub-1');
       expect(cleanupAql.query).toContain(`"${expectedDigest}"`);
     });
 
-    it('should drop every non-system field from the erased document (#1469)', async () => {
+    it('keeps exactly the system-owned set and drops every user-writable field (#1469, #1441)', async () => {
       // The erasure is STRUCTURAL: a REPLACE that keeps exactly the
-      // system-owned keep set (ERASURE_PRESERVED_FIELDS — the tombstone and
-      // audit markers) and sets the erasure markers. Every user-writable or
-      // unknown field drops — the identity fields, the profile sections, the
-      // aggregated customSettings, legacy firstName/lastName/username and any
-      // top-level key the open profile writer stored. The keep set below is
-      // an INDEPENDENT copy: a field added to the production constant turns
-      // this test red (mutation gate) while the single source keeps the
-      // erasure vocabulary in one place.
+      // system-owned keep set (ERASURE_PRESERVED_FIELDS) and sets the
+      // erasure markers. Every user-writable or unknown field drops — the
+      // identity fields, the profile sections, the aggregated
+      // customSettings, legacy firstName/lastName/username, the client
+      // preference keys and any top-level key the open profile writer
+      // stored. The keep set below is an INDEPENDENT copy: a field added to
+      // the production constant turns this test red (mutation gate) while
+      // the single source keeps the erasure vocabulary in one place.
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -352,12 +359,12 @@ describe('keycloak-proxy-service', () => {
       const updateAql = capturedAql[1];
       expect(updateAql).toHaveProperty('query');
       expect(updateAql.query).toContain('REPLACE u WITH MERGE(KEEP(u, ');
-      // The keep bind carries EXACTLY the system-owned set — nothing else
-      // survives the REPLACE
-      expect(updateAql.query).toContain(
-        JSON.stringify(['createdAt', 'updatedAt', 'deletedAt', 'erasedAt', 'erased_key'])
-      );
-      // Identity and profile PII are absent from the keep set: they drop
+      // The keep bind carries EXACTLY the system-owned set (erasedAt and
+      // updatedAt are absent: the statement writes both itself) — nothing
+      // else survives the REPLACE
+      expect(updateAql.query).toContain(JSON.stringify(['createdAt', 'deletedAt', 'erased_key']));
+      // Identity, profile and preference fields are absent from the keep
+      // set: they drop
       const kept = JSON.parse(updateAql.query.match(/KEEP\(u, (\[.*?\])/)[1]);
       for (const dropped of [
         'email',
@@ -368,8 +375,19 @@ describe('keycloak-proxy-service', () => {
         'sub',
         'iss',
         'iss_sub',
+        'emailVerified',
+        'pendingEmailChange',
         'personalIdentification',
-        'customSettings'
+        'civilRegistration',
+        'addressResidency',
+        'identityTravel',
+        'healthMedical',
+        'employment',
+        'financialTax',
+        'criminalLegal',
+        'transportation',
+        'customSettings',
+        'muslimPreferences'
       ]) {
         expect(kept).not.toContain(dropped);
       }
@@ -419,52 +437,8 @@ describe('keycloak-proxy-service', () => {
       const updateAql = capturedAql[1];
       // Exact assignment with the bound digest — the comment text alone must
       // not satisfy this assertion (mutation gate).
-      const expectedDigest = require('crypto').createHash('sha256').update('https://kc.example#sub-1').digest('hex');
+      const expectedDigest = sha256hex('https://kc.example#sub-1');
       expect(updateAql.query).toContain(`erased_key: "${expectedDigest}"`);
-    });
-
-    it('should drop every profile section and email-adjacent field on the erased document (#1441, #1469)', async () => {
-      // The users document carries the gov-profile sections written by
-      // user-profile-service, plus email-adjacent state and the aggregated
-      // customSettings. The structural REPLACE drops them by construction —
-      // none may appear in the keep bind, or a section could survive the
-      // erasure the way the pre-REPLACE null-list leaked unknown keys.
-      keycloakProxyService._clearTokenCache();
-      global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
-
-      const capturedAql = [];
-      const db = {
-        query: jest.fn().mockImplementation((aqlObj) => {
-          capturedAql.push(aqlObj);
-          if (capturedAql.length === 1)
-            return Promise.resolve(mockCursor({ sub: 'uuid-abc', issSub: 'https://kc.example#sub-1' }));
-          return Promise.resolve(mockEmptyCursor());
-        })
-      };
-      dbService.getConnection.mockResolvedValue(Promise.resolve(db));
-
-      await keycloakProxyService.deleteUser('user-key');
-
-      const updateAql = capturedAql[1];
-      const kept = JSON.parse(updateAql.query.match(/KEEP\(u, (\[.*?\])/)[1]);
-      const mustDrop = [
-        'personalIdentification',
-        'civilRegistration',
-        'addressResidency',
-        'identityTravel',
-        'healthMedical',
-        'employment',
-        'financialTax',
-        'criminalLegal',
-        'transportation',
-        'emailVerified',
-        'pendingEmailChange',
-        'customSettings',
-        'muslimPreferences'
-      ];
-      for (const field of mustDrop) {
-        expect(kept).not.toContain(field);
-      }
     });
 
     it('should delete the uploaded files directory after the erasure commits (#1441)', async () => {
@@ -580,7 +554,7 @@ describe('keycloak-proxy-service', () => {
       // duplicate), never an erased document (iss_sub absent).
       keycloakProxyService._clearTokenCache();
       db.query = jest.fn().mockResolvedValue(mockEmptyCursor());
-      const keptDigest = require('crypto').createHash('sha256').update('https://kc.example#sub-1').digest('hex');
+      const keptDigest = sha256hex('https://kc.example#sub-1');
       db.query.mockResolvedValueOnce(mockCursor({ sub: null, issSub: null, erasedKey: keptDigest })); // already-erased doc
       db.query.mockResolvedValueOnce(mockEmptyCursor()); // ArangoDB erasure must still run
       dbService.getConnection.mockResolvedValue(Promise.resolve(db));
@@ -620,7 +594,7 @@ describe('keycloak-proxy-service', () => {
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
-      const keptDigest = require('crypto').createHash('sha256').update('https://kc.example#sub-1').digest('hex');
+      const keptDigest = sha256hex('https://kc.example#sub-1');
       const capturedAql = [];
       const db = {
         query: jest.fn().mockImplementation((aqlObj) => {

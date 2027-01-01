@@ -17,8 +17,11 @@ const { createHash } = require('node:crypto');
  * Both JS sides MUST call this function — never reimplement the digest
  * inline. The removal connector is the ONE sanctioned exception: it compares
  * digests IN AQL (SHA256(u.iss_sub) == erasedKey) so the scan never leaves
- * the database process — SHA256() is the same primitive, lowercase hex, and
- * the coupling is pinned by the connector's test. ANY change to this
+ * the database process — SHA256() is the same primitive, lowercase hex.
+ * The coupling is pinned by TWO tests: the connector's test pins the AQL
+ * call site, and the keycloak-proxy-service suite pins the scheme itself
+ * (its expected digests are computed inline, deliberately independent of
+ * this function, so a scheme change turns them red). ANY change to this
  * function's scheme must move that AQL site in the same commit.
  *
  * @param {string} issSub - User identifier (iss#sub format)

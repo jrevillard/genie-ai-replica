@@ -68,52 +68,52 @@ describe('adapters/arangodb user-deletion-store', () => {
 
   it('erases the document structurally: KEEP of the system fields plus the erasure markers (#1469)', async () => {
     const { db, query } = fakeDb(undefined);
-    const keepFields = ['createdAt', 'updatedAt', 'erased_key'];
 
-    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', 'digest', keepFields);
+    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', 'digest');
 
     const [template] = query.mock.calls[0];
     expect(template.query).toContain('FILTER u._key == ');
     // Structural erasure: a REPLACE whose KEEP carries ONLY the system-owned
-    // fields — every other field drops, no null-list to maintain (#1469)
+    // fields (the connector's own fixed constant — erasedAt/updatedAt are
+    // written by the statement itself) — every other field drops, no
+    // null-list to maintain (#1469)
     expect(template.query).toContain('REPLACE u WITH MERGE(KEEP(u, ');
+    expect(template.bindVars.value1).toEqual(['createdAt', 'deletedAt', 'erased_key']);
     expect(template.query).toContain('deleted: true');
     expect(template.query).toContain('erased_key: ');
     expect(template.query).toContain('? u.erased_key');
     expect(template.query).toContain('roles: []');
     expect(template.query).toContain('active: false');
-    expect(template.bindVars).toEqual({ value0: 'u1', value1: keepFields, value2: 'digest' });
+    expect(template.bindVars.value2).toBe('digest');
   });
 
   it('keeps the existing tombstone on a re-delete (erasedKey null)', async () => {
     const { db, query } = fakeDb(undefined);
 
-    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', null, []);
+    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', null);
 
     const [template] = query.mock.calls[0];
     expect(template.query).toContain('? u.erased_key');
-    expect(template.bindVars).toEqual({ value0: 'u1', value1: [], value2: null });
+    expect(template.bindVars.value2).toBeNull();
   });
 
-  describe('removeDuplicatesByTombstone', () => {
-    it('removes by tombstone digest in ONE atomic statement (#1458)', async () => {
-      const { db, query } = fakeDb(undefined);
+  it('removes by tombstone digest in ONE atomic statement (#1458)', async () => {
+    const { db, query } = fakeDb(undefined);
 
-      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
+    await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
 
-      const [template] = query.mock.calls[0];
-      // The candidate filter REQUIRES a non-null iss_sub: an erased document
-      // (iss_sub absent) can never match — the #1458 mass-REMOVE hazard is
-      // structurally impossible whatever the bound digest is
-      expect(template.query).toContain('u.iss_sub != null');
-      expect(template.query).toContain('u._key != ');
-      // Digest-targeted: the candidate's iss_sub must hash to the bound
-      // tombstone digest, server-side (one statement — the digest comparison
-      // and the REMOVE share the query's snapshot)
-      expect(template.query).toContain('SHA256(u.iss_sub) == ');
-      expect(template.query).toContain('REMOVE u IN users');
-      expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest' });
-    });
+    const [template] = query.mock.calls[0];
+    // The candidate filter REQUIRES a non-null iss_sub: an erased document
+    // (iss_sub absent) can never match — the #1458 mass-REMOVE hazard is
+    // structurally impossible whatever the bound digest is
+    expect(template.query).toContain('u.iss_sub != null');
+    expect(template.query).toContain('u._key != ');
+    // Digest-targeted: the candidate's iss_sub must hash to the bound
+    // tombstone digest, server-side (one statement — the digest comparison
+    // and the REMOVE share the query's snapshot)
+    expect(template.query).toContain('SHA256(u.iss_sub) == ');
+    expect(template.query).toContain('REMOVE u IN users');
+    expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest' });
   });
 
   it('answers null when no document matches the soft delete', async () => {

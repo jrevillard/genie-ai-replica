@@ -20,13 +20,15 @@
 //   Soft-deletes the user document of issSub, stamping deletedAt and updatedAt
 //   with `at`; resolves to the updated document, or null when no document
 //   matched.
-// @property {(userKey: string, erasedKey: string|null, keepFields: string[]) => Promise<void>} eraseUser
+// @property {(userKey: string, erasedKey: string|null) => Promise<void>} eraseUser
 //   Erases the user document STRUCTURALLY (#1469): REPLACES it with exactly
-//   the system-owned keepFields (the tombstone and audit markers) plus the
-//   erasure markers (deleted: true, erasedAt, updatedAt, roles: [], active:
-//   false) — every other field drops by construction, whatever the writer
-//   that stored it. Writes the tombstone digest before the identity is gone;
-//   keeps an existing digest when erasedKey is null (idempotent re-delete).
+//   the system-owned ERASURE_PRESERVED_FIELDS (the tombstone and audit
+//   markers — one fixed constant, the connector imports it from the domain)
+//   plus the erasure markers (deleted: true, erasedAt, updatedAt, roles: [],
+//   active: false) — every other field drops by construction, whatever the
+//   writer that stored it. Writes the tombstone digest before the identity is
+//   gone; keeps an existing digest when erasedKey is null (idempotent
+//   re-delete).
 // @property {(erasedKey: string, userKey: string) => Promise<void>} removeDuplicatesByTombstone
 //   Removes every user document whose iss_sub digests to erasedKey (the
 //   tombstone digest) except userKey -- the duplicate a racing provision

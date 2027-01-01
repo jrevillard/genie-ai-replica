@@ -4,6 +4,12 @@
 // collection. The provisioning service keeps the tombstone digest, the cache
 // policy and logging.
 const { aql } = require('arangojs');
+// The keep set is ONE fixed system-owned constant: the erasure carries no
+// caller-supplied field list (the signature that pretended otherwise made
+// the reader resolve plumbing that never varies). Adapters may import the
+// domain's field vocabulary (the C3 rule; user-profile-store imports the
+// domain errors the same way).
+const { ERASURE_PRESERVED_FIELDS } = require('../../domain/user/jit-fields');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
@@ -40,7 +46,7 @@ function createUserDeletionStore({ getDb }) {
       await getDb().query(aql`REMOVE { _key: ${userKey} } IN users`);
     },
 
-    async eraseUser(userKey, erasedKey, keepFields) {
+    async eraseUser(userKey, erasedKey) {
       // Tombstone digest contract: shared/lib/erasure-tombstone.js.
       // The tombstone digest is written BEFORE iss_sub is gone, so
       // provisioning can recognize and refuse the erased subject instead of
@@ -49,17 +55,17 @@ function createUserDeletionStore({ getDb }) {
       // it would destroy the protection on an idempotent re-delete.
       //
       // The erasure is STRUCTURAL (#1469): a REPLACE that keeps exactly the
-      // system-owned keepFields (the tombstone and audit markers) and sets
-      // the erasure markers. Every other field drops -- the profile
-      // sections, the aggregated customSettings, legacy identity fields and
-      // any unknown top-level key the open profile writer may have stored
-      // -- so the erasure is complete by construction, with no writer
+      // system-owned ERASURE_PRESERVED_FIELDS (the tombstone and audit
+      // markers) and sets the erasure markers. Every other field drops -- the
+      // profile sections, the aggregated customSettings, legacy identity
+      // fields and any unknown top-level key the open profile writer may have
+      // stored -- so the erasure is complete by construction, with no writer
       // inventory to maintain. (The pre-REPLACE erasure nulled a
       // hand-maintained list; a key outside the list survived it.)
       await getDb().query(aql`
         FOR u IN users
           FILTER u._key == ${userKey}
-          REPLACE u WITH MERGE(KEEP(u, ${keepFields}), {
+          REPLACE u WITH MERGE(KEEP(u, ${ERASURE_PRESERVED_FIELDS}), {
             deleted: true,
             erased_key: ${erasedKey} == null ? u.erased_key : ${erasedKey},
             erasedAt: DATE_ISO8601(DATE_NOW()),

@@ -3,7 +3,6 @@
 const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } = require('../../../shared-lib');
 const { NotFoundError } = require('../../domain/errors');
 const { assertPort } = require('../../domain/port-check');
-const { ERASURE_PRESERVED_FIELDS } = require('../../domain/user/jit-fields');
 const userProvisioningService = require('./user-provisioning-service');
 const userProfileService = require('./user-profile-service');
 const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('../../ports/user-deletion-store');
@@ -68,13 +67,6 @@ function storesFor(db) {
   assertPort(deletionStore, 'user-deletion-store', USER_DELETION_STORE_MEMBERS);
   return { userDirectory, deletionStore };
 }
-
-// The GDPR erasure is STRUCTURAL (#1469): the store REPLACEs the document
-// with exactly these system-owned fields plus the erasure markers, so every
-// user-writable or unknown field drops by construction — no null-list to
-// keep in lockstep with the writer. The keep set is the shared constant, not
-// a hand-copied list: the destructive-op vocabulary lives in jit-fields.js.
-const ERASURE_KEEP_FIELDS = ERASURE_PRESERVED_FIELDS;
 
 /**
  * Keycloak Proxy Service — proxies user management operations to Keycloak
@@ -283,7 +275,12 @@ const keycloakProxyService = {
     let erasureCommitted = false;
     try {
       const { deletionStore } = storesFor(db);
-      await deletionStore.eraseUser(userKey, erasedKey, ERASURE_KEEP_FIELDS);
+      // The keep set is the store connector's own fixed constant
+      // (ERASURE_PRESERVED_FIELDS — the connector imports it from the
+      // domain), not a caller-supplied list: the GDPR erasure is STRUCTURAL
+      // (#1469), the REPLACE drops every user-writable or unknown field by
+      // construction, with no null-list to keep in lockstep with the writer.
+      await deletionStore.eraseUser(userKey, erasedKey);
       erasureCommitted = true;
       // The only eviction, and it runs as soon as the erasure has committed: a
       // provision that raced the erasure may have re-cached the pre-erasure

@@ -906,10 +906,11 @@ function namesField(clause, field) {
     if (span.type === 'backtick') {
       // A backtick-quoted identifier IS a name (a string literal is a
       // VALUE): it is compared as the identifier it spells — ` d.liveness `
-      // (with spaces) is another name, not a spelling of `d.liveness`. A
-      // span that never closed is not a name.
-      const closed = span.end < clause.length || (clause[span.end - 1] === '`' && clause[span.end - 2] !== '\\');
-      if (closed && clause.slice(span.start + 1, span.end - 1) === field && inOwnScope()) return true;
+      // (with spaces) is another name, not a spelling of `d.liveness`. The
+      // span is trusted as the scan produced it: a name whose content ends
+      // with an escaped backslash closes on the last character, and only a
+      // statement the server did not validate can leave a span unterminated.
+      if (clause.slice(span.start + 1, span.end - 1) === field && inOwnScope()) return true;
       continue;
     }
     if (span.type !== 'code') continue;

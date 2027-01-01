@@ -211,6 +211,9 @@ describe('the canonical form of a lease-bearing clause set', () => {
     // DIFFERENT identifier from `d.liveness`, not a spelling of it.
     expect(leasePredicate('FILTER r.` d.liveness ` == null', 'd.liveness')).toBe(null);
     expect(leasePredicate('FILTER r.`d.liveness` == null', 'd.liveness')).not.toBe(null);
+    // A name whose content ends with an escaped backslash, closing at the
+    // text's end, is still a closed name — the closer is the last character.
+    expect(leasePredicate('FILTER r.`x\\\\`', 'x\\\\')).not.toBe(null);
   });
 
   test('a literal compares by its value, not by the quote style it is spelled with', () => {

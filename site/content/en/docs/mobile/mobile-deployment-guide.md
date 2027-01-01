@@ -198,7 +198,8 @@ const config = KeycloakConfig(
 > catch-all), so the API origin serves the file out of the box. If your
 > institution fronts the stack with its own gateway that routes only
 > `/api`, add a `/config/` route to the frontend there — without it the
-> fetch answers 404 and the app silently runs its bundled copy.
+> fetch answers 404 (the app logs the status and URL) and falls back to
+> the bundled copy.
 
 ### Layer 2 — `getConfig()` switch
 

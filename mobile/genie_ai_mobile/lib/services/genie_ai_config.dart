@@ -94,19 +94,6 @@ class GenieAiConfig {
   /// own rule. Self-signed venues follow the flavor's
   /// `allowInsecureConnections`, the same switch the auth stack uses.
   static Future<String?> _fetchRuntimeConfig() async {
-    // The offline short-circuit (#3371): ConnectivityService().init()
-    // completes before the first frame, so isOnline answers from real
-    // state — a fetch on an offline device can only burn its 10 s
-    // timeout before the bundled answer the caller falls back to
-    // anyway. Skipping keeps #1211's contract: a deployment's change
-    // reaches the app at its next ONLINE start.
-    if (!ConnectivityService().isOnline) {
-      debugPrint(
-        '[CONFIG] Offline — skipping the runtime config fetch '
-        '(the persisted/bundled copy answers)',
-      );
-      return null;
-    }
     http.Client? client;
     try {
       final keycloak = getConfig();
@@ -221,67 +208,118 @@ class GenieAiConfig {
   /// cannot answer, the bundled asset when nothing was ever persisted.
   /// Call once at startup, before the first frame.
   ///
-  /// Adoption is ATOMIC (#3373): every derived read (the shape report,
-  /// the title and icon resolution) runs on the candidate BEFORE any
-  /// static is touched, and the commit is the last statement — a
-  /// malformed value anywhere throws into the catch with the previous
-  /// (or default) state intact, never the split "config adopted, load
-  /// failed" partition. The web's loader rejects a shape-broken file
-  /// the same all-or-nothing way.
+  /// The fetch decision reads the persisted tier FIRST (#3371's review
+  /// fix): an ONLINE device always fetches; an OFFLINE device with a
+  /// stored copy skips the fetch (it can only burn the timeout before
+  /// the stored tier answers anyway); an offline device WITHOUT one
+  /// attempts it regardless — connectivity's verdict is not infallible
+  /// (the plugin's documented false "none" at startup, split-DNS
+  /// networks where the backend stays reachable) and with no stored
+  /// branding the attempt is the only path to the deployment's
+  /// document.
+  ///
+  /// Adoption is per-candidate ATOMIC (#3373): every derived read (the
+  /// shape report, the title and icon resolution) runs on a candidate
+  /// BEFORE any static is touched, and the commit is the last statement
+  /// — a candidate that decodes but fails a derived read is rejected
+  /// WHOLE and the next tier answers, so one bad publish cannot demote
+  /// the app past a good stored copy. The web's loader rejects a
+  /// shape-broken file the same all-or-nothing way.
   static Future<void> load() async {
     if (_loaded) return;
     try {
-      final Map<String, dynamic>? served = await _runtimeConfigOrNull();
-      final Map<String, dynamic> decoded =
-          served ??
-          await _lastKnownConfigOrNull() ??
-          (json.decode(await rootBundle.loadString(bundledConfigAsset))
-              as Map<String, dynamic>);
-
-      // The shape report runs on the candidate before adoption — a
-      // hand-edited served config gets the same evidence the bundled
-      // copy would (#1360). The report is read-only and defensive by
-      // construction, so it cannot break the atomicity below.
-      validateQuickHelpButtons(decoded);
-
-      // Derive into locals first: the icon read below throws on a
-      // malformed value (e.g. a string-typed app.icon), and a throw
-      // after `config = decoded` but before `_loaded = true` is exactly
-      // the split state #3373 pins.
-      var adoptedTitle = title;
-      var adoptedIconPath = iconPath;
-      if (decoded.containsKey('app')) {
-        final appConfig = decoded['app'];
-
-        // Get Title
-        if (appConfig['title'] != null) {
-          adoptedTitle = appConfig['title'];
-        }
-
-        // Get Icon Value
-        // JSON structure was: "icon": { "type": "file", "value": "..." }
-        if (appConfig['icon'] != null && appConfig['icon']['value'] != null) {
-          adoptedIconPath = await _resolveIconAsset(appConfig['icon']['value']);
-        }
+      final Map<String, dynamic>? stored = await _lastKnownConfigOrNull();
+      final Map<String, dynamic>? served =
+          (ConnectivityService().isOnline || stored == null)
+          ? await _runtimeConfigOrNull()
+          : null;
+      if (served == null && stored != null && !ConnectivityService().isOnline) {
+        debugPrint(
+          '[CONFIG] Offline — skipping the runtime config fetch '
+          '(the persisted copy answers)',
+        );
       }
 
-      // The commit — one adoption truth, reached only when every read
-      // above succeeded.
-      config = decoded;
-      title = adoptedTitle;
-      iconPath = adoptedIconPath;
-      _loaded = true;
+      // The candidates, best first. The bundled copy is decoded outside
+      // the ladder: a decode failure there lands in the outer catch
+      // (defaults stay, as before).
+      final Map<String, dynamic> bundled =
+          json.decode(await rootBundle.loadString(bundledConfigAsset))
+              as Map<String, dynamic>;
+      Map<String, dynamic>? adopted;
+      var adoptedFromFetch = false;
+      for (final Map<String, dynamic> candidate in <Map<String, dynamic>>[
+        ?served,
+        ?stored,
+        bundled,
+      ]) {
+        try {
+          adopted = await _adopt(candidate);
+          adoptedFromFetch = identical(candidate, served);
+          break;
+        } catch (e) {
+          debugPrint(
+            '[CONFIG] A config candidate was rejected, '
+            'trying the next tier: $e',
+          );
+        }
+      }
+      if (adopted == null) return;
 
       // Persist only a document that came from the fetch (the stored
       // tier is already persisted) and only after the adoption above
       // succeeded — the stored body must stay a proven-coherent
-      // document (#3374).
-      if (served != null) {
-        await _persistLastKnown(decoded);
+      // document (#3374). Off the startup critical path: the copy
+      // matters at the NEXT start, never this one.
+      if (adoptedFromFetch) {
+        unawaited(_persistLastKnown(adopted));
       }
     } catch (e) {
       debugPrint("Error loading Genie AI Config: $e");
     }
+  }
+
+  /// Adopts ONE candidate document atomically (#3373): the shape report
+  /// and every derived read run on the candidate BEFORE any static is
+  /// touched, and the commit is the last statement — a malformed value
+  /// anywhere (e.g. a string-typed app.icon, whose derived read throws)
+  /// leaves the previous or default state intact, never the split
+  /// "config adopted, load failed" partition. Returns the adopted
+  /// document; throws when the candidate is not adoptable.
+  static Future<Map<String, dynamic>> _adopt(
+    Map<String, dynamic> decoded,
+  ) async {
+    // The shape report runs on the candidate before adoption — a
+    // hand-edited served config gets the same evidence the bundled copy
+    // would (#1360). The report is read-only and defensive by
+    // construction, so it cannot break the atomicity below.
+    validateQuickHelpButtons(decoded);
+
+    // Derive into locals first, commit last.
+    var adoptedTitle = title;
+    var adoptedIconPath = iconPath;
+    if (decoded.containsKey('app')) {
+      final appConfig = decoded['app'];
+
+      // Get Title
+      if (appConfig['title'] != null) {
+        adoptedTitle = appConfig['title'];
+      }
+
+      // Get Icon Value
+      // JSON structure was: "icon": { "type": "file", "value": "..." }
+      if (appConfig['icon'] != null && appConfig['icon']['value'] != null) {
+        adoptedIconPath = await _resolveIconAsset(appConfig['icon']['value']);
+      }
+    }
+
+    // The commit — one adoption truth, reached only when every read
+    // above succeeded.
+    config = decoded;
+    title = adoptedTitle;
+    iconPath = adoptedIconPath;
+    _loaded = true;
+    return decoded;
   }
 
   /// Resolves a configuration icon value to a bundled asset key, by

@@ -12,8 +12,9 @@ import '../helpers/chatbot_harness.dart';
 // start. The widget never fetches; it reads what the startup adopted —
 // the adoption test is the load having SUCCEEDED (isLoaded), so an
 // adopted EMPTY document (a bare deployment) is honoured too — and it
-// falls back to the bundled asset only when nothing was adopted (the
-// offline start / both-sources-failed case).
+// falls back to the bundled asset only when nothing was adopted (no
+// served fetch, no stored copy, or both failed — the both-sources-failed
+// case).
 void main() {
   final tree = quickHelpTreeFixture();
 

@@ -774,7 +774,11 @@ async function _adoptOwnStamp(db, owner, repoId, conceptId) {
  *   filter and matched no row (the cause is UNATTRIBUTABLE — the lease was
  *   lost, the row was re-ingested with its claim still ours, or the row is
  *   gone), 'no_token' when the release was never attempted at all (no lease
- *   token: nothing was written and nothing was lost)
+ *   token: nothing was written and nothing was lost), 'unknown' when a
+ *   CONNECTION-class failure preceded a CAS miss on the same call (the
+ *   write may have landed on the lost attempt — the miss is not
+ *   attributable, #1545 review) or when the query threw (see
+ *   _releaseAndCount's catch)
  */
 async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}) {
   const nonce = owner && owner.nonce;
@@ -802,11 +806,14 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
   // write. A CAS MISS is NOT retried — it is a designed outcome (the row
   // moved under the release) with its own attribution below.
   let rows;
-  // Set when a transient failure preceded the answer: a later CAS MISS then
-  // carries the lost-ack signature — the earlier attempt may have LANDED —
-  // and the miss must NOT be attributed (the refused/no_match causes would
-  // all be false for a release that in fact cleared the claim).
-  let sawTransient = false;
+  // Set when a CONNECTION-class failure preceded the answer: a later CAS
+  // MISS then carries the lost-ack signature — the earlier attempt may have
+  // LANDED — and the miss must NOT be attributed (the refused/no_match
+  // causes would all be false for a release that in fact cleared the
+  // claim). A 1200 conflict does NOT set it: a conflict aborts the loser's
+  // statement — nothing can have landed — so a conflict-then-miss keeps its
+  // honest refused/no_match attribution.
+  let sawLostAck = false;
   for (let attempt = 1; ; attempt++) {
     try {
       rows = await (
@@ -823,7 +830,7 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     } catch (err) {
       if (!isArangoConflict(err) && !isConnectionError(err)) throw err;
       if (attempt >= CLAIM_RETRY_ATTEMPTS) throw err;
-      sawTransient = true;
+      if (!isArangoConflict(err)) sawLostAck = true;
       logger.warn('Ingest worker: claim release transient failure — retrying', {
         repo_id: repoId,
         concept_id: conceptId,
@@ -835,7 +842,7 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     }
   }
   if (!rows.length) {
-    if (sawTransient) {
+    if (sawLostAck) {
       // A transient failure preceded this miss: the write may have LANDED on
       // the lost attempt (the CAS then matches nothing by its own success).
       // Answer the miss as UNKNOWN — the refusal would claim causes that are
@@ -849,8 +856,6 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
       );
       return 'unknown';
     }
-    // The CAS matched no row. Before answering the miss, look at what the
-    // row carries NOW: a row claimed by the pre-lease code carries
     // The CAS matched no row. Before answering the miss, look at what the
     // row carries NOW: a row claimed by the pre-lease code carries
     // worker_claimed_at without a nonce, so this lease-conditional release
@@ -964,11 +969,15 @@ const RELEASE_STATES = {
     reason: 'the CAS matched no row — the lease was lost, the row was re-ingested, or the row is gone'
   },
   unknown: {
-    outcome: 'the claim release could not be executed (the write state is unknown)',
+    outcome: 'the claim release could not be executed, or its write state is unknown (a lost attempt may have landed)',
     // #2598 — an unexecutable release is not a lost lease: the row's owner
     // is unknown, not another replica. The deferral sites' parenthetical
     // says so instead of claiming a takeover nobody observed.
-    reason: 'the write state is unknown'
+    // TWO producers answer 'unknown' now (#1545 review): the query that
+    // THREW (never executed), and a CAS miss that follows a connection-
+    // class failure on the SAME call (the write may have LANDED on the
+    // lost attempt) — the wording names the uncertainty, never a cause.
+    reason: 'the write state is unknown (it may not have executed, or a lost attempt may have landed)'
   },
   no_token: {
     outcome: 'the claim release could not be attempted (no lease token — the write was never attempted)',

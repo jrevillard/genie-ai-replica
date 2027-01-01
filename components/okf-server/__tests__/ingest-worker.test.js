@@ -820,7 +820,7 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     expect(res).toEqual({ outcome: 'idle' });
     expect(stampAttempts).toBe(2);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('the stamp did not land'),
+      expect.stringContaining('or the probe could not confirm'),
       expect.objectContaining({ concept_id: 'a' })
     );
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('possible ghost claim'), expect.anything());
@@ -3101,6 +3101,11 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(buckets).not.toContain('release_refused');
     const warns = logger.warn.mock.calls.map((c) => String(c[0]));
     expect(warns.some((m) => m.includes('may have landed on the lost attempt'))).toBe(true);
+    // The PERSISTED operator surface states the uncertainty too — never the
+    // false 'refused' causes for a release that may have landed.
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('its write state is unknown'))).toBe(true);
+    expect(bundleLogMessages().some((m) => m.includes('the release was refused'))).toBe(false);
   });
 
   test('a DETERMINISTIC release failure is never retried (#1545 — no widened retry)', async () => {

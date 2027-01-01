@@ -189,18 +189,19 @@ class GenieAiConfig {
     }
   }
 
-  /// Resolves a configuration icon value to a bundled asset key, in TWO
-  /// readings: the served shape first — the basename under the bundled
-  /// config-asset directory, the same rule the Quick Help resolver
-  /// applies to a card icon (`/config/...` values, the web's own shape)
-  /// — then the value as a bundled key directly (a leading slash
-  /// stripped, a bare relative key used as-is; the pre-#1724 reading —
-  /// a config may name any bundled asset, e.g.
-  /// `assets/images/genie_ai_icon.png`). A value the bundle cannot
-  /// serve in either form (not a string, no basename, or a name the
-  /// app does not carry — the web config ships icons the mobile does
-  /// not bundle) falls back to [defaultIconPath]: never a path the
-  /// errorBuilder glyph answers.
+  /// Resolves a configuration icon value to a bundled asset key, by
+  /// SHAPE: a SERVED value (`/config/...`, the web's own shape)
+  /// resolves through the basename rule — the basename under the
+  /// bundled config-asset directory, the same rule the Quick Help
+  /// resolver applies to a card icon; every OTHER shape resolves
+  /// through the direct-key reading first (a leading slash stripped, a
+  /// bare relative key used as-is; the pre-#1724 reading — a config
+  /// may name any bundled asset, e.g. `assets/images/genie_ai_icon.png`)
+  /// with the basename rule as its second reading. A value the bundle
+  /// cannot serve in either form (not a string, no basename, or a name
+  /// the app does not carry — the web config ships icons the mobile
+  /// does not bundle) falls back to [defaultIconPath]: never a path
+  /// the errorBuilder glyph answers.
   static Future<String> _resolveIconAsset(dynamic value) async {
     if (value is! String) return defaultIconPath;
     final basename = value.split('/').last;

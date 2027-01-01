@@ -139,10 +139,7 @@ for the Logs tab. It speaks VL's `/select/logsql/query` and
 `/select/logsql/hits` endpoints. Ingestion goes through the Docker fluentd
 driver to the OTel Collector (the backend logger writes to the console only — stdout, with
 `error` records on stderr — see `components/shared/lib/logger.js:51-58`, `stderrLevels` at `:56`),
-not via a direct jsonline POST. Defaults and sources for the variables
-below live in the
-[Environment variables reference]({{< relref "/docs/reference/env-vars" >}}) —
-the single source of truth; this section keeps only the wire behaviour.
+not via a direct jsonline POST.
 
 - **VL base URL** — `VICTORIALOGS_URL`.
 - **VL image** — `victoriametrics/victoria-logs:v1.50.0` (`docker-compose.yaml:3640`).
@@ -174,7 +171,7 @@ against VL (e.g. from inside the VL container):
 | `_stream.level` | Winston level or OTel severity | `info`, `warn`, `error`, `debug`. May be empty for some sources — see the `level` filter failure-mode row. |
 | `_time` | Ingest timestamp | ISO-8601 nanosecond timestamp; every log line carries one. |
 | `LogSQL` | VL query language | The pipe-filter SQL-like language used by `/select/logsql/query` and `/select/logsql/hits`. `query=*` selects everything; `query=service:backend AND level:error` filters. See [VL docs](https://docs.victoriametrics.com/victorialogs/logsql/). |
-| `AccountID:ProjectID` | Multitenancy header (`VICTORIALOGS_TENANT_ID`) | Required from VL 1.50+; sends the tenant header on every HTTP call. |
+| `AccountID:ProjectID` | Multitenancy header (`VICTORIALOGS_TENANT_ID`) | Sends the tenant header on every HTTP call. |
 
 ## Configuration
 
@@ -191,10 +188,10 @@ each knob governs and when to touch it.
 
 | Env var | What it governs | When to touch it |
 |---|---|---|
-| `MELT_PROVIDER` | Future-proof seam selector — today only `victorialogs` exists, a hardcoded constant in `components/shared/lib/melt/index.js` (the variable is not read at runtime). | Never — overriding the variable does nothing. |
-| `VICTORIALOGS_URL` | VL HTTP base URL the MELT client reads; the client's constructor `baseURL` argument overrides it. | Only to point the Logs tab at a VictoriaLogs other than the stack's own (external cluster, remote node). |
-| `VICTORIALOGS_TENANT_ID` | Tenant header sent on `/select/logsql/*` calls (`AccountID:ProjectID`). | Only against a VL deployment that enforces multitenancy. |
-| `VL_QUERY_TIMEOUT_MS` | axios timeout for VL `query` and `hits` methods. | Raise for long scans that aggregate many rows (the 7-day security scans are the precedent). Lower for fast-fail dashboards. |
+| `MELT_PROVIDER` | Future-proof seam selector — today only `victorialogs` exists. | Never — the value is fixed in code; overriding the variable does nothing. |
+| `VICTORIALOGS_URL` | VL HTTP base URL the MELT client reads. | Only to point the Logs tab at a VictoriaLogs other than the stack's own (external cluster, remote node). |
+| `VICTORIALOGS_TENANT_ID` | Tenant identity sent with every VL read call. | Only against a VL deployment that enforces multitenancy. |
+| `VL_QUERY_TIMEOUT_MS` | Per-call ceiling on VL reads. | Raise for long scans that aggregate many rows (the 7-day security scans are the precedent). Lower for fast-fail dashboards. |
 | `ENABLE_OBSERVABILITY` | Gate for the OTel SDK self-telemetry. The Logs tab itself stays functional regardless — VL + OTel Collector + LogsService do not depend on this flag. | Only when enabling or disabling the observability stack. |
 
 > **Tunables worth knowing** (not env vars, but operator-facing knobs in

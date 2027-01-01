@@ -378,10 +378,16 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
 # "Permission denied: /usr/local/lib/python3.11/site-packages/en_core_web_sm"
 # (found live in the #3367 drain validation, 2027-01-01). The wheel matches the
 # pinned spaCy 3.8.x line; --no-deps keeps pip from touching the pinned spaCy.
-# (`spacy download` refuses this shortcut — it gates the model version against
-# the installed spaCy and errors out; pip the wheel directly.)
-RUN pip install --no-deps \
-      https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+# (`spacy download` was tried first and failed HERE on fetching its
+# compatibility table — 404 on the network fetch, not a version-gate error —
+# but the direct wheel is the better shape anyway: an exact, digest-pinned
+# artifact under --no-deps control.) The digest is the official release
+# asset's sha256. The trailing python -c is the build-time load proof: a
+# future lock regen that moves spaCy off the 3.8.x line fails the BUILD
+# instead of re-breaking every .md ingest at runtime.
+RUN pip install --no-cache-dir --no-deps \
+      https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85 \
+    && python -c "import spacy; spacy.load('en_core_web_sm'); print('spacy model ok')"
 
 # Step L: Run the new GENIE-AI entry point from its new location
 USER user

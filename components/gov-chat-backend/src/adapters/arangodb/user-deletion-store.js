@@ -82,11 +82,15 @@ function createUserDeletionStore({ getDb }) {
     // whatever the bound digest is.
     //
     // ONE atomic statement (review round 1 of !1886): the digest comparison
-    // and the REMOVE run server-side at the query's own snapshot, so a
-    // document a concurrent erasure tombstones mid-scan is never deleted
-    // with its tombstone, and no candidate identity ever leaves the
-    // database process. The digest comparison runs IN AQL (SHA256) — the
-    // one reimplementation the tombstone contract allows: see
+    // and the REMOVE run server-side at the query's own snapshot, and no
+    // candidate identity ever leaves the database process. The snapshot
+    // narrows the race window to a single query but does not close it (no
+    // locks are taken without OPTIONS { exclusive }): a tombstone a
+    // concurrent erasure commits after the statement's snapshot can still be
+    // swept with its document — bounded, and the identity-level protection
+    // survives on the primary erased record, which the iss_sub filter
+    // excludes. The digest comparison runs IN AQL (SHA256) — the one
+    // reimplementation the tombstone contract allows: see
     // shared/lib/erasure-tombstone.js, which couples this site to the JS
     // digest.
     async removeDuplicatesByTombstone(erasedKey, userKey) {

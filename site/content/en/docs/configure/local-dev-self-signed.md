@@ -15,7 +15,7 @@ pins:
   - "docker-compose.yaml:1174: NODE_TLS_REJECT_UNAUTHORIZED=$"
   - "docker-compose.yaml:2442: NODE_TLS_REJECT_UNAUTHORIZED=$"
   - "env:1220: Default: 1 (strict, production)"
-  - "env:2259: NODE_TLS_REJECT_UNAUTHORIZED=0"
+  - "env:2260: NODE_TLS_REJECT_UNAUTHORIZED=0"
 ---
 
 When you point a local GENIE.AI stack at a hostname other than `localhost`
@@ -209,7 +209,7 @@ test fixture stack uses a self-signed cert.
 - **Production must never set these to `0`.** The defaults (`1` /
   `0`) are strict on purpose. The `env` file is explicit about the intent:
   `env:1220-1221` (Section 9: Keycloak) reads "Set to 0 for local dev
-  with self-signed NGINX certs", and `env:2253` (Section 14: Remote GPU Node)
+  with self-signed NGINX certs", and `env:2260` (Section 14: Remote GPU Node)
   gives the same `NODE_TLS_REJECT_UNAUTHORIZED=0` option for the GPU node's
   self-signed cert. Verify certs in production.
 - **OPEA patch loads at every Python startup.** `configs/ssl/genie_ssl_patch.py`

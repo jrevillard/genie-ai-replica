@@ -1987,7 +1987,8 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # Host the collector's self-telemetry scrape targets, composed as
 # ${env:VICTORIALOGS_URL_HOST}:9428 (configs/otel/otel-collector-config.yaml).
 # Collector-only. Keep in sync with VICTORIALOGS_URL when repointing
-# VictoriaLogs (the reachability rule: env-vars reference, VICTORIALOGS_URL_HOST).
+# VictoriaLogs (the reachability rule: the VICTORIALOGS_URL_HOST row in
+# site/content/en/docs/reference/env-vars.md).
 # VICTORIALOGS_URL_HOST=victorialogs
 
 # VL tenant header for /select/logsql/* — AccountID:ProjectID (VL 1.50+ canonical).

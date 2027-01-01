@@ -1422,6 +1422,11 @@ async function writeBundleIngestionLog(repoId, conceptId, level, stage, message)
       { timeout: 10000 }
     );
   } catch (err) {
+    // NOTE (2027-01-01): the message-string rule below is SCOPED to the
+    // doc-repo mirror's Winston surface it was caught on. The shared logger's
+    // console chain ends in format.json(), so metadata fields on THIS
+    // worker's own log lines (e.g. the cycle-error log's `stack` field)
+    // serialize fine — do not inline diagnostics into message strings here.
     // Winston console formatter STRIPS metadata fields — the diagnosis
     // (status + body) must live IN the message string or the failure is
     // invisible in logs (live-caught: "mirror failed" with no cause).

@@ -21,7 +21,7 @@
 // best-effort drain-authority read) is carried HERE verbatim. The legacy
 // module and its services/ shim are gone; src/host/composition.js owns the
 // wiring. graphExists(name) takes one argument, the graph name —
-// src/host/workers/ingestWorker.js:963 passes expectedGraph.
+// src/host/workers/ingestWorker.js passes expectedGraph (the pre-flight).
 
 const { assertPort } = require('../port-check');
 

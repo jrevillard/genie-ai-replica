@@ -606,11 +606,14 @@ const NON_DOCUMENT_SCHEMES = ['mailto:', 'tel:'];
 /**
  * True when the position sits inside a URL that does not name this project
  * (#3236): the path it carries is another repository's copy — a fork, a
- * mirror — and must not be validated against this tree.  A run that starts
- * with a non-document scheme (mailto:, tel:) carries no repository path
- * either (#3369).  The scan follows paths in prose too, so the test is
- * whether the match sits inside a URL, not whether the text is a link.  A
- * URL names the project when its text carries the project's path (the way
+ * mirror — and must not be validated against this tree.  When no scheme
+ * governs the position but a non-document scheme (mailto:, tel:) occurs
+ * before it in the run, the run is an address, not a path reference either
+ * (#3369) — the scheme may carry Markdown or HTML characters before it
+ * (`[x](mailto:…)`), so it is searched for, not read off the run's head.
+ * The scan follows paths in prose too, so the test is whether the match
+ * sits inside a URL, not whether the text is a link.  A URL names the
+ * project when its text carries the project's path (the way
  * BLOB_LINK_PATH reads one) or the project's legacy-instance path: the
  * frozen copy is not this tree either, and a stale pin there must be
  * reported so the citation is repointed at gitlab.com.  Either origin must
@@ -620,14 +623,15 @@ const NON_DOCUMENT_SCHEMES = ['mailto:', 'tel:'];
 function insideForeignUrl(text, at) {
   let start = at;
   while (start > 0 && !/\s/.test(text[start - 1])) start -= 1;
-  const head = text.slice(start, start + 7).toLowerCase();
-  if (NON_DOCUMENT_SCHEMES.some((scheme) => head.startsWith(scheme))) return true;
   let end = at;
   while (end < text.length && !/\s/.test(text[end])) end += 1;
   const run = text.slice(start, end);
+  const before = at - start;
   const scheme = SCHEME_IN_RUN.exec(run);
-  if (!scheme || scheme.index > at - start) return false;
-  return !runNamesOrigin(run, PROJECT_WEB_PATH) && !runNamesOrigin(run, LEGACY_ORIGIN);
+  if (scheme && scheme.index <= before) {
+    return !runNamesOrigin(run, PROJECT_WEB_PATH) && !runNamesOrigin(run, LEGACY_ORIGIN);
+  }
+  return NON_DOCUMENT_SCHEMES.some((s) => run.slice(0, before).toLowerCase().includes(s));
 }
 
 /** True when an origin occurs in the run and ends at a path boundary. */

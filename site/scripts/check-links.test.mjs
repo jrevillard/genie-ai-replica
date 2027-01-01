@@ -682,6 +682,21 @@ test('accepts a mailto run whose text carries a backend source path', () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test('accepts a mailto link whose Markdown prefix hides the scheme from the run head', () => {
+  // `[x](mailto:…)` puts `[x](` before the scheme, so the exemption cannot
+  // read the run's head — the scheme must be found anywhere before the path
+  // in the run (#3369, review of this MR).
+  const root = rootedPage('Mail [me](mailto:docs/env#L999999) today.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('accepts a tel run whose text carries a rooted path and a line pin', () => {
+  const root = rootedPage('Call tel:docs/env#L999999 today.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
 test('still checks a rooted pin outside the mailto run on the same line', () => {
   const root = rootedPage('Mail mailto:x@example.org and pin `env:11`.\n');
   const r = run(root, { repoRoot: root });

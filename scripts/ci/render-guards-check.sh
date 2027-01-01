@@ -1391,16 +1391,28 @@ expect_fail "an empty extraArgs value" \
 #     and VictoriaLogs defines both as 32-bit unsigned integers — a
 #     non-numeric part would render fine and then VL rejects EVERY log
 #     write (the exporter retries forever, the sending_queue fills, the
-#     logs tier goes dark silently). Each part must be numeric or the
-#     render fails BY NAME.
+#     logs tier goes dark silently). Each part must be a 32-bit unsigned
+#     integer (digit-bounded regex + range check) or the render fails
+#     BY NAME, and a third colon segment is refused (VL's tenant is
+#     exactly account:project).
 expect_fail "a non-numeric AccountID part in observability.logs.tenantId" \
-  "the AccountID part \"prod\" is not numeric" \
+  "the AccountID part \"prod\" is not a 32-bit unsigned integer" \
   $(valid_flags) --set observability.logs.tenantId=prod:1
 expect_fail "a non-numeric ProjectID part in observability.logs.tenantId" \
-  "the ProjectID part \"staging\" is not numeric" \
+  "the ProjectID part \"staging\" is not a 32-bit unsigned integer" \
   $(valid_flags) --set observability.logs.tenantId=42:staging
-expect_ok "a numeric tenantId override renders (both headers move)" \
+expect_fail "an AccountID part past the 32-bit bound" \
+  "the AccountID part \"4294967296\" is not a 32-bit unsigned integer" \
+  $(valid_flags) --set observability.logs.tenantId=4294967296:0
+expect_fail "a third colon segment in observability.logs.tenantId" \
+  "carries 3 colon-separated parts and the extra ones would be silently dropped" \
+  $(valid_flags) --set observability.logs.tenantId=1:2:3
+expect_render_contains "a numeric tenantId override renders BOTH headers" \
+  'AccountID: "42"' \
   $(valid_flags) --set observability.logs.tenantId=42:7
+expect_render_contains "the 32-bit upper bound itself is accepted" \
+  'ProjectID: "7"' \
+  $(valid_flags) --set observability.logs.tenantId=4294967295:7
 
 # 37. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.

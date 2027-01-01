@@ -25,6 +25,9 @@
 {{- $vlTenantAccount := default "0" (index $vlTenantParts 0) -}}
 {{- $vlTenantProject := "0" -}}
 {{- if gt (len $vlTenantParts) 1 }}{{- $vlTenantProject = default "0" (index $vlTenantParts 1) }}{{- end -}}
+{{- if gt (len $vlTenantParts) 2 -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be exactly \"account:project\": it carries %d colon-separated parts and the extra ones would be silently dropped" (toString $obsLogs.tenantId) (len $vlTenantParts)) -}}
+{{- end -}}
 {{- /* VictoriaLogs defines AccountID/ProjectID as 32-bit unsigned
        integers (docs.victoriametrics.com/victorialogs "Multitenancy"):
        a non-numeric part renders fine and then VL rejects EVERY
@@ -35,12 +38,20 @@
        fires even where the collector CR is skipped (no operator CRD)
        but the Grafana datasource below still consumes the split.
        The Grafana datasource template carries its own copy of the
-       split: Helm variables do not cross template files. */ -}}
-{{- if not (regexMatch "^[0-9]+$" $vlTenantAccount) -}}
-{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the AccountID part %q is not numeric" (toString $obsLogs.tenantId) $vlTenantAccount) -}}
+       split: Helm variables do not cross template files. The check is
+       two-tier ON PURPOSE: the regex bounds the digit count so the
+       `int` conversion cannot overflow, and the range comparison then
+       enforces the 32-bit bound — `^[0-9]+$` alone passes 4294967296
+       and every longer numeral straight into the same dark tier. */ -}}
+{{- if not (regexMatch "^[0-9]{1,10}$" $vlTenantAccount) -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the AccountID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantAccount) -}}
+{{- else if gt (int $vlTenantAccount) 4294967295 -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the AccountID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantAccount) -}}
 {{- end -}}
-{{- if not (regexMatch "^[0-9]+$" $vlTenantProject) -}}
-{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the ProjectID part %q is not numeric" (toString $obsLogs.tenantId) $vlTenantProject) -}}
+{{- if not (regexMatch "^[0-9]{1,10}$" $vlTenantProject) -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the ProjectID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantProject) -}}
+{{- else if gt (int $vlTenantProject) 4294967295 -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the ProjectID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantProject) -}}
 {{- end -}}
 {{- if or $obsLogs.enabled $obsMetrics.enabled $obsTraces.enabled }}
 {{- /*

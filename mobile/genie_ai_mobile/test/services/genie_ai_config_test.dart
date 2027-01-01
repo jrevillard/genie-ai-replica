@@ -198,12 +198,21 @@ void main() {
         expect(data, isNotNull);
       });
 
-      test('load is idempotent', () async {
+      test('load is idempotent — the fetch runs once', () async {
+        // The load-once guard's cost is a duplicate network fetch at
+        // startup; the pinned fetcher counts its calls so a removed
+        // guard is a RED test, not a same-value re-read.
+        var fetches = 0;
+        GenieAiConfig.fetchRuntimeConfig = () async {
+          fetches += 1;
+          return null; // bundled fallback answers
+        };
         await GenieAiConfig.load();
         final firstTitle = GenieAiConfig.title;
 
         await GenieAiConfig.load();
         expect(GenieAiConfig.title, firstTitle);
+        expect(fetches, 1);
       });
     });
 

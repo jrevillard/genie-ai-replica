@@ -59,6 +59,25 @@
  * still throws). Feeds the REPO-GONE guard and the curation read. */
 // fetchRepoDoc(repoId)
 
+/** The THREE okf_repositories ops the crawl import shares with the
+ * documents path since issue #1791 entered the same source model — ONE
+ * implementation (the adapter's ./repo-conversion-ops.js), the documents
+ * store's own statements verbatim:
+ *
+ * patchConversionReturningOld(repoId, patch, now) — write the conversion
+ *   record and hand back the record it REPLACED (RETURN OLD): the snapshot
+ *   a refused start restores. Null when there was no previous record.
+ * upsertSourceDocuments(repoId, fileIds, docs, now) — the durable
+ *   source_documents[] upsert the DUPLICATE_CONTENT gate and the
+ *   SOURCES-BUSY lifecycle gate read; true when a row was written.
+ * fetchDuplicateContentRow(repoId, hashes) — the gate query: the OLDEST
+ *   other live repository whose source_documents[] already carries one of
+ *   the hashes. Undefined when none does.
+ * All three throw on a real fault (the domain owns the vocabulary). */
+// patchConversionReturningOld(repoId, patch, now)
+// upsertSourceDocuments(repoId, fileIds, docs, now)
+// fetchDuplicateContentRow(repoId, hashes)
+
 // #2903 — the port-member convention: ONE home (this file) for the member list
 // assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
@@ -67,6 +86,9 @@ const PORT_MEMBERS = [
   'sweepInterrupted',
   'fetchRepoDoc',
   'closeConversionOwned',
+  'patchConversionReturningOld',
+  'upsertSourceDocuments',
+  'fetchDuplicateContentRow',
   'leaseClaim',
   'leaseRelease',
   'leaseRenew',

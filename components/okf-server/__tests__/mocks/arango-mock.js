@@ -170,6 +170,15 @@ function createMockDb() {
     if (text.includes('UPDATE r WITH') && text.includes('settle_claimed_at')) {
       return Promise.resolve({ all: async () => [{ _key: 'settle-lease' }] });
     }
+    // The durable source_documents[] upsert (the documents and crawl imports'
+    // shared op, adapters/arangodb/repo-conversion-ops.js): the domain reads
+    // the matched-row count and refuses the import when NO row updated (the
+    // repository document is gone). Like the settle CAS above, this is a
+    // conditional single-statement write the real code branches on; the
+    // suites that pin its statement shape override this handler wholesale.
+    if (text.includes('APPEND(kept, @docs)')) {
+      return Promise.resolve({ all: async () => [1] });
+    }
     // The COLLECTION-NAME bind parameter is resolved the way the engine
     // resolves it — and refused the way the engine refuses it. A wrong key
     // used to pass every unit test here and answer HTTP 500 in production

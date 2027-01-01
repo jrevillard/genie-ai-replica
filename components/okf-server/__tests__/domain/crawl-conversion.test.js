@@ -32,6 +32,10 @@ const FULL_STORE = {
   sweepInterrupted: async () => {},
   fetchRepoDoc: async () => null,
   closeConversionOwned: async () => ({ written: true, armed: false }),
+  // the shared record/source ops (issue #1791) — the port grew, the fake grows with it
+  patchConversionReturningOld: async () => null,
+  upsertSourceDocuments: async () => true,
+  fetchDuplicateContentRow: async () => undefined,
   leaseClaim: async () => {},
   leaseRelease: async () => {},
   leaseRenew: async () => {},
@@ -48,6 +52,8 @@ function fullDeps(store) {
       config: { documentRepository: { url: 'http://dr.example' } }
     }),
     docRepo: { fetchDocMeta: jest.fn(), docRepoFileFields: (f) => ({ file_name: f.file_name || null }) },
+    // the per-file doc-repo PATCH client (issue #1791)
+    sourceHttp: { patchFileMeta: async () => {} },
     ingest: {
       ingestRepoConcepts: jest.fn().mockResolvedValue({ created: 1, updated: 0, skipped_dedup: 0 }),
       buildMegaConcept: jest.fn().mockReturnValue([]),

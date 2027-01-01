@@ -227,13 +227,16 @@ function failedConversionRecord(err, extra = {}) {
  *   rawReserveSlot: Function, rawReleaseSlot: Function,
  *   acquireSlot: Function, releaseSlot: Function, slotStats: Function,
  *   claimSweep: Function, releaseSweep: Function, heldRuns: Function,
- *   maxSourceBytes: Function, config: object}} deps
+ *   sourceHttp: object, maxSourceBytes: Function, config: object}} deps
  */
 function createCrawlConversionService(deps) {
   const {
     store,
     stream,
     docRepo,
+    // The per-file doc-repo PATCH client (issue #1791): the okf_repo_id (+ the
+    // D4 restriction snapshot) stamp the documents path makes on its sources.
+    sourceHttp,
     ingest,
     identity,
     logger,
@@ -661,23 +664,35 @@ function createCrawlConversionService(deps) {
   /**
    * SOURCE PROVENANCE (David, 2026-09-02): a repo created from a doc-repo
    * document must SHOW that document in the editor — stamp its details on the
-   * repo doc at conversion start (fail-soft: a lookup failure leaves the id
-   * only, never blocks the conversion). The editor renders
+   * repo doc at conversion start. The editor renders
    * repo.source_document as the "Source document" panel.
+   *
+   * EXTENDED (#1791): the crawl now enters the SAME source model the
+   * documents import uses. The durable source_documents[] entry carries the
+   * content hash the DUPLICATE_CONTENT gate reads (so a crawled corpus and a
+   * document corpus can no longer hold the same content, in BOTH orders),
+   * and the doc-repo file is stamped okf_repo_id (+ the restriction
+   * snapshot) so the per-file DOCUMENT_IN_ANOTHER_REPO check and the UI
+   * badge see the crawl too. Failure classification mirrors the documents
+   * path's: the provenance row is fail-soft (a lookup failure leaves the id
+   * only, never blocks the conversion); the source_documents[] write is
+   * FATAL (the repository must own its sources as far as every gate is
+   * concerned — the producer's SOURCE_STAMP_FAILED doctrine); the per-file
+   * doc-repo stamps are fail-soft (the conversion completes).
+   *
+   * The metadata was fetched by the START (one fetch, one unwrap — #1686)
+   * and arrives here coerced: `fields` is the #1743 shared coercion, whose
+   * `file_size` doubles as the cap/mode-A guard + progress total for the
+   * run.
+   *
+   * @param {string} repoId
+   * @param {{file_id: string, url: string|null, crawl_job_id: string|null,
+   *   fields: object, file_hash: string|null}} p
+   * @returns {{file_name: string|null, size_bytes: number|null}|null} the
+   *   size authority, or null when the provenance row failed (fail-soft)
    */
-  async function stampSourceDocument(repoId, { file_id, url, crawl_job_id }) {
+  async function stampSourceDocument(repoId, { file_id, url, crawl_job_id, fields, file_hash }) {
     try {
-      // Shared doc-repo metadata fetch + envelope unwrap ({file} | {data: {file}}
-      // | {data}) — the previous two-shape unwrap silently degraded {data:
-      // {file}} to id-only stamping (issue #1686: one fetch, one unwrap, shared
-      // with the importer and the SOURCES-BUSY gate).
-      const f = await docRepo.fetchDocMeta(file_id);
-      // One SHARED coercion for both consumers (#1743): the stamp's fields
-      // AND the size this returns (the cap/mode-A guard + progress total for
-      // the run - job.source_size) must agree with the importer's. Deriving
-      // the size from the raw doc instead of from the coercion misses
-      // `file_size` - the field doc-repo WRITES - so the caps never fire.
-      const fields = docRepo.docRepoFileFields(f);
       await store.stampSourceRow(repoId, {
         repo_id: repoId,
         file_id,
@@ -686,11 +701,79 @@ function createCrawlConversionService(deps) {
         crawl_job_id: crawl_job_id || null,
         generated_at: new Date().toISOString()
       });
-      return { file_name: fields.file_name, size_bytes: fields.size_bytes };
     } catch (err) {
       logger.warn('Source-document stamp failed (non-fatal)', { repo_id: repoId, file_id, error: err.message });
       return null;
     }
+    // THE DURABLE SOURCE RECORD (fatal): the DUPLICATE_CONTENT gate and the
+    // SOURCES-BUSY lifecycle gate read this list, so a FAILED write means
+    // the repository does not own its content as far as every other guard
+    // is concerned — the import must not report success (the producer's
+    // doctrine, one shape for both writers).
+    try {
+      const now = new Date().toISOString();
+      const written = await store.upsertSourceDocuments(
+        repoId,
+        [file_id],
+        [
+          {
+            kind: 'crawl',
+            file_id,
+            file_name: fields.file_name,
+            file_type: fields.file_type,
+            size_bytes: fields.size_bytes,
+            uploaded_date: fields.uploaded_date,
+            file_hash: file_hash || null, // the DUPLICATE_CONTENT gate's content key
+            import_state: 'imported',
+            retracted_at: null,
+            imported_at: now // which import brought this file (the SOURCES-BUSY refusal names it)
+          }
+        ],
+        now
+      );
+      if (!written) {
+        throw Object.assign(new Error('the repository no longer exists — the import was not completed'), {
+          code: 'SOURCE_REPO_VANISHED',
+          status: 404
+        });
+      }
+    } catch (err) {
+      if (err && (err.code === 'SOURCE_STAMP_FAILED' || err.code === 'SOURCE_REPO_VANISHED')) throw err;
+      logger.error('source_documents record could not be written — the conversion was not started', {
+        repo_id: repoId,
+        error: err.message
+      });
+      throw Object.assign(
+        new Error("the repository's source documents could not be recorded — the import was not completed"),
+        { code: 'SOURCE_STAMP_FAILED', status: 500 }
+      );
+    }
+    // THE PER-FILE DOC-REPO STAMPS (fail-soft): okf_repo_id + the D4
+    // restriction snapshot — the "already in an OKF repo" guard and doc-repo's
+    // local serve-path refusal read them. One source file per crawl, so a
+    // failure is the whole guard going dark for this repository: ERROR,
+    // never a warn that reads as noise.
+    let restricted = false;
+    try {
+      const repoDoc = await store.fetchRepoDoc(repoId);
+      restricted = Boolean(repoDoc && repoDoc.acl && repoDoc.acl.restricted);
+    } catch (err) {
+      logger.warn('okf_restricted stamp: repo doc unreadable — stamping unrestricted (non-fatal)', {
+        repo_id: repoId,
+        error: err.message
+      });
+    }
+    try {
+      await sourceHttp.patchFileMeta(file_id, { okf_repo_id: repoId, okf_restricted: restricted });
+    } catch (err) {
+      logger.error(
+        'okf_repo_id stamp: the crawl source file was NOT stamped — this repository is not protected ' +
+          'against a duplicate import through the per-file guard. Check that doc-repo PATCH /api/files/:id ' +
+          'permits the okf-service role AND its update schema accepts okf_repo_id.',
+        { repo_id: repoId, file_id, error: err.message }
+      );
+    }
+    return { file_name: fields.file_name, size_bytes: fields.size_bytes };
   }
 
   async function runConversion(job) {
@@ -1097,15 +1180,105 @@ function createCrawlConversionService(deps) {
       error: null,
       started_at: startedAt
     };
-    // Both stages below are fail-soft in this service (the progress patch only
-    // warns, the provenance stamp returns null) — neither can throw, so the
-    // reservation cannot leak here.
-    await patchConversion(repo_id, queued);
+    // THE REFUSED-START SHAPE (the documents path's own, mirrored here):
+    // the record as it stood BEFORE this run writes anything — a refusal
+    // restores a prior TERMINAL record (a healthy 'done', an earlier
+    // 'failed') rather than overwriting it, and with no prior terminal
+    // record the record is closed as failed with the refusal's code. The
+    // conversion record is written FIRST so the repository SHOWS the run
+    // while the pre-flight works (#1775: a lock with no visible owner is a
+    // lock nobody can explain).
+    let previous = null;
+    let meta = null;
+    let sourceSize = null;
+    try {
+      previous = await store.patchConversionReturningOld(repo_id, queued, new Date().toISOString());
 
-    // Provenance first (fail-soft) so the editor can show the source document
-    // even while the conversion is still queued — and its size doubles as the
-    // cap/mode-A guard + progress total for the run.
-    const sourceMeta = await stampSourceDocument(repo_id, { file_id, url, crawl_job_id });
+      // ONE metadata fetch per start (#1686): the stamp's doc-repo read (the
+      // editor panel), the size authority (the cap/mode-A guard + progress
+      // total) and the duplicate gate's content hash all ride on it.
+      // FAIL-CLOSED (#1791): a source whose metadata cannot be verified
+      // cannot be checked against the other live repositories — the same
+      // refusal, the same code, as the documents path.
+      try {
+        meta = await docRepo.fetchDocMeta(file_id);
+      } catch (err) {
+        logger.warn('Crawl source could not be verified in the document repository', {
+          repo_id,
+          file_id,
+          error: err.message
+        });
+        throw Object.assign(new Error(`crawl source ${file_id} could not be verified in the document repository`), {
+          code: 'SOURCE_UNVERIFIABLE',
+          status: 502
+        });
+      }
+      // One SHARED coercion for both consumers (#1743): the stamp's fields
+      // AND the size must agree with the importer's. Deriving the size from
+      // the raw doc instead of from the coercion misses `file_size` — the
+      // field doc-repo WRITES — so the caps never fire.
+      const fields = docRepo.docRepoFileFields(meta);
+
+      // THE DUPLICATE-CONTENT GATE (issue #1791): a crawl of content another
+      // LIVE repository already backs is refused — the same query, the same
+      // refusal, both orders now that the crawl stamps the hash into
+      // source_documents[].
+      if (meta && meta.file_hash) {
+        const dup = await store.fetchDuplicateContentRow(repo_id, [meta.file_hash]);
+        if (dup) {
+          const names = dup.dupFiles.map((d) => d.file_name || d.file_id).join(', ');
+          throw Object.assign(
+            new Error(
+              `the same content is already imported into OKF repository "${dup.name}" (files: ${names}) — delete that repository before importing these documents`
+            ),
+            { code: 'DUPLICATE_CONTENT', status: 409 }
+          );
+        }
+      }
+
+      // Provenance first (fail-soft row) so the editor can show the source
+      // document even while the conversion is still queued — and its size
+      // doubles as the cap/mode-A guard + progress total for the run. The
+      // durable source_documents[] entry inside is FATAL (see there).
+      const sourceMeta = await stampSourceDocument(repo_id, {
+        file_id,
+        url,
+        crawl_job_id,
+        fields,
+        file_hash: (meta && meta.file_hash) || null
+      });
+      sourceSize = sourceMeta && Number.isFinite(sourceMeta.size_bytes) ? sourceMeta.size_bytes : null;
+    } catch (err) {
+      // A refused start restores a prior TERMINAL conversion record — the
+      // documents path's own comment applies verbatim: a healthy 'done' with
+      // its summary, or an earlier 'failed' with its error, survives the
+      // refusal; with no prior terminal record the record is closed as
+      // failed. COMPARE-AND-SET: the close is ownership-scoped, so a record
+      // another writer took over is left untouched.
+      const restore = previous && isTerminal(previous);
+      const close = restore
+        ? previous
+        : failedConversionRecord(err, {
+            file_id,
+            url: url || null,
+            split_mode,
+            classification: classification || null,
+            started_at: queued.started_at
+          });
+      const closed = await closeConversionDurably(repo_id, queued.started_at, close, { replace: restore });
+      if (!closed.written) {
+        if (closed.armed) {
+          logger.warn('Failed-start record could not be written — the strand is armed for a sweep to close', {
+            repo_id
+          });
+        } else {
+          logger.warn("Conversion record is not this run's — left untouched", { repo_id });
+        }
+      }
+      // The reservation must not outlive a failed start — the repo is free again.
+      releaseConversion(repo_id, settleInFlight);
+      throw err;
+    }
     const job = {
       repo_id,
       file_id,
@@ -1121,7 +1294,7 @@ function createCrawlConversionService(deps) {
       // The run's token - the runner stamps it on every write, so the record
       // keeps naming the run that owns it.
       started_at: startedAt,
-      source_size: sourceMeta && Number.isFinite(sourceMeta.size_bytes) ? sourceMeta.size_bytes : null,
+      source_size: sourceSize,
       actor: actor || null
     };
     // The background runner: it settles the registry's value and releases the

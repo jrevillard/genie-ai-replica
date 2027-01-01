@@ -45,6 +45,7 @@ const conv = require('../src/host/composition').crawlConversionService;
 const dbService = require('../shared-lib/db-connection-service');
 const { authedAxios } = require('../src/host/composition').serviceToken;
 const ingestService = require('../src/host/composition').ingestService;
+const { logger } = require('../shared-lib/logger');
 
 const mockDb = dbService.__mockDb;
 
@@ -486,9 +487,10 @@ describe('mode B — per-page streaming conversion', () => {
     const original = mockDb.query.getMockImplementation();
     let closeAttempts = 0;
     mockDb.query.mockImplementation(async (aql, bind) => {
-      // The ownership-scoped close ('RETURN 1') — the progress patches do
-      // not carry that marker.
-      if (typeof aql === 'string' && /RETURN 1/.test(aql)) {
+      // The ownership-scoped close (the CAS statement's own 'RETURN 1') —
+      // the progress patches and the shared source_documents upsert do not
+      // carry the started_at ownership guard.
+      if (typeof aql === 'string' && /RETURN 1/.test(aql) && /started_at == @startedAt/.test(aql)) {
         closeAttempts += 1;
         throw new Error('db down');
       }
@@ -562,6 +564,199 @@ describe('mode A — whole-crawl mega concept', () => {
 
 // ---- source_document stamping (merged from the Studio-Tab context) ----------
 
+describe('the crawl import enters the duplicate-content source model (issue #1791)', () => {
+  beforeEach(() => {
+    // The per-file doc-repo stamp (okf_repo_id) — the mock's authedAxios
+    // carries get only; the PATCH leg is this describe's.
+    authedAxios.patch = jest.fn().mockResolvedValue({});
+  });
+
+  /** Intercept the THREE shared statements by SHAPE and delegate everything
+   * else to the suite's default — robust against the query count the
+   * once-per-process sweep adds in front of a start. Returns the restore. */
+  function installGate({ dupRow = null, returnOld = null, upsertError = null } = {}) {
+    const original = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (aql, bind) => {
+      const t = typeof aql === 'string' ? aql : '';
+      if (t.includes('POSITION(@hashes, s.file_hash)')) {
+        return { all: async () => (dupRow ? [dupRow] : []) };
+      }
+      if (t.includes('RETURN OLD.conversion')) {
+        return { all: async () => (returnOld || []) };
+      }
+      if (upsertError && t.includes('APPEND(kept, @docs)')) {
+        throw upsertError;
+      }
+      return original(aql, bind);
+    });
+    return () => mockDb.query.mockImplementation(original);
+  }
+
+  test('records the crawled source in source_documents[] WITH the content hash (the gate reads it)', async () => {
+    // The gate's whole source model reads repo.source_documents[] — the
+    // crawl used to stamp only the editor panel's singular source_document,
+    // so a crawled corpus was invisible to it in both directions. The
+    // entry is the same collection and the same shape the documents path
+    // writes, with the content hash the gate matches on.
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md', file_hash: 'HASH-C1' } }
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+    await startJob();
+    await waitForTerminal();
+
+    const upserts = mockDb.query.mock.calls.filter(
+      ([t]) => typeof t === 'string' && t.includes('APPEND(kept, @docs)')
+    );
+    expect(upserts.length).toBe(1);
+    const bind = upserts[0][1];
+    expect(bind.docs).toHaveLength(1);
+    expect(bind.docs[0]).toMatchObject({
+      kind: 'crawl',
+      file_id: 'f1',
+      file_hash: 'HASH-C1',
+      import_state: 'imported'
+    });
+    // and the gate CONSULTED the other repositories before the stamp: the
+    // oldest-other-live-repository query ran once with this hash
+    const gates = mockDb.query.mock.calls.filter(
+      ([t]) => typeof t === 'string' && t.includes('POSITION(@hashes, s.file_hash)')
+    );
+    expect(gates).toHaveLength(1);
+    expect(gates[0][1]).toMatchObject({ rid: 'r1', hashes: ['HASH-C1'] });
+  });
+
+  test('a crawl of content a LIVE repository already backs is refused 409 DUPLICATE_CONTENT (the reverse order)', async () => {
+    // Before this fix the crawl path never ASKED: a document corpus and a
+    // crawled corpus could hold the same content. The gate is the documents
+    // path's own query — the refusal mirrors its message and code.
+    const restore = installGate({ dupRow: { repo_id: 'r-other', name: 'Other Repo', dupFiles: [{ file_id: 'x', file_name: 'dup.md' }] } });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' } }
+    });
+    try {
+      await expect(startJob()).rejects.toMatchObject({ code: 'DUPLICATE_CONTENT', status: 409 });
+    } finally {
+      restore();
+    }
+
+    // the refusal releases the reservation and closes the run's own record
+    // (no worker was started) — the repository is re-startable immediately
+    expect(conv.live.has('r1')).toBe(false);
+    const close = mockDb.query.mock.calls.find(
+      ([t]) => typeof t === 'string' && t.includes('started_at == @startedAt')
+    );
+    expect(close).toBeTruthy();
+    expect(close[1].patch).toMatchObject({ status: 'failed' });
+    expect(close[1].startedAt).toBeTruthy();
+    // no runner: nothing was ingested
+    expect(ingestService.ingestRepoConcepts).not.toHaveBeenCalled();
+  });
+
+  test('a refused start RESTORES a prior terminal record instead of overwriting it', async () => {
+    // The documents path's shape: a healthy 'done' (its summary) survives a
+    // refusal — the web client renders a failed record as "delete the
+    // repository", which would be a lie about a healthy repo.
+    const previous = {
+      status: 'done',
+      stage: 'done',
+      pages_done: 5,
+      started_at: '2026-01-01T00:00:00.000Z',
+      finished_at: '2026-01-01T00:01:00.000Z',
+      summary: { created: 5, updated: 0, skipped_dedup: 0 }
+    };
+    const restore = installGate({
+      dupRow: { repo_id: 'r-other', name: 'Other Repo', dupFiles: [{ file_id: 'x', file_name: 'dup.md' }] },
+      returnOld: [previous]
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' } }
+    });
+    try {
+      await expect(startJob()).rejects.toMatchObject({ code: 'DUPLICATE_CONTENT', status: 409 });
+    } finally {
+      restore();
+    }
+
+    const close = mockDb.query.mock.calls.find(
+      ([t]) => typeof t === 'string' && t.includes('started_at == @startedAt')
+    );
+    expect(close).toBeTruthy();
+    // replace=true (mergeObjects false) + the restored record as the patch
+    expect(close[1].mergeObjects).toBe(false);
+    expect(close[1].patch).toMatchObject({ status: 'done', pages_done: 5 });
+  });
+
+  test('stamps okf_repo_id (+ the restriction snapshot) onto the doc-repo source file', async () => {
+    // The per-file DOCUMENT_IN_ANOTHER_REPO check and the UI badge read the
+    // file's okf_repo_id stamp — the crawl path used to leave it unstamped,
+    // so a crawled file could be document-imported elsewhere without the
+    // per-file guard noticing.
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+    await startJob();
+    await waitForTerminal();
+
+    expect(authedAxios.patch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/files/f1'),
+      expect.objectContaining({ okf_repo_id: 'r1', okf_restricted: false }),
+      expect.anything()
+    );
+  });
+
+  test('a stamp failure of the doc-repo PATCH is fail-soft — the conversion completes', async () => {
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
+    });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+    authedAxios.patch.mockRejectedValueOnce(new Error('doc-repo down'));
+    await startJob();
+    const terminal = await waitForTerminal();
+    expect(terminal.status).toBe('done');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('was NOT stamped'),
+      expect.objectContaining({ repo_id: 'r1', file_id: 'f1' })
+    );
+  });
+
+  test('a source_documents[] write failure is FATAL (SOURCE_STAMP_FAILED) — the repository must own its sources', async () => {
+    // The producer's doctrine: the DUPLICATE_CONTENT and SOURCES-BUSY gates
+    // read this list; an entry that never landed leaves the content
+    // unprotected everywhere. The conversion does not start.
+    const restore = installGate({ upsertError: new Error('db down') });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      data: { file: { file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' } }
+    });
+    try {
+      await expect(startJob()).rejects.toMatchObject({ code: 'SOURCE_STAMP_FAILED', status: 500 });
+    } finally {
+      restore();
+    }
+    expect(conv.live.has('r1')).toBe(false);
+    expect(ingestService.ingestRepoConcepts).not.toHaveBeenCalled();
+  });
+});
+
 describe('stampSourceDocument via startConversion', () => {
   test('stamps file metadata onto the repo doc', async () => {
     queueMetadata();
@@ -611,18 +806,20 @@ describe('stampSourceDocument via startConversion', () => {
     expect(stamp).toMatchObject({ file_type: 'text/markdown' });
   });
 
-  test('metadata fetch failure does not fail the conversion (fail-soft)', async () => {
-    // Rejection FIRST: it is consumed by the stamp's metadata fetch, which is
-    // fail-soft; the stream get that follows still succeeds.
+  test('metadata fetch failure refuses the start (SOURCE_UNVERIFIABLE, fail-closed — the documents path’s shape)', async () => {
+    // FAIL-CLOSED (issue #1791): a source whose metadata cannot be verified
+    // cannot be checked against the other live repositories' content — the
+    // crawl no longer starts blind (the old fail-soft shape) and the start
+    // refusal is the same one the documents import answers.
     authedAxios.get.mockRejectedValueOnce(new Error('doc-repo 500'));
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
-    await startJob();
-    const terminal = await waitForTerminal();
-    expect(terminal.status).toBe('done');
+    await expect(startJob()).rejects.toMatchObject({ code: 'SOURCE_UNVERIFIABLE', status: 502 });
+    // the refused start releases the reservation and closes the record —
+    // the repository is re-startable immediately
+    expect(conv.live.has('r1')).toBe(false);
+    const close = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .filter((t) => typeof t === 'string' && t.includes('started_at == @startedAt'));
+    expect(close.length).toBe(1); // the ownership-scoped failed-record close
   });
 
   // Baseline F-1 (security review, 2026-11-15): the crawl-seed url is

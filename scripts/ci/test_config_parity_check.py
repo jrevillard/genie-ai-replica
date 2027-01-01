@@ -250,6 +250,23 @@ def test_init_container_row_is_walked(tmp_path):
     assert "3 variables compared" in paired.stdout
 
 
+def test_same_name_on_both_container_classes_records_main(tmp_path):
+    """A name both container classes carry is recorded with the MAIN
+    container's value — the one the application sees. The init sidecar's
+    divergent spelling must not enter the judged set: with the main value
+    matching Compose the run is green (and the count proves the row was
+    compared, not skipped); under the init-wins order this exact fixture
+    reports a GAP."""
+    result = _run(
+        tmp_path,
+        BASE_COMPOSE + [("COLLIDE", "main-value")],
+        BASE_RENDER + [("COLLIDE", "main-value")],
+        init_rows=[("COLLIDE", "init-value")],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "3 variables compared" in result.stdout
+
+
 def test_unrendered_component_skips_the_reverse_walk(tmp_path):
     """A pair whose chart component rendered nothing (a tier that is off)
     is reported unjudged, not gapped row by row."""

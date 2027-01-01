@@ -4,10 +4,6 @@
 // collection. The provisioning service keeps the tombstone digest, the cache
 // policy and logging.
 const { aql } = require('arangojs');
-// Deep import, not the shared-lib barrel: the barrel pulls heavy transitive
-// deps at module load. The digest contract lives in shared/lib — the one
-// definition both sides of the tombstone call.
-const { erasureTombstoneKey } = require('../../../shared-lib/erasure-tombstone');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
@@ -75,27 +71,31 @@ function createUserDeletionStore({ getDb }) {
     },
 
     // Remove the racing duplicates of an erased identity: documents that
-    // still carry an iss_sub whose tombstone digest is erasedKey. Digest-
-    // targeted, not iss_sub-targeted (#1458): the racing duplicate keeps its
-    // iss_sub while the erased record nulls its own, so the operator's
-    // re-delete no longer knows the identity — but the record still carries
-    // the digest the first erasure wrote, and the digest match finds the
-    // orphan on the retry. The candidate filter REQUIRES a non-null iss_sub,
-    // so an erased document (iss_sub absent) can never match: the mass-REMOVE
-    // hazard of the pre-digest filter is structurally impossible whatever the
-    // bound digest is.
+    // still carry an iss_sub whose SHA-256 digest is the tombstone digest
+    // erasedKey. Digest-targeted, not iss_sub-targeted (#1458): the racing
+    // duplicate keeps its iss_sub while the erased record nulls its own, so
+    // the operator's re-delete no longer knows the identity — but the record
+    // still carries the digest the first erasure wrote, and the digest match
+    // finds the orphan on the retry. The candidate filter REQUIRES a non-null
+    // iss_sub, so an erased document (iss_sub absent) can never match: the
+    // mass-REMOVE hazard of the pre-digest filter is structurally impossible
+    // whatever the bound digest is.
+    //
+    // ONE atomic statement (review round 1 of !1886): the digest comparison
+    // and the REMOVE run server-side at the query's own snapshot, so a
+    // document a concurrent erasure tombstones mid-scan is never deleted
+    // with its tombstone, and no candidate identity ever leaves the
+    // database process. The digest comparison runs IN AQL (SHA256) — the
+    // one reimplementation the tombstone contract allows: see
+    // shared/lib/erasure-tombstone.js, which couples this site to the JS
+    // digest.
     async removeDuplicatesByTombstone(erasedKey, userKey) {
-      const cursor = await getDb().query(aql`
+      await getDb().query(aql`
         FOR u IN users
           FILTER u.iss_sub != null AND u._key != ${userKey}
-          RETURN { key: u._key, issSub: u.iss_sub }
+            AND SHA256(u.iss_sub) == ${erasedKey}
+          REMOVE u IN users
       `);
-      const candidates = await cursor.all();
-      for (const candidate of candidates) {
-        if (erasureTombstoneKey(candidate.issSub) === erasedKey) {
-          await getDb().query(aql`REMOVE { _key: ${candidate.key} } IN users`);
-        }
-      }
     },
 
     async markDeleted(issSub, at) {

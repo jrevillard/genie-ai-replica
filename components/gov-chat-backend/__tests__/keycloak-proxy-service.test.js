@@ -80,16 +80,10 @@ function mockCursor(result) {
 }
 
 // A cursor-shaped answer for queries whose rows the code only counts or
-// skips: the duplicate-removal candidates query drains `all()`, the reads
-// consume `next()`.
+// skips: the duplicate-removal query answers no rows the code consumes, the
+// reads consume `next()`.
 function mockEmptyCursor() {
   return mockCursor(undefined);
-}
-
-// A cursor whose `all()` answers the given rows — the duplicate-removal
-// candidates query.
-function mockCursorWithRows(rows) {
-  return { next: jest.fn().mockResolvedValue(undefined), all: jest.fn().mockResolvedValue(rows) };
 }
 
 // The invalidation broadcasts every Redis client created during the test
@@ -118,8 +112,10 @@ function mockProvisionChain(key) {
 }
 
 function setupDbForResolve(result = { sub: 'uuid-12345', issSub: 'https://kc.example#sub-1' }) {
-  // deleteUser makes TWO queries (UUID resolve + erasure) on TWO getConnection
-  // calls — queue both explicitly so no queued value leaks in from another test.
+  // deleteUser makes THREE queries (UUID resolve + erasure + duplicate-removal)
+  // on TWO getConnection calls — queue the first two explicitly and let the
+  // cursor-shaped fallback serve the rest, so no queued value leaks in from
+  // another test.
   const db = { query: jest.fn().mockResolvedValueOnce(mockCursor(result)).mockResolvedValue(mockEmptyCursor()) };
   dbService.getConnection.mockResolvedValueOnce(Promise.resolve(db)).mockResolvedValueOnce(Promise.resolve(db));
   return db;
@@ -297,17 +293,11 @@ describe('keycloak-proxy-service', () => {
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
       const capturedAql = [];
-      const matchingDup = { key: 'dup-key', issSub: 'https://kc.example#sub-1' };
-      const otherDup = { key: 'other-key', issSub: 'https://kc.example#other' };
       const db = {
         query: jest.fn().mockImplementation((aqlObj) => {
           capturedAql.push(aqlObj);
           if (capturedAql.length === 1)
             return Promise.resolve(mockCursor({ sub: 'uuid-abc', issSub: 'https://kc.example#sub-1' }));
-          if (capturedAql.length === 3)
-            // The duplicate-removal candidates: one duplicate of the erased
-            // identity, one unrelated user
-            return Promise.resolve(mockCursorWithRows([matchingDup, otherDup]));
           return Promise.resolve(mockEmptyCursor());
         })
       };
@@ -315,21 +305,21 @@ describe('keycloak-proxy-service', () => {
 
       await keycloakProxyService.deleteUser('user-key');
 
-      // Third query: with the digest still known, find the documents a racing
-      // provision inserted under the erased identity (new _key the REPLACE
-      // never matches). Digest-targeted (#1458): the candidate filter
+      // Third query: with the digest still known, remove the documents a
+      // racing provision inserted under the erased identity (new _key the
+      // REPLACE never matches). Digest-targeted (#1458): the filter
       // REQUIRES a non-null iss_sub, so an erased document (iss_sub absent)
-      // can never match — the mass-REMOVE hazard is structurally impossible.
+      // can never match — the mass-REMOVE hazard is structurally impossible —
+      // and the digest comparison runs IN AQL (SHA256, one atomic statement:
+      // no candidate identity leaves the database process).
+      expect(capturedAql).toHaveLength(3);
       const cleanupAql = capturedAql[2];
       expect(cleanupAql.query).toContain('u.iss_sub != null');
       expect(cleanupAql.query).toContain('u._key !=');
-      expect(cleanupAql.query).toContain('RETURN { key: u._key, issSub: u.iss_sub }');
-      // Exactly the digest-matching duplicate is removed; the unrelated
-      // document survives
-      expect(capturedAql).toHaveLength(4);
-      expect(capturedAql[3].query).toContain('REMOVE { _key: ');
-      expect(capturedAql[3].query).toContain('dup-key');
-      expect(capturedAql[3].query).not.toContain('other-key');
+      expect(cleanupAql.query).toContain('SHA256(u.iss_sub) == ');
+      expect(cleanupAql.query).toContain('REMOVE u IN users');
+      const expectedDigest = require('crypto').createHash('sha256').update('https://kc.example#sub-1').digest('hex');
+      expect(cleanupAql.query).toContain(`"${expectedDigest}"`);
     });
 
     it('should drop every non-system field from the erased document (#1469)', async () => {
@@ -631,14 +621,12 @@ describe('keycloak-proxy-service', () => {
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
       const keptDigest = require('crypto').createHash('sha256').update('https://kc.example#sub-1').digest('hex');
-      const orphan = { key: 'orphan-key', issSub: 'https://kc.example#sub-1' };
       const capturedAql = [];
       const db = {
         query: jest.fn().mockImplementation((aqlObj) => {
           capturedAql.push(aqlObj);
           if (capturedAql.length === 1)
             return Promise.resolve(mockCursor({ sub: null, issSub: null, erasedKey: keptDigest })); // erased record
-          if (capturedAql.length === 3) return Promise.resolve(mockCursorWithRows([orphan])); // the orphaned duplicate
           return Promise.resolve(mockEmptyCursor());
         })
       };
@@ -647,13 +635,13 @@ describe('keycloak-proxy-service', () => {
       await expect(keycloakProxyService.deleteUser('user-key')).resolves.not.toThrow();
 
       // The removal ran despite the null issSub — keyed on the record's
-      // digest — and REMOVED the orphan
-      expect(capturedAql).toHaveLength(4);
+      // digest: the bound digest is the RECORD's erased_key, not a digest of
+      // the (null) iss_sub
+      expect(capturedAql).toHaveLength(3);
       const cleanupAql = capturedAql[2];
       expect(cleanupAql.query).toContain('u.iss_sub != null');
-      expect(cleanupAql.query).toContain('RETURN { key: u._key, issSub: u.iss_sub }');
-      expect(capturedAql[3].query).toContain('REMOVE { _key: ');
-      expect(capturedAql[3].query).toContain('orphan-key');
+      expect(cleanupAql.query).toContain('SHA256(u.iss_sub) == ');
+      expect(cleanupAql.query).toContain(`"${keptDigest}"`);
     });
 
     it('should still erase ArangoDB when the Keycloak record is already gone (404)', async () => {

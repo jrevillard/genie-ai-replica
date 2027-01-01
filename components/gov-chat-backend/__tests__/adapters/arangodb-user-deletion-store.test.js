@@ -1,6 +1,7 @@
 // Unit test of the arangodb user-deletion-store adapter with a fake db: it
-// pins the tombstone filter (digest bound, not computed in AQL), the remove
-// and the soft-delete write.
+// pins the tombstone filter (digest bound, not computed in AQL — the removal
+// connector's SHA256 comparison is the contract's one sanctioned AQL site),
+// the digest-targeted duplicate removal and the soft-delete write.
 const { createUserDeletionStore } = require('../../src/adapters/arangodb/user-deletion-store');
 
 function fakeDb(row) {
@@ -95,55 +96,23 @@ describe('adapters/arangodb user-deletion-store', () => {
   });
 
   describe('removeDuplicatesByTombstone', () => {
-    // The candidates query drains a cursor; the per-match REMOVE queries run
-    // afterwards. fakeDb answers every query with the same cursor shape, so
-    // the candidate row list drives the match.
-    function fakeCandidatesDb(candidateRows) {
-      const query = jest.fn().mockImplementation(async () => ({
-        all: jest.fn().mockResolvedValue(candidateRows),
-        next: jest.fn().mockResolvedValue(undefined)
-      }));
-      return { db: { query }, query };
-    }
+    it('removes by tombstone digest in ONE atomic statement (#1458)', async () => {
+      const { db, query } = fakeDb(undefined);
 
-    it('removes the candidate whose iss_sub digests to the tombstone digest (#1458)', async () => {
-      const { erasureTombstoneKey } = require('../../../shared/lib/erasure-tombstone');
-      const dupKey = 'dup-key';
-      const digest = erasureTombstoneKey('https://kc.example#dup');
-      const { db, query } = fakeCandidatesDb([
-        { key: dupKey, issSub: 'https://kc.example#dup' },
-        { key: 'other-key', issSub: 'https://kc.example#other' }
-      ]);
+      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
 
-      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone(digest, 'u1');
-
-      // One candidates query + exactly one REMOVE (the digest match)
-      expect(query).toHaveBeenCalledTimes(2);
-      const [candidatesTemplate, removeTemplate] = query.mock.calls.map((call) => call[0]);
+      const [template] = query.mock.calls[0];
       // The candidate filter REQUIRES a non-null iss_sub: an erased document
       // (iss_sub absent) can never match — the #1458 mass-REMOVE hazard is
       // structurally impossible whatever the bound digest is
-      expect(candidatesTemplate.query).toContain('u.iss_sub != null');
-      expect(candidatesTemplate.query).toContain('u._key != ');
-      expect(candidatesTemplate.query).toContain('RETURN { key: u._key, issSub: u.iss_sub }');
-      expect(removeTemplate.query).toContain('REMOVE { _key: ');
-      expect(Object.values(removeTemplate.bindVars)).toContain(dupKey);
-    });
-
-    it('removes nothing when no candidate digest matches', async () => {
-      const { db, query } = fakeCandidatesDb([{ key: 'other-key', issSub: 'https://kc.example#other' }]);
-
-      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
-
-      expect(query).toHaveBeenCalledTimes(1); // candidates only
-    });
-
-    it('removes nothing on an empty candidate set', async () => {
-      const { db, query } = fakeCandidatesDb([]);
-
-      await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
-
-      expect(query).toHaveBeenCalledTimes(1);
+      expect(template.query).toContain('u.iss_sub != null');
+      expect(template.query).toContain('u._key != ');
+      // Digest-targeted: the candidate's iss_sub must hash to the bound
+      // tombstone digest, server-side (one statement — the digest comparison
+      // and the REMOVE share the query's snapshot)
+      expect(template.query).toContain('SHA256(u.iss_sub) == ');
+      expect(template.query).toContain('REMOVE u IN users');
+      expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest' });
     });
   });
 

@@ -296,15 +296,14 @@ const keycloakProxyService = {
       }
       // Remove any duplicate document a racing provision may have INSERTed
       // under this identity (new _key — the REPLACE above never matches it).
-      // With iss_sub still known here, this closes the #1440 INSERT window at
-      // commit time; the provisioning re-check is the belt-and-suspenders.
-      // Digest-targeted (#1458): on a fresh delete it matches the duplicates
-      // carrying this identity's iss_sub; on a re-delete (issSub null, the
-      // digest read off the record) it HEALS the orphan a failed removal left
-      // behind — the duplicate keeps its iss_sub while the erased record no
-      // longer carries it. The candidate filter requires a non-null iss_sub,
-      // so an erased document can never match: the removal is safe whatever
-      // the bound digest is.
+      // Digest-targeted (#1458): on a fresh delete (issSub known, digest
+      // computed) it closes the #1440 INSERT window at commit time; on a
+      // re-delete (issSub null, the digest read off the record) it HEALS the
+      // orphan a failed removal left behind — the duplicate keeps its iss_sub
+      // while the erased record no longer carries it. The provisioning
+      // re-check is the belt-and-suspenders. The candidate filter requires a
+      // non-null iss_sub, so an erased document can never match: the removal
+      // is safe whatever the bound digest is.
       if (erasedKey) {
         await deletionStore.removeDuplicatesByTombstone(erasedKey, userKey);
       }

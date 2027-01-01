@@ -333,6 +333,33 @@ test.describe('the welcome session closes itself', () => {
     expect(caught.cause, 'the original error is kept as the cause').toBe(frozenError);
     expect(log.closes, 'the close was attempted').toBe(1);
   });
+
+  test('a body that throws an object with a THROWING message getter keeps the verdict (#1906)', async () => {
+    // The message READ rides the same try as the write: a hostile
+    // object whose getter throws must not throw out of the cleanup
+    // either — that would replace the verdict with the getter's
+    // TypeError, the same verdict-stealing class the wrap path exists
+    // to prevent. The wrap carries the verdict; the getter's text never
+    // surfaces and the hostile object stays the cause.
+    const { browser, log } = fakeBrowser({ closeFails: true });
+    const hostile = {
+      get message() {
+        throw new TypeError('the getter refuses');
+      }
+    };
+
+    const caught = await rejection(
+      withWelcomeSession(browser, {}, async () => {
+        throw hostile;
+      })
+    );
+
+    expect(caught, 'the verdict is the wrap, not the getter TypeError').toBeInstanceOf(Error);
+    expect(caught.message, 'the getter throw did not replace the verdict').not.toContain('the getter refuses');
+    expect(caught.message, 'the close failure is named').toContain('the context refused to close');
+    expect(caught.cause, 'the hostile object is kept as the cause').toBe(hostile);
+    expect(log.closes, 'the close was attempted').toBe(1);
+  });
 });
 
 test.describe('a session that fails to open closes itself too', () => {

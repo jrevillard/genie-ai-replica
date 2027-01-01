@@ -33,14 +33,17 @@ VALUES_KEY = "web-comp"
 COMPOSE_NAME = "web"
 
 
-def _workload(env_rows, kind="Deployment"):
+def _workload(env_rows, kind="Deployment", init_rows=None):
+    spec = {"containers": [{"name": "c", "env": env_rows}]}
+    if init_rows is not None:
+        spec["initContainers"] = [{"name": "wait", "env": init_rows}]
     return {
         "kind": kind,
         "metadata": {"name": f"genieai-umbrella-{COMPONENT}"},
         "spec": {
             "template": {
                 "metadata": {"labels": {"genieai.io/component": COMPONENT}},
-                "spec": {"containers": [{"name": "c", "env": env_rows}]},
+                "spec": spec,
             }
         },
     }
@@ -68,6 +71,7 @@ def _write_fixtures(
     rendered_rows,
     declared_rows=None,
     allowlist_extra=None,
+    init_rows=None,
 ):
     """The four input files, from plain (name, value) pairs."""
     compose = {
@@ -90,7 +94,16 @@ def _write_fixtures(
     allowlist_path.write_text(json.dumps(allowlist))
 
     render_path = tmp_path / "rendered.yaml"
-    render_path.write_text(yaml.safe_dump_all([_workload(_env_rows(rendered_rows))]))
+    render_path.write_text(
+        yaml.safe_dump_all(
+            [
+                _workload(
+                    _env_rows(rendered_rows),
+                    init_rows=_env_rows(init_rows) if init_rows is not None else None,
+                )
+            ]
+        )
+    )
     return compose_path, values_path, allowlist_path, render_path
 
 
@@ -211,6 +224,30 @@ def test_secret_carried_chart_only_row_filed_is_green(tmp_path):
         allowlist_extra={"chartOnly": {"SECRET_ROW": "the chart's Secret delivery"}},
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_init_container_row_is_walked(tmp_path):
+    """An env row on an INIT container is configuration the chart delivers
+    into the pod: chart-only it is a gap, paired with Compose it is not
+    (the wait-for-arango sidecar's credential rows are the live shape)."""
+    orphan = _run(
+        tmp_path,
+        BASE_COMPOSE,
+        BASE_RENDER,
+        init_rows=[("INIT_ONLY_ROW", "x")],
+    )
+    assert orphan.returncode == 1
+    assert "INIT_ONLY_ROW" in orphan.stdout
+    assert "chart renders it" in orphan.stdout
+
+    paired = _run(
+        tmp_path,
+        BASE_COMPOSE + [("INIT_PAIRED_ROW", "9")],
+        BASE_RENDER,
+        init_rows=[("INIT_PAIRED_ROW", "9")],
+    )
+    assert paired.returncode == 0, paired.stdout + paired.stderr
+    assert "3 variables compared" in paired.stdout
 
 
 def test_unrendered_component_skips_the_reverse_walk(tmp_path):

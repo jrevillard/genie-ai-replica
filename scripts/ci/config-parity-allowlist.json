@@ -1,7 +1,7 @@
 {
   "_comment": [
     "Service pairs: the Compose service and the chart component that runs the",
-    "same application. The parity gate (scripts/config-parity-check.py) compares",
+    "same application. The parity gate (scripts/ci/config-parity-check.py) compares",
     "the environment both surfaces give that application.",
     "",
     "Categories, per service. Every entry carries the reason it is one —",
@@ -166,10 +166,10 @@
       "chart": "dataprep",
       "chartOnly": {
         "PORT": "the dataprep's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
-        "GPU_NODE_HOST": "the GPU node the chart's dataprep reaches for the translation model; Compose's dataprep reaches the in-network vLLM services directly",
+        "GPU_NODE_HOST": "dead on this service: dataprep never reads the name (the reader is the backend's own GPU-node row, which Compose sets and the gate judges); the chart's dataprep endpoint comes from VLLM_ENDPOINT, derived from the same GPU-node value — the row should be removed from the template",
         "HF_TOKEN": "the gated-model token, carried by the vllm-api-key Secret the operator provides; Compose delivers the same token as HUGGINGFACEHUB_API_TOKEN",
-        "GUARDRAIL_URL": "dead row: the guardrail tier is not rendered by the chart and no reader of the name remains on either surface; the row should be removed from the template",
-        "VLLM_MAX_MODEL_LEN": "dead row: dataprep discovers the served window at runtime instead of reading the variable, so no reader remains on either surface; the row should be removed from the template"
+        "GUARDRAIL_URL": "dead row: the guardrail tier is not rendered by the chart and no reader of the name exists anywhere in the shipped source; the row should be removed from the template",
+        "VLLM_MAX_MODEL_LEN": "dead row: dataprep discovers the served window at runtime instead of reading the variable (Compose sets it only on the vllm containers), so the dataprep pod needs no such row; it should be removed from the template"
       },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
@@ -361,8 +361,8 @@
         "PORT": "the okf-server's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
         "DOCUMENT_REPOSITORY_URL": "in-cluster Service DNS instead of the code default Compose runs",
         "OKF_RAGAS_SERVE_URL": "the agent-service runs URL the RAGAS suite serves against; Compose takes the same code default",
-        "CHATQNA_ENFORCE_ABSTENTION": "dead row: the legacy chat's abstention switch, retired with the legacy-query family — no reader remains on either surface; the row should be removed from the template",
-        "CHATQNA_SYSTEM_PROMPT": "dead row: the legacy chat's prompt override, retired with the legacy-query family — no reader remains on either surface; the row should be removed from the template"
+        "CHATQNA_ENFORCE_ABSTENTION": "dead on this service: the legacy chat's abstention switch — okf-server never read it (the reader is agent-service's own row, which Compose sets and the gate judges); the row should be removed from the okf-server template",
+        "CHATQNA_SYSTEM_PROMPT": "dead on this service: the legacy chat's prompt override — okf-server never read it (the reader is agent-service's own row, which Compose sets and the gate judges); the row should be removed from the okf-server template"
       },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database — the same adaptation the backend, dataprep and retriever entries carry",

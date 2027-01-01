@@ -6703,14 +6703,16 @@ chart:parity:
     # stale with the same delivery. Re-measured on the chart:parity
     # render: 342 compared, 0 gaps.
     # 342 → 342 (#3352): the gate walks the chart side too — every
-    # rendered env row with no Compose counterpart is a gap unless filed
-    # chartOnly. The twenty-five chart-only rows the first reverse pass
-    # found (the PORT wiring, the in-cluster addresses, the Secret-carried
-    # rows, the convergence Job's plumbing, plus four DEAD rows — no
-    # reader on either surface — filed with the removal named as the
-    # remedy) all landed in the new category, so the compared count is
-    # unchanged. Re-measured on the chart:parity render: 342 compared,
-    # 0 gaps.
+    # rendered env row (main AND init containers) with no Compose
+    # counterpart is a gap unless filed chartOnly. The twenty-six
+    # chart-only rows the first reverse pass found (the PORT wiring, the
+    # in-cluster addresses, the Secret-carried rows, the convergence
+    # Job's plumbing, plus five DEAD rows on their service — dataprep's
+    # GUARDRAIL_URL, VLLM_MAX_MODEL_LEN and GPU_NODE_HOST, okf-server's
+    # CHATQNA_ENFORCE_ABSTENTION and CHATQNA_SYSTEM_PROMPT — filed with
+    # the removal named as the remedy, tracked in #3355) all landed in
+    # the new category, so the compared count is unchanged. Re-measured
+    # on the chart:parity render: 342 compared, 0 gaps.
     - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=342
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent

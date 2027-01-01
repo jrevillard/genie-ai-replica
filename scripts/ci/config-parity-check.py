@@ -328,7 +328,12 @@ def chart_rendered(docs):
     Deployments and Jobs both carry a pod template with the same shape, so
     both are read: a service the chart runs as a hook Job (the database
     migrations, the Keycloak convergence) is configured just as much as
-    one it runs as a Deployment.
+    one it runs as a Deployment. The INIT containers are read with the
+    main ones: an env row on a wait-for-dependency sidecar is configuration
+    the chart delivers into the pod just as much as a main-container row,
+    and the reverse walk's claim ("every row the chart renders into the
+    pod") covers them — the wait-for-arango sidecar's credential rows are
+    the live example.
 
     A variable carried by a Secret has no literal value: its value lives in
     a Secret the operator provides, and the rendered row only proves the
@@ -348,7 +353,11 @@ def chart_rendered(docs):
             continue
         rows = out.setdefault(component, {})
         mounts = envfrom.setdefault(component, set())
-        for container in template.get("spec", {}).get("containers", []):
+        pod_spec = template.get("spec", {})
+        containers = list(pod_spec.get("containers") or []) + list(
+            pod_spec.get("initContainers") or []
+        )
+        for container in containers:
             for entry in container.get("env") or []:
                 if "name" in entry:
                     value = entry.get("value")
@@ -729,8 +738,7 @@ def main(argv):
             if name in compose_names:
                 gaps.append(
                     f"{component}.{name}: filed chartOnly, but Compose sets it — "
-                    "the claim reversed; the forward walk judges the row, so "
-                    "remove the entry"
+                    "the claim reversed; remove the entry"
                 )
             elif name not in rendered_rows and name not in declared_rows:
                 gaps.append(

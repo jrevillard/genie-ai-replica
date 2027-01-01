@@ -37,13 +37,22 @@ COMMENT = "# the gate lives at scripts/ci/values-schema-bools-check.py\n"
 
 def _load_module():
     """The gate itself, imported - the twin must not own a second copy of
-    the rules or of the numbers they check."""
-    spec = importlib.util.spec_from_file_location(
-        "chart_comment_path_check", SCRIPT
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    the rules or of the numbers they check.
+
+    The gate is loaded ONCE: it has no import-time side effects, and the
+    twin reads its rules and its pins, never a copy of them."""
+    global _GATE
+    if _GATE is None:
+        spec = importlib.util.spec_from_file_location(
+            "chart_comment_path_check", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _GATE = module
+    return _GATE
+
+
+_GATE = None
 
 
 def _tree(tmp_path, comment, extra_files=(), top_level=("scripts",)):
@@ -69,9 +78,12 @@ def _tree(tmp_path, comment, extra_files=(), top_level=("scripts",)):
     return tmp_path
 
 
-def _git_tree(tmp_path, add=("charts", "scripts")):
+def _git_tree(tmp_path):
     """Turn the tree into a git checkout, so the gate reads it the way it
-    reads the real repo: from the TRACKED paths."""
+    reads the real repo: from the TRACKED paths.
+
+    Only the chart tree and the scripts/ tree are staged: a stray
+    directory stays untracked, which is what the determinism test needs."""
     subprocess.run(
         ["git", "init", "--quiet", str(tmp_path)],
         capture_output=True,
@@ -80,7 +92,7 @@ def _git_tree(tmp_path, add=("charts", "scripts")):
         check=True,
     )
     subprocess.run(
-        ["git", "-C", str(tmp_path), "add", "-A", *add],
+        ["git", "-C", str(tmp_path), "add", "-A", "charts", "scripts"],
         capture_output=True,
         text=True,
         timeout=60,
@@ -100,15 +112,27 @@ def _run(root):
 
 
 def _collect(root):
-    """The gate's own API: the repo paths are an explicit argument, so the
-    twin reads the same snapshot the gate would."""
+    """The gate's own API: the repo's tracked paths are an explicit
+    argument, so the twin reads the same snapshot the gate would."""
     module = _load_module()
-    return module.collect_pointers(root, module._repo_paths(root))
+    return module.collect_pointers(root, module._repo_files(root))
+
+
+def _shipped():
+    """The shipped tree's pointers, collected ONCE: the tree does not
+    change while the suite runs, and collecting it reads every chart file
+    and spawns git."""
+    global _SHIPPED
+    if _SHIPPED is None:
+        _SHIPPED = _collect(REPO_ROOT)
+    return _SHIPPED
+
+
+_SHIPPED = None
 
 
 def _pointers(root):
-    occurrences, _ = _collect(root)
-    return {pointer for pointer, _, _ in occurrences}
+    return {pointer for pointer, _, _ in _collect(root)}
 
 
 def test_a_comment_naming_a_live_path_passes(tmp_path):
@@ -393,9 +417,10 @@ def test_the_census_pins_describe_the_shipped_tree():
     """The census is read from the gate itself (the twin must not own a
     second copy of the numbers it checks)."""
     module = _load_module()
-    occurrences, files = _collect(REPO_ROOT)
+    occurrences = _shipped()
     seen = {pointer for pointer, _, _ in occurrences}
-    assert len(seen) == module.EXPECTED_POINTERS
+    files = {relative for _, relative, _ in occurrences}
+    assert seen == set(module.EXPECTED_POINTERS)
     assert len(occurrences) == module.EXPECTED_POINTER_OCCURRENCES
     assert len(files) == module.EXPECTED_POINTER_FILES
     for pointer in module.REQUIRED_POINTERS:
@@ -408,7 +433,7 @@ def test_a_narrowed_extraction_fails_the_census():
     """A scanner that stops reading the comment the required pointer sits
     in must fail, even when the counts could still balance."""
     module = _load_module()
-    occurrences, files = _collect(REPO_ROOT)
+    occurrences = _shipped()
     # Drop the dataprep bools pointer: the counts could still balance if
     # another pointer took its place, so the presence pin is what catches
     # the narrowing on its own.
@@ -417,32 +442,44 @@ def test_a_narrowed_extraction_fails_the_census():
         for item in occurrences
         if item[0] != "scripts/ci/values-schema-bools-check.py"
     ]
-    failures = module.census_failures(filtered, files)
+    failures = module.census_failures(filtered)
     assert any(
         "values-schema-bools-check.py" in failure for failure in failures
     )
 
 
-def test_a_moved_census_fails_every_count_pin():
-    """The three count pins are the mechanism the census doctrine names,
-    and each of them must fail when the census moves: deleting any of the
-    three checks leaves this test red."""
+def test_a_swapped_pointer_fails_the_census():
+    """A census that keeps its COUNT but loses a pointer and gains another
+    one is a narrowing the counts cannot see: the pin names the pointers,
+    so it sees it."""
     module = _load_module()
-    occurrences, files = _collect(REPO_ROOT)
-
+    occurrences = _shipped()
     counts = {}
     for pointer, _, _ in occurrences:
         counts[pointer] = counts.get(pointer, 0) + 1
     unique = next((p for p, count in counts.items() if count == 1), None)
     assert unique is not None, "the census must hold a pointer seen once"
+    swapped = [
+        item for item in occurrences if item[0] != unique
+    ] + [("scripts/ci/synthetic.py", unique, 1)]
+    failures = module.census_failures(swapped)
+    assert any("the pointer census moved" in failure for failure in failures)
+    assert any(unique in failure for failure in failures)
+
+
+def test_a_moved_census_fails_every_count_pin():
+    """The count pins are the mechanism the census doctrine names, and each
+    of them must fail when the census moves: deleting any of the three
+    checks leaves this test red."""
+    module = _load_module()
+    occurrences = _shipped()
+    files = {relative for _, relative, _ in occurrences}
+
+    counts = {}
+    for pointer, _, _ in occurrences:
+        counts[pointer] = counts.get(pointer, 0) + 1
     repeated = next((p for p, count in counts.items() if count > 1), None)
     assert repeated is not None, "the census must hold a pointer seen twice"
-
-    without_unique = [
-        item for item in occurrences if item[0] != unique
-    ]
-    failures = module.census_failures(without_unique, files)
-    assert any("pointers extracted (pinned:" in f for f in failures)
 
     without_one = []
     dropped = False
@@ -451,22 +488,22 @@ def test_a_moved_census_fails_every_count_pin():
             dropped = True
             continue
         without_one.append(item)
-    failures = module.census_failures(without_one, files)
+    failures = module.census_failures(without_one)
     assert any("pointer occurrences extracted (pinned:" in f for f in failures)
 
     dropped_file = sorted(files)[0]
     without_file = [
         item for item in occurrences if item[1] != dropped_file
     ]
-    failures = module.census_failures(without_file, files - {dropped_file})
+    failures = module.census_failures(without_file)
     assert any("files carry a pointer (pinned:" in f for f in failures)
 
     # The census GREW past its pin: that fails too. A pin that only
     # notices a shrinking census lets the tree drift past it silently.
     synthetic = "charts/genieai-umbrella/synthetic.yaml"
     bigger = occurrences + [("scripts/ci/synthetic.py", synthetic, 1)]
-    failures = module.census_failures(bigger, files | {synthetic})
-    assert any("pointers extracted (pinned:" in f for f in failures)
+    failures = module.census_failures(bigger)
+    assert any("the pointer census moved" in f for f in failures)
     assert any("pointer occurrences extracted (pinned:" in f for f in failures)
     assert any("files carry a pointer (pinned:" in f for f in failures)
 
@@ -475,7 +512,7 @@ def test_a_vacuous_run_fails_the_census():
     """A run that finds no pointer at all has judged nothing: a vacuous
     pass is a false pass."""
     module = _load_module()
-    failures = module.census_failures([], set())
+    failures = module.census_failures([])
     assert any("no pointer found" in failure for failure in failures)
 
 
@@ -483,7 +520,6 @@ def test_a_stale_external_reference_row_fails():
     """A row that matches nothing is a row to delete or re-point."""
     module = _load_module()
     failures = module.census_failures(
-        [("scripts/ci/values-schema-bools-check.py", "charts/a.yaml", 1)],
-        {"charts/a.yaml"},
+        [("scripts/ci/values-schema-bools-check.py", "charts/a.yaml", 1)]
     )
     assert any("external reference" in failure for failure in failures)

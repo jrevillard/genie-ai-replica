@@ -4786,15 +4786,11 @@ lint:chart-comment-paths:
   interruptible: true
   dependencies: []
   before_script:
-    # The gate reads the repo from GIT (the tracked paths are what the repo
-    # holds), so git must be in the image - the slim python image ships
-    # none.
+    # git builds the repo the gate reads (the tracked paths are what the
+    # repo holds), and the slim python image ships none.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-    # The gate's own self-test drives it as a subprocess over temp trees.
-    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}"
   script:
     - python3 scripts/ci/chart-comment-path-check.py
-    - python3 -m pytest scripts/ci/test_chart_comment_path_check.py -q
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       when: on_success
@@ -4806,6 +4802,46 @@ lint:chart-comment-paths:
     # A TAG pipeline carries no branch, and a release is exactly when a
     # dangling pointer must not ship.
     - if: '$CI_COMMIT_TAG'
+      when: on_success
+
+# The gate's own twin: the tests that prove the gate can fail. They ride
+# their own CHANGE-SCOPED lane (the repo's idiom for a gate's tests): the
+# gate itself runs in EVERY pipeline above, and the twin runs whenever the
+# gate, its tests, the chart tree they read or this file moves. The chart
+# tree is in the list because the twin's census tests read it - a chart
+# comment that moves the census must fail the twin, not the gate.
+.chart_comment_path_changes: &chart_comment_path_changes
+  [
+    "scripts/ci/chart-comment-path-check.py",
+    "scripts/ci/test_chart_comment_path_check.py",
+    "charts/**/*",
+    ".gitlab-ci.yml"
+  ]
+
+verify:chart-comment-paths:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # git builds the repo the twin's fixtures read (the tracked paths are
+    # what the repo holds), and the slim python image ships none.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+    - pip install --cache-dir .cache/pip "pytest==${PYTEST_VERSION}"
+  cache:
+    - key: verify-chart-comment-paths-pytest
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - lint-python-
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_chart_comment_path_check.py" -q
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: *chart_comment_path_changes
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH'
+      changes: *chart_comment_path_changes
       when: on_success
 
 # --- Test jobs ---

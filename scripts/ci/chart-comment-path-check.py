@@ -97,10 +97,60 @@ CHART_DIR = "charts"
 YAML_SUFFIXES = (".yaml", ".yml", ".tpl")
 
 # --- pinned census (the SHIPPED tree) ----------------------------------------
-# The pointer census of the shipped chart tree. These numbers move when a
-# pointer is added or removed (or when the extraction narrows) and the run
-# fails until they are updated consciously.
-EXPECTED_POINTERS = 47
+# The pointer census of the shipped chart tree: the pointers themselves, not
+# only how many there are. A COUNT cannot see WHICH pointer moved: an
+# extraction that stops reading one comment and starts reading another keeps
+# the count and the narrowing passes unnoticed. The set names the pointer
+# that went and the one that came, so the pin moves consciously.
+EXPECTED_POINTERS = (
+    ".claude/rules/K8s-WORKFLOW.md",
+    "charts/Makefile",
+    "charts/README.md",
+    "charts/ci/chart_schema.yaml",
+    "charts/ci/ct.yaml",
+    "charts/ci/kube-version",
+    "charts/ci/lintconf.yaml",
+    "charts/ci/render-base-flags",
+    "charts/genieai-assets/files/genie-realm.yaml",
+    "charts/genieai-umbrella/Chart.yaml",
+    "charts/genieai-umbrella/templates/services/clamav.yaml",
+    "components/agent-service/agent/runtimes/__init__.py",
+    "components/agent-service/tool_catalog.py",
+    "components/gov-chat-backend/Dockerfile.migrations",
+    "configs/README.md",
+    "configs/agent/searxng-settings.yml",
+    "configs/agent/tool-catalog.json",
+    "configs/grafana/provisioning/alerting/alert-rules.yml",
+    "configs/keycloak/genie-realm.yaml",
+    "configs/otel/otel-collector-config.yaml",
+    "deploy/ansible/templates/env.j2",
+    "deploy/environments/README.md",
+    "docs/UPGRADE.md",
+    "docs/agent-budget-deadline-pairs.md",
+    "docs/charts/arangodb-mode-migration.md",
+    "docs/charts/helm-charts-design.md",
+    "docs/charts/laptop-cluster-bootstrap.md",
+    "docs/charts/migration-status.md",
+    "docs/tls.html",
+    "mobile/genie_ai_mobile/CLAUDE.md",
+    "scripts/acceptance/probe_okf_authz_qps.py",
+    "scripts/ci/agent-knob-parity.py",
+    "scripts/ci/chart-version-check.py",
+    "scripts/ci/clearable-blocks-check.py",
+    "scripts/ci/config-parity-allowlist.json",
+    "scripts/ci/config-parity-check.py",
+    "scripts/ci/realm-placeholder-export-check.py",
+    "scripts/ci/values-schema-bools-check.py",
+    "scripts/ci/values-surface-check.py",
+    "scripts/install-prereqs.sh",
+    "scripts/laptop-cluster-bootstrap.sh",
+    "scripts/local-teardown.sh",
+    "scripts/local-test.sh",
+    "site/content/en/docs/deploy/kubernetes.md",
+    "tests/config-validator/parity-manifest.json",
+    "tests/otel-collector/run-pii-smoke.sh",
+    "tests/otel-collector/run-run-event-smoke.sh",
+)
 EXPECTED_POINTER_OCCURRENCES = 92
 EXPECTED_POINTER_FILES = 22
 
@@ -121,7 +171,9 @@ EXTERNAL_REFERENCES = {
 }
 
 # A Helm template comment: {{- /* ... */ -}} (the multi-line form included).
-HELM_COMMENT_RE = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.S)
+# The body is a capture group: the delimiters are spelled ONCE, and the
+# comment's own text is the group's content.
+HELM_COMMENT_RE = re.compile(r"\{\{-?\s*/\*(.*?)\*/\s*-?\}\}", re.S)
 
 # A URL: its path-shaped tail is another host's path, never this repo's.
 URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
@@ -211,19 +263,22 @@ def _walked_files(root):
     return found
 
 
-def _repo_paths(root):
-    """(tracked files, tracked directories) of the repo under `root`.
+def _repo_files(root):
+    """The repo-relative paths of every tracked file under `root`."""
+    files = _git_tracked_files(root)
+    return _walked_files(root) if files is None else files
+
+
+def _directories(files):
+    """Every directory the tracked files live in.
 
     A directory is tracked when a tracked file lives under it."""
-    files = _git_tracked_files(root)
-    if files is None:
-        files = _walked_files(root)
     directories = set()
     for path in files:
         parts = path.split("/")
         for index in range(1, len(parts)):
             directories.add("/".join(parts[:index]))
-    return files, directories
+    return directories
 
 
 def _top_level_entries(files):
@@ -235,35 +290,50 @@ def _top_level_entries(files):
     return {path.split("/")[0] for path in files if "/" in path}
 
 
-def _mask_helm_comments(text):
+def _helm_comment_matches(text):
+    """Every Helm template comment in the text, in order.
+
+    The list is computed once and read twice - by the mask and by the
+    comment scan - so the file is scanned for comments once, not twice."""
+    return list(HELM_COMMENT_RE.finditer(text))
+
+
+def _mask_helm_comments(text, matches):
     """Replace every Helm template comment with spaces, keeping the
     newlines so the line numbers of the rest of the file stay exact.
 
     The masked text is what the YAML-level scan reads: a Helm comment is a
     comment, not content, and its own text is scanned separately (below)."""
-    return HELM_COMMENT_RE.sub(
-        lambda match: "".join(ch if ch == "\n" else " " for ch in match.group(0)),
-        text,
-    )
+    pieces = []
+    position = 0
+    for match in matches:
+        pieces.append(text[position:match.start()])
+        pieces.append("".join(ch if ch == "\n" else " " for ch in match.group(0)))
+        position = match.end()
+    pieces.append(text[position:])
+    return "".join(pieces)
 
 
-def _helm_comment_lines(text, content_lines):
+def _helm_comment_lines(text, matches, content_lines):
     """(line number, comment text) for every Helm template comment.
 
     The line number is the line the comment STARTS on: a reader chasing a
     dangling pointer goes to the comment, not to the line the token
-    happens to sit on.
+    happens to sit on. It is counted forward from the previous comment, so
+    the file is not rescanned per comment.
 
     A Helm comment that sits INSIDE a block scalar is skipped: that text
     is literal content of the YAML, not a comment of the chart."""
     found = []
-    for match in HELM_COMMENT_RE.finditer(text):
-        start = text.count("\n", 0, match.start()) + 1
+    counted = 0
+    position = 0
+    for match in matches:
+        counted += text.count("\n", position, match.start())
+        position = match.start()
+        start = counted + 1
         if start in content_lines:
             continue
-        body = re.sub(r"^\{\{-?\s*/\*", "", match.group(0))
-        body = re.sub(r"\*/\s*-?\}\}$", "", body)
-        for offset, line in enumerate(body.split("\n")):
+        for offset, line in enumerate(match.group(1).split("\n")):
             found.append((start + offset, line))
     return found
 
@@ -315,6 +385,8 @@ def _yaml_comment_line(line):
     character of a plain scalar - the apostrophe of "the operator's own
     file" - and a scanner that opened a scalar there would swallow the
     rest of the line, and the comment on it with it."""
+    if "#" not in line:
+        return None
     quote = None
     index = 0
     length = len(line)
@@ -379,6 +451,8 @@ def _pointers_in(text, base_dir):
     or the container), and a "./"-prefixed path, whose prefix is dropped so
     the rest is read as the repo-relative pointer it is. A "../"-prefixed
     path is resolved against the directory of the file that carries it."""
+    if "/" not in text:
+        return []
     text = URL_RE.sub(" ", text)
     text = ABSOLUTE_PATH_RE.sub(" ", text)
     text = RELATIVE_PREFIX_RE.sub(r" \1 ", text)
@@ -393,9 +467,10 @@ def _pointers_in(text, base_dir):
     return pointers
 
 
-def _yaml_comments(text):
+def _yaml_comments(text, relative):
     """(line number, comment text) for the YAML/Helm comments of a file."""
-    masked_lines = _mask_helm_comments(text).split("\n")
+    matches = _helm_comment_matches(text)
+    masked_lines = _mask_helm_comments(text, matches).split("\n")
     content_lines = _block_scalar_lines(masked_lines)
     comments = []
     for number, line in enumerate(masked_lines, 1):
@@ -404,11 +479,11 @@ def _yaml_comments(text):
         comment = _yaml_comment_line(line)
         if comment is not None:
             comments.append((number, comment))
-    comments.extend(_helm_comment_lines(text, content_lines))
+    comments.extend(_helm_comment_lines(text, matches, content_lines))
     return comments
 
 
-def _markdown_comments(text):
+def _markdown_comments(text, relative):
     """(line number, prose) for a markdown file.
 
     Markdown has no comment syntax: its prose IS the comment, and a path
@@ -445,14 +520,25 @@ def _json_comments(text, relative):
     return found
 
 
-def collect_pointers(root, repo_paths):
+# The file kinds whose comments the gate reads, and the reader for each:
+# one list, so a new kind is added in one place.
+COMMENT_READERS = {
+    ".yaml": _yaml_comments,
+    ".yml": _yaml_comments,
+    ".tpl": _yaml_comments,
+    ".md": _markdown_comments,
+    ".json": _json_comments,
+}
+
+
+def collect_pointers(root, tracked):
     """The pointers of the chart tree under `root`.
 
-    Returns (occurrences, files) where an occurrence is
-    (pointer, relative file, line label) and `files` is the set of
-    relative files carrying at least one pointer.
+    Returns the occurrences: (pointer, relative file, line label) for every
+    pointer the chart comments name. The files carrying a pointer are
+    derived from them, not carried beside them - one source of truth.
 
-    `repo_paths` is the repo's tracked paths: the same set the resolution
+    `tracked` is the repo's tracked paths: the same set the resolution
     judges against, so the two cannot see the repo differently.
 
     Only the TRACKED files are read: an untracked file in the chart tree
@@ -461,24 +547,17 @@ def collect_pointers(root, repo_paths):
     chart_dir = Path(root) / CHART_DIR
     if not chart_dir.is_dir():
         raise FileNotFoundError(f"no {CHART_DIR}/ tree under {root}")
-    tracked, _directories = repo_paths
     top_level = _top_level_entries(tracked)
     occurrences = []
-    files = set()
     relatives = sorted(
         path
         for path in tracked
-        if path.startswith(CHART_DIR + "/") and Path(path).suffix in YAML_SUFFIXES + (".md", ".json")
+        if path.startswith(CHART_DIR + "/") and Path(path).suffix in COMMENT_READERS
     )
     for relative in relatives:
         path = Path(root) / relative
         text = path.read_text(encoding="utf-8", errors="replace")
-        if path.suffix in YAML_SUFFIXES:
-            comments = _yaml_comments(text)
-        elif path.suffix == ".md":
-            comments = _markdown_comments(text)
-        else:
-            comments = _json_comments(text, relative)
+        comments = COMMENT_READERS[path.suffix](text, relative)
         base_dir = str(Path(relative).parent)
         if base_dir == ".":
             base_dir = ""
@@ -492,17 +571,16 @@ def collect_pointers(root, repo_paths):
                     # Kubernetes resource, a glob - not a file pointer.
                     continue
                 occurrences.append((pointer, relative, label))
-                files.add(relative)
-    return occurrences, files
+    return occurrences
 
 
-def resolution_failures(occurrences, repo_paths):
+def resolution_failures(occurrences, tracked):
     """The pointers that name a path this repo does not have.
 
-    `repo_paths` is the set the collection saw: the same one, so the two
+    `tracked` is the set the collection saw: the same one, so the two
     cannot judge the repo differently."""
     failures = []
-    tracked, directories = repo_paths
+    directories = _directories(tracked)
     for pointer, relative, label in occurrences:
         if pointer in EXTERNAL_REFERENCES:
             continue
@@ -514,16 +592,17 @@ def resolution_failures(occurrences, repo_paths):
     return failures
 
 
-def census_failures(occurrences, files):
+def census_failures(occurrences):
     """The census pins of the shipped tree.
 
     The census is what makes a silent NARROWING of the extraction loud: a
     scanner that stops reading a comment form, or stops walking a file,
-    moves these numbers. The vacuity guard belongs here: a run that finds
-    no pointer at all has judged nothing, and on the tree this gate
-    actually runs against that is a failed run, never a pass."""
+    moves the pointer set and the counts. The vacuity guard belongs here: a
+    run that finds no pointer at all has judged nothing, and on the tree
+    this gate actually runs against that is a failed run, never a pass."""
     failures = []
     seen = {pointer for pointer, _, _ in occurrences}
+    files = {relative for _, relative, _ in occurrences}
     if not occurrences:
         failures.append(
             "FAIL: no pointer found in the chart comments - the extraction "
@@ -543,10 +622,14 @@ def census_failures(occurrences, files):
                 f"FAIL: the pointer {pointer} is not in the census - the "
                 f"extraction stopped reading the comment that names it"
             )
-    if len(seen) != EXPECTED_POINTERS:
+    if seen != set(EXPECTED_POINTERS):
+        gone = sorted(set(EXPECTED_POINTERS) - seen)
+        new = sorted(seen - set(EXPECTED_POINTERS))
         failures.append(
-            f"FAIL: {len(seen)} pointers extracted (pinned: {EXPECTED_POINTERS})"
-            " - the pointer census moved; update EXPECTED_POINTERS consciously"
+            "FAIL: the pointer census moved - "
+            + (f"gone: {', '.join(gone)}; " if gone else "")
+            + (f"new: {', '.join(new)}; " if new else "")
+            + "update EXPECTED_POINTERS consciously"
         )
     if len(occurrences) != EXPECTED_POINTER_OCCURRENCES:
         failures.append(
@@ -578,22 +661,23 @@ def main(argv):
         print(f"FAIL: {root} is not a directory", file=sys.stderr)
         return 2
     try:
-        repo_paths = _repo_paths(root)
-        occurrences, files = collect_pointers(root, repo_paths)
+        tracked = _repo_files(root)
+        occurrences = collect_pointers(root, tracked)
     except (FileNotFoundError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
-    failures = resolution_failures(occurrences, repo_paths)
+    failures = resolution_failures(occurrences, tracked)
     # The census describes the SHIPPED tree: a run over another tree (the
     # self-test's fixtures) is judged on the resolution only.
     shipped = root == REPO_ROOT.resolve()
     if shipped:
-        failures.extend(census_failures(occurrences, files))
+        failures.extend(census_failures(occurrences))
     for failure in failures:
         print(failure, file=sys.stderr)
     if failures:
         return 1
     pointers = sorted({pointer for pointer, _, _ in occurrences})
+    files = {relative for _, relative, _ in occurrences}
     print(
         f"OK: {len(pointers)} pointers across {len(files)} chart files resolve "
         f"in the repo ({len(occurrences)} occurrences)"

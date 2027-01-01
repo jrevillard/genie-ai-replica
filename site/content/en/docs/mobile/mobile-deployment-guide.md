@@ -151,7 +151,7 @@ The OIDC redirect scheme must match across **5 layers**. A mismatch between any 
 ```bash
 # Android — check the registered scheme after install
 adb shell dumpsys package com.acme.genieai | grep "Scheme:"
-# Expected: Scheme: "com.<institution>.genieai"
+# Expected: Scheme: "com.acme.genieai"
 # If empty: the app is not installed as a release build, or the manifestPlaceholders
 # weren't applied — re-run Step 4 Layer 3 and rebuild.
 
@@ -434,7 +434,7 @@ curl -sk "$KEYCLOAK_URL/admin/realms/genie/clients?clientId=$KC_MOBILE_CLIENT_ID
 adb install -r build/app/outputs/flutter-apk/app-acme-release.apk
 # applicationId = base applicationId + flavor applicationIdSuffix (if any)
 adb shell dumpsys package com.acme.genieai | grep "Scheme:"
-# Expected: Scheme: "com.<institution>.genieai"
+# Expected: Scheme: "com.acme.genieai"
 # Empty: scheme not registered — re-run Step 4 Layer 3, rebuild, reinstall
 ```
 
@@ -724,12 +724,12 @@ adb shell "echo '10.0.0.100 keycloak.<institution>.int api.<institution>.int' >>
 
 ```bash
 # Modern systemd (v237+)
-sudo resolvectl dns <iface> 10.0.0.100
-sudo resolvectl domain <iface> ~acme.int
+sudo resolvectl dns eth0 10.0.0.100
+sudo resolvectl domain eth0 ~acme.int
 
 # Legacy systemd
-sudo systemd-resolve --interface=<iface> --set-dns=10.0.0.100
-sudo systemd-resolve --interface=<iface> --set-domain=~acme.int
+sudo systemd-resolve --interface=eth0 --set-dns=10.0.0.100
+sudo systemd-resolve --interface=eth0 --set-domain=~acme.int
 ```
 
 Verify with `resolvectl status <iface>` or `systemd-resolve --status <iface>`.

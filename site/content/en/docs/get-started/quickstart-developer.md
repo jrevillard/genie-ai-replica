@@ -249,7 +249,7 @@ cache. To force a cold rebuild (e.g. after `package.json` changes):
 docker compose build backend --no-cache
 ```
 
-## Step 7 — Recreate the `<service>` container
+## Step 7 — Recreate the container
 
 ```bash
 docker compose up -d backend

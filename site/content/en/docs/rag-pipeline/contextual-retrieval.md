@@ -167,7 +167,7 @@ image the truncation itself is invisible in the UI — grep the container
 log instead:
 
 ```bash
-docker logs dataprep-container --since 24h 2>&1 \
+docker logs "$(docker ps --filter name=dataprep -q | head -1)" --since 24h 2>&1 \
   | grep -i "document context truncated"
 ```
 

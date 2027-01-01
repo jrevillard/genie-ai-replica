@@ -305,7 +305,7 @@ node has no GPU containers and reaches the GPU node via HTTPS.
 Set on the **app node** in `.env`:
 
 ```bash
-GPU_NODE_HOST=gpu.example.com     # e.g. gpu.example.com
+GPU_NODE_HOST=gpu.example.com     # your GPU node IP or hostname
 GPU_MODEL_REPLICAS=0                        # Docker Swarm: scale GPU containers (vllm, tei, tei_reranker) to 0 on the app node. Docker Compose: omit --profile gpu-models — the env var is ignored (gpu-models is profile-gated).
 VLLM_API_KEY=change-me-gpu-api-key                      # Authorization: Bearer on GPU node nginx
 MODEL_SSL_SKIP_VERIFY=1                      # ONLY if GPU node uses self-signed certs

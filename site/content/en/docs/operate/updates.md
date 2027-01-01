@@ -166,7 +166,7 @@ flowchart LR
 ### Swarm (Ansible)
 
 ```bash
-# <env> is your inventory name (e.g. test, prod)
+# the examples use the prod inventory — substitute yours
 sed -i "s|^GENIE_AI_IMAGE_TAG=.*|GENIE_AI_IMAGE_TAG=<new-tag>|" .env
 
 ansible-playbook -i inventory/prod.ini deploy.yml \

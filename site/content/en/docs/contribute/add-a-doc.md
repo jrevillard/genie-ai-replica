@@ -147,7 +147,7 @@ Then check:
 ```bash
 git checkout -b docs/your-handle/your-section-your-slug
 git add site/content/en/docs/your-section/your-slug.md
-git commit -m "docs(<section>): add <slug> — <one-line why>"
+git commit -m "docs(your-section): add your-slug — <one-line why>"
 git push -u origin docs/your-handle/your-section-your-slug
 glab mr create --target-branch main
 ```

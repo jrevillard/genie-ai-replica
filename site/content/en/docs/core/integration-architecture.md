@@ -1098,9 +1098,9 @@ deploy:
 
 ```bash
 # From a container with access to the kong network:
-docker exec kong-container curl -s http://localhost:8001/routes | jq '.data[].paths[]'
+docker compose exec kong curl -s http://localhost:8001/routes | jq '.data[].paths[]'
 # or, from the host:
-docker exec kong-container curl -s http://localhost:8001/routes | jq '.data[].paths[]'
+docker compose exec kong curl -s http://localhost:8001/routes | jq '.data[].paths[]'
 ```
 
 Compare against `jq '.routes[].paths' api-gateway-solution/new-config/kong_config.json`.

@@ -970,13 +970,14 @@ const RELEASE_STATES = {
   },
   unknown: {
     outcome: 'the claim release could not be executed, or its write state is unknown (a lost attempt may have landed)',
-    // #2598 — an unexecutable release is not a lost lease: the row's owner
-    // is unknown, not another replica. The deferral sites' parenthetical
-    // says so instead of claiming a takeover nobody observed.
-    // TWO producers answer 'unknown' now (#1545 review): the query that
-    // THREW (never executed), and a CAS miss that follows a connection-
-    // class failure on the SAME call (the write may have LANDED on the
-    // lost attempt) — the wording names the uncertainty, never a cause.
+    // TWO producers answer 'unknown' (#1545 review): the query that THREW
+    // (never executed — #2598: not a lost lease, the owner is unknown, not
+    // another replica), and a CAS miss that follows a connection-class
+    // failure on the SAME call (the write may have LANDED on the lost
+    // attempt — in which case OUR OWN write cleared the claim). Neither
+    // producer can attribute a cause, so the wording names the uncertainty
+    // and the bucket stays neutral: never a claimed loss, never a claimed
+    // takeover.
     reason: 'the write state is unknown (it may not have executed, or a lost attempt may have landed)'
   },
   no_token: {
@@ -1016,9 +1017,11 @@ function releaseLossReason(release) {
  * and filed retracts and re-arms as lease losses on the dashboards
  * (#2956). A PROBE-FAILED release is a miss whose cause is unknown (the
  * legacy probe could not run) — one bucket at both sites, instead of the
- * cycle's outcome here and 'lease_lost' there. An UNKNOWN release (the
- * query threw) never executed — its owner is unknown, not another replica
- * (#2598). LEGACY keeps its own bucket (#2932).
+ * cycle's outcome here and 'lease_lost' there. An UNKNOWN release answers
+ * with no cause at all: either the query threw (never executed — #2598) or
+ * a CAS miss followed a connection-class failure on the same call (the
+ * write may have landed on the lost attempt) — the bucket stays neutral
+ * for both. LEGACY keeps its own bucket (#2932).
  *
  * The two sites keep their own rules only for the states that are NOT loss
  * classes: a LANDED release and a NO-TOKEN one (never attempted — its own
@@ -1055,8 +1058,10 @@ const RELEASE_LOSS_BUCKETS = {
  * cutoff — its own bucket, for the same reason (#2932).
  *
  * An UNEXECUTABLE release (the query threw) has an unknown write state —
- * the row's owner is unknown, not another replica: its own bucket, never a
- * lost lease (#2598). A PROBE-FAILED release is a miss whose cause is
+ * its own bucket, never a lost lease (#2598); the same neutral bucket
+ * covers the miss-after-lost-ack producer (#1545 review), whose claim may
+ * have been cleared by our own landed write. A PROBE-FAILED release is a
+ * miss whose cause is
  * unknown — the same bucket here and at the drain's error sites (#2956). A
  * NO-MATCH release never reaches this table: only the re-index reset's
  * release carries the index-status filter, and no deferral site does. An

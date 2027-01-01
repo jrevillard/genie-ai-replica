@@ -3076,6 +3076,40 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(errors.some((m) => m.includes('could not be executed'))).toBe(true);
   });
 
+  test('a release whose retry MISSES after a 1200 CONFLICT keeps its refused attribution (no false unknown)', async () => {
+    // The conflict carve-out's mutation gate: a write-write conflict aborts
+    // the loser's statement — nothing can have landed — so a conflict-then-
+    // miss is attributable (the legacy probe answers) and keeps its honest
+    // bucket, never the neutral release_unknown. Reverting the carve-out
+    // (marking conflicts as lost acks) turns this test red.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails → the release
+    const base = mockDb.query.getMockImplementation();
+    let attempts = 0;
+    let legacyProbes = 0;
+    mockDb.query.mockImplementation(async (q) => {
+      const t = queryText(q);
+      if (t.includes('nonce ==') && t.includes('UPDATE m WITH MERGE')) {
+        attempts += 1;
+        if (attempts === 1) throw conflictErr(); // aborts — nothing landed
+        return { all: async () => [] }; // the retry's CAS matches nothing
+      }
+      if (t.includes('worker_claimed_at != null') && t.includes('nonce ==')) {
+        legacyProbes += 1;
+        return { all: async () => [{ legacy: true }] }; // a pre-lease claim holds the row
+      }
+      return base(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    expect(attempts).toBe(2); // the conflict WAS retried
+    expect(legacyProbes).toBe(1); // the miss was attributed via the legacy probe
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('legacy_claim');
+    expect(buckets).not.toContain('release_unknown');
+    expect(buckets).not.toContain('release_refused');
+  });
+
   test('a release whose retry MISSES after a transient failure answers UNKNOWN, not a false refusal (#1545)', async () => {
     // The write may have LANDED on the lost attempt: the retry's miss cannot
     // attribute a cause (the #2949 doctrine), so the miss is answered as

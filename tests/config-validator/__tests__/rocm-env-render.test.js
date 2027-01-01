@@ -253,6 +253,43 @@ describeRender('ROCm env.j2 render gate', () => {
   });
 });
 
+describeRender('VictoriaLogs tenant split render gate', () => {
+  // env.j2 splits VICTORIALOGS_TENANT_ID into the account/project rows the
+  // collector sets as HTTP headers. Jinja's `default` filter substitutes
+  // UNDEFINED values only, so an empty part (a trailing-colon copy-paste,
+  // "42:") must still fall back to 0 — the backend client splits the same
+  // combined value with `part || '0'` (victorialogs-client.js), and an empty
+  // header on the writer side while the reader answers tenant 42:0 is a
+  // silent write/read tenant mismatch. #3346.
+  test.each([
+    // The combined row passes a truthy tenant through untouched and falls
+    // back to 0:0 on an empty one (default('0:0', true)).
+    ['42:7', '42:7', '42', '7'],
+    ['42:', '42:', '42', '0'],
+    [':42', ':42', '0', '42'],
+    ['7', '7', '7', '0'],
+    ['', '0:0', '0', '0'],
+    // A multi-colon tenant splits like the JS reader (split(':'), third
+    // segment dropped by both): the writer must not carry "2:3" as the
+    // project the reader computes as "2".
+    ['1:2:3', '1:2:3', '1', '2']
+  ])('tenant %s renders combined %s, account %s and project %s', (tenant, combined, account, project) => {
+    const text = renderCase('nvidia', 'env', [`victorialogs_tenant_id="${tenant}"`]);
+    expect({
+      combined: variable(text, 'VICTORIALOGS_TENANT_ID'),
+      account: variable(text, 'VICTORIALOGS_TENANT_ID_ACCOUNT_ID'),
+      project: variable(text, 'VICTORIALOGS_TENANT_ID_PROJECT_ID')
+    }).toEqual({ combined, account, project });
+  });
+
+  test('the unset tenant keeps the 0:0 default on both rows', () => {
+    const text = renderCase('nvidia', 'env');
+    expect(variable(text, 'VICTORIALOGS_TENANT_ID')).toBe('0:0');
+    expect(variable(text, 'VICTORIALOGS_TENANT_ID_ACCOUNT_ID')).toBe('0');
+    expect(variable(text, 'VICTORIALOGS_TENANT_ID_PROJECT_ID')).toBe('0');
+  });
+});
+
 /**
  * The proxy_pass target of one nginx location block in a rendered
  * gpu-proxy.conf.

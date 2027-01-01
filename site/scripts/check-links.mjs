@@ -544,9 +544,30 @@ const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.sta
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.
 const PROJECT_WEB_PATH = 'international-telecommunications-union/genie-ai';
+// The project moved to gitlab.com on 2026-12-04; the legacy self-hosted
+// instance is frozen.  A link to the project there strands the reader on a
+// stale copy of this tree, so that host is the wrong-host family the rule
+// flags — and a blob link there is read as a path of this repository too
+// (#3369): a stale pin on the frozen copy must be reported so the citation
+// is repointed at gitlab.com.  The prefixes cannot derive from
+// PROJECT_WEB_PATH: the legacy instance carried the project under a path the
+// gitlab.com group path does not contain.  A gitlab.com link under the old
+// `un/itu` path 404s, but it is a dead URL, not this project on a wrong host
+// — the checker does not judge external URL liveness.
+const LEGACY_PROJECT_HOST = 'opensource.unicc.org';
+const LEGACY_PROJECT_PATH = 'un/itu/genie-ai';
+const LEGACY_ORIGIN = `${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`;
+const WRONG_HOST_PREFIXES = [`http://${LEGACY_ORIGIN}`, `https://${LEGACY_ORIGIN}`];
+// The origins this project lives at, as one regex fragment: the blob-link
+// strip and the anchorless scan must list the same origins, so both are
+// built from this one copy — the way SOURCE_PATH_FAMILY_SRC keeps its own
+// two readers in step.
+const BLOB_ORIGINS_SRC = `${PROJECT_WEB_PATH}|${LEGACY_ORIGIN}`;
 // The path enters the pattern as written: it holds no regex metacharacter, and
-// a rename that adds one must escape it here.
-const BLOB_LINK_PATH = new RegExp(`^.*${PROJECT_WEB_PATH}/-/blob/[^/]+/`);
+// a rename that adds one must escape it here.  Both origins share the strip;
+// the literal `/-/blob/` that must follow keeps the boundary —
+// `…/genie-ai-wiki/-/blob/…` is another project.
+const BLOB_LINK_PATH = new RegExp(`^.*(?:${BLOB_ORIGINS_SRC})/-/blob/[^/]+/`);
 // A line pin as the docs write it: `:12`, `:12-34`, `:12, 34-56`, or GitLab's `#L12-34`.
 const LINE_PIN = /:\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*|#L\d+(?:-L?\d+)?/;
 // GitLab appends a query string to a blob URL when the address bar sits on a
@@ -565,31 +586,44 @@ const SOURCE_PATH = new RegExp(
   'g'
 );
 const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)${QUERY}(${LINE_PIN.source})`, 'g');
-// A blob link to this project: its path follows the single-segment ref after
-// `/-/blob/`. Used for the anchorless shape (no line pin), whose only claim
-// is that the file exists — the pinned shapes above carry the pin checks.
-// The capture is the bare path: the query string and any pin stay outside
-// it, and the loop below tests the WHOLE match for a pin, so a pin written
-// after a query string still leaves the link to the pinned scans.
+// A blob link to this project on either origin: its path follows the
+// single-segment ref after `/-/blob/`. Used for the anchorless shape (no
+// line pin), whose only claim is that the file exists — the pinned shapes
+// above carry the pin checks.  The capture is the bare path: the query
+// string and any pin stay outside it, and the loop below tests the WHOLE
+// match for a pin, so a pin written after a query string still leaves the
+// link to the pinned scans.
 const ANCHORLESS_BLOB = new RegExp(
-  `${PROJECT_WEB_PATH}/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%-]+)${QUERY}(?:${LINE_PIN.source})?`,
+  `(?:${BLOB_ORIGINS_SRC})/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%-]+)${QUERY}(?:${LINE_PIN.source})?`,
   'g'
 );
 // The paths the scoped SOURCE_PATH scan follows; it checks their existence
 // whether they carry a pin or not, so the anchorless scan skips them.
 const SOURCE_PATH_FAMILY = new RegExp(String.raw`^${SOURCE_PATH_FAMILY_SRC}/`);
 
+// Schemes whose run is never a document reference: the text after the scheme
+// is an address or a number, not a path any scan can check (#3369).  The list
+// is CLOSED — the general `scheme:` grammar is the prose pin's own (`env:11`
+// is a real pin on a root file), so an open-ended scheme test would exempt
+// real pins.
+const NON_DOCUMENT_SCHEMES = ['mailto:', 'tel:'];
+
 /**
  * True when the position sits inside a URL that does not name this project
  * (#3236): the path it carries is another repository's copy — a fork, a
- * mirror — and must not be validated against this tree.  The scan follows
- * paths in prose too, so the test is whether the match sits inside a URL,
- * not whether the text is a link.  A URL names the project when its text
- * carries the project's path (the way BLOB_LINK_PATH reads one) or the
- * project's legacy-instance path: the frozen copy is not this tree either,
- * and a stale pin there must be reported so the citation is repointed at
- * gitlab.com.  Either origin must end at a path boundary — the same rule
- * isWrongHost applies, `…/genie-ai-wiki` is another project.
+ * mirror — and must not be validated against this tree.  When no scheme
+ * governs the position but a non-document scheme (mailto:, tel:) occurs
+ * before it in the run, the run is an address, not a path reference either
+ * (#3369) — the scheme may carry Markdown or HTML characters before it
+ * (`[x](mailto:…)`), so it is searched for, not read off the run's head.
+ * The scan follows paths in prose too, so the test is whether the match
+ * sits inside a URL, not whether the text is a link.  A URL names the
+ * project when its text carries the project's path (the way
+ * BLOB_LINK_PATH reads one) or the project's legacy-instance path: the
+ * frozen copy is not this tree either, and a stale pin there must be
+ * reported so the citation is repointed at gitlab.com.  Either origin must
+ * end at a path boundary — the same rule isWrongHost applies,
+ * `…/genie-ai-wiki` is another project.
  */
 function insideForeignUrl(text, at) {
   let start = at;
@@ -597,9 +631,13 @@ function insideForeignUrl(text, at) {
   let end = at;
   while (end < text.length && !/\s/.test(text[end])) end += 1;
   const run = text.slice(start, end);
+  const before = at - start;
   const scheme = SCHEME_IN_RUN.exec(run);
-  if (!scheme || scheme.index > at - start) return false;
-  return !runNamesOrigin(run, PROJECT_WEB_PATH) && !runNamesOrigin(run, LEGACY_ORIGIN);
+  if (scheme && scheme.index <= before) {
+    return !runNamesOrigin(run, PROJECT_WEB_PATH) && !runNamesOrigin(run, LEGACY_ORIGIN);
+  }
+  const prefix = run.slice(0, before).toLowerCase();
+  return NON_DOCUMENT_SCHEMES.some((s) => prefix.includes(s));
 }
 
 /** True when an origin occurs in the run and ends at a path boundary. */
@@ -720,6 +758,9 @@ function checkSourcePaths(file, lineNo, text) {
     checkSourcePath(report, raw, full, m[2]);
   }
   for (const m of text.matchAll(PINNED_REPO_PATH)) {
+    // A match inside a foreign URL or a non-document run is not a path of
+    // this tree (#3369).
+    if (insideForeignUrl(text, m.index)) continue;
     // Only a blob link to this project is read. Its path follows the
     // `/-/blob/<ref>/` segment, and the ref is a single segment, so what
     // follows a ref with slashes is taken for the path.  The pin is checked
@@ -750,6 +791,9 @@ function checkSourcePaths(file, lineNo, text) {
     // string — is the pinned scans'; test the whole match, the capture is
     // only the path.
     if (LINE_PIN.test(m[0])) continue;
+    // A match inside a foreign URL or a non-document run is not a path of
+    // this tree (#3369).
+    if (insideForeignUrl(text, m.index)) continue;
     // A bare-form path in prose carries the sentence's punctuation with it.
     const path = m[2].replace(/[.,;:]+$/, '');
     if (SOURCE_PATH_FAMILY.test(path)) continue;
@@ -762,19 +806,8 @@ function checkSourcePaths(file, lineNo, text) {
 }
 
 // The project moved to gitlab.com on 2026-12-04; the legacy self-hosted
-// instance is frozen.  A link to the project there strands the reader on a
-// stale copy, so that host is the wrong-host family the rule flags.  The
-// prefixes cannot derive from PROJECT_WEB_PATH: the legacy instance carried
-// the project under a path the gitlab.com group path does not contain.
-// A gitlab.com link under the old `un/itu` path 404s, but it is a dead URL,
-// not this project on a wrong host — the checker does not judge external
-// URL liveness.
-const LEGACY_PROJECT_HOST = 'opensource.unicc.org';
-const LEGACY_PROJECT_PATH = 'un/itu/genie-ai';
-// The project's origin on the frozen legacy instance, host and path as one
-// string: the wrong-host prefixes and the foreign-URL guard both read it.
-const LEGACY_ORIGIN = `${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`;
-const WRONG_HOST_PREFIXES = [`http://${LEGACY_ORIGIN}`, `https://${LEGACY_ORIGIN}`];
+// instance is frozen — see the origin constants at the source-path section,
+// which the wrong-host rule reads.
 
 function isWrongHost(target) {
   const lower = target.toLowerCase();

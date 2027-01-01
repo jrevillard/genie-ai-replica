@@ -441,14 +441,16 @@ describeWithServices('the Keycloak admin/account contract (against a real Keyclo
       });
       expect(response.status).toBe(404);
 
-      // The ArangoDB document carries the erasure: the PII nulled, the
-      // identity replaced by the tombstone digest.
+      // The ArangoDB document carries the erasure: the PII DROPPED (the
+      // structural REPLACE keeps only the system-owned fields — #1469 — so
+      // unknown fields drop the same way), the identity replaced by the
+      // tombstone digest.
       const doc = await read('alice-doc');
       expect(doc.deleted).toBe(true);
-      expect(doc.email).toBeNull();
-      expect(doc.name).toBeNull();
-      expect(doc.sub).toBeNull();
-      expect(doc.iss_sub).toBeNull();
+      expect(doc.email).toBeUndefined();
+      expect(doc.name).toBeUndefined();
+      expect(doc.sub).toBeUndefined();
+      expect(doc.iss_sub).toBeUndefined();
       expect(doc.erased_key).toBe(erasureTombstoneKey(issSub));
     });
 
@@ -466,8 +468,9 @@ describeWithServices('the Keycloak admin/account contract (against a real Keyclo
 
       const doc = await read('ghost-doc');
       expect(doc.deleted).toBe(true);
-      expect(doc.email).toBeNull();
-      expect(doc.iss_sub).toBeNull();
+      // Structural erasure: the fields are DROPPED, not nulled (#1469)
+      expect(doc.email).toBeUndefined();
+      expect(doc.iss_sub).toBeUndefined();
     });
 
     it('skips the Keycloak call for a never-provisioned user and erases', async () => {
@@ -478,7 +481,8 @@ describeWithServices('the Keycloak admin/account contract (against a real Keyclo
 
       const doc = await read('fresh-doc');
       expect(doc.deleted).toBe(true);
-      expect(doc.email).toBeNull();
+      // Structural erasure: the fields are DROPPED, not nulled (#1469)
+      expect(doc.email).toBeUndefined();
     });
   });
 

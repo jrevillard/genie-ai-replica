@@ -72,10 +72,30 @@ const USER_PREFERENCE_FIELDS = ['theme', 'fontSize', 'language', 'emailUpdates',
 // the contract is described by.
 const RESET_PRESERVED_FIELDS = [...SYSTEM_PRESERVED_FIELDS, ...USER_PREFERENCE_FIELDS];
 
+// The fields the GDPR erasure carries over (user-deletion-store eraseUser):
+// the audit markers the erasure statement does not WRITE ITSELF, plus the
+// tombstone digest as defense-in-depth. The erasure is structural — a
+// REPLACE that keeps exactly this set and sets the erasure markers — so
+// every other field on the document drops by construction (#1469): the
+// profile sections, the aggregated customSettings, legacy identity fields
+// and any unknown top-level key the open profile writer may have stored.
+// A null-list over an open writer can never be exhaustive; this keep-set is.
+// A NEW AUDIT MARKER must be added BOTH here and to the erasure statement's
+// write (user-deletion-store.eraseUser) — a marker kept but never written
+// dies with the REPLACE; a marker written but not kept is overwritten by it.
+// erasedAt/updatedAt are deliberately ABSENT: the statement writes both
+// (DATE_NOW); erased_key rides KEEP although the statement's ternary
+// normally supplies it — KEEP guards the tombstone against a future edit
+// that drops that ternary.
+const ERASURE_PRESERVED_FIELDS = ['createdAt', 'deletedAt', 'erased_key'];
+
 // Gov-profile sections the profile-update endpoint writes onto the users
-// document (user-profile-service). Single source for the writer and the GDPR
-// erasure nuller (keycloak-proxy-service): a section added here is written
-// AND erased — one missed copy is PII surviving account deletion.
+// document (user-profile-service). The GDPR erasure drops them structurally
+// (ERASURE_PRESERVED_FIELDS above is the only allowlist it keeps), so a
+// section added here is written AND erased without a second copy to
+// maintain — the hand-copied null-list this constant used to feed
+// (keycloak-proxy-service) could silently leak a missed section past
+// account deletion.
 const GOV_PROFILE_SECTIONS = [
   'personalIdentification',
   'civilRegistration',
@@ -94,5 +114,6 @@ module.exports = {
   SYSTEM_PRESERVED_FIELDS,
   USER_PREFERENCE_FIELDS,
   RESET_PRESERVED_FIELDS,
+  ERASURE_PRESERVED_FIELDS,
   GOV_PROFILE_SECTIONS
 };

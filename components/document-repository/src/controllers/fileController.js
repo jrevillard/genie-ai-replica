@@ -11,6 +11,46 @@ const axios = require('axios');
 // Constants
 const MAX_FILES_UPLOAD = config.upload.maxFilesUpload; // Maximum number of files that can be uploaded at once
 
+// #1252: the per-file WARN ingestion-log entries for a released stuck-ingest
+// batch are bookkeeping written AFTER the response. At batch scale (10k+
+// rows, cold ArangoDB) they once ran inside the request and outran the
+// dataprep caller's 30 s control-plane timeout: attempt 1 timed out and its
+// attempt 2 found nothing left 'Ingesting' — "No stuck ingests found at
+// startup" reported over an already-released batch. The UPDATE is the
+// recovery and happens before this drain starts, so the response always
+// carries the release truth; a batch whose writes are still draining when
+// dataprep's timer fires is reported correctly by that attempt.
+// Failure policy unchanged from the in-request phase: a lost or failed log
+// line must not fail the recovery (there is nothing left to retry — the
+// rows are already 'Pending'); the rejection is logged here, which is the
+// only place a dropped WARN entry is visible to an operator. A process
+// crash mid-drain loses the remaining log lines the same way — the rows
+// stay released.
+const RECOVERY_LOG_CHUNK = 50;
+async function drainRecoveryLogs(recovered) {
+  for (let i = 0; i < recovered.length; i += RECOVERY_LOG_CHUNK) {
+    const chunk = recovered.slice(i, i + RECOVERY_LOG_CHUNK);
+    const logResults = await Promise.allSettled(
+      chunk.map((fileId) =>
+        fileService.addIngestionLog(fileId, {
+          level: 'WARN',
+          stage: 'dataprep',
+          message:
+            'Ingestion interrupted: the ingestion service restarted while this file was being processed. ' +
+            'Status released to Pending so it can be ingested again.'
+        })
+      )
+    );
+    logResults.forEach((result, j) => {
+      if (result.status === 'rejected') {
+        // The reason is not guaranteed to be an Error, so stringify defensively.
+        const reason = result.reason && result.reason.message ? result.reason.message : String(result.reason);
+        logger.error(`Failed to log recovery for ${chunk[j]}: ${reason}`);
+      }
+    });
+  }
+}
+
 /**
  * Sanitize a filename for use in Content-Disposition headers.
  * Strips header-breaking characters from BOTH the disposition token and the
@@ -2135,38 +2175,15 @@ class FileController {
         return res.status(400).json({ success: false, error: 'Validation error', message: error.details[0].message });
       }
       const recovered = await metadataService.recoverStuckIngests(value.excludeFileIds);
-      // Latency + pressure bounds: a long batch can leave hundreds of rows
-      // stuck. A serial loop could outrun the dataprep caller's 30 s
-      // control-plane timeout (retrying the call, duplicating every log
-      // line); an unbounded fan-out would fire hundreds of simultaneous
-      // ArangoDB inserts at the just-booted stack. Chunks of 50 keep both
-      // bounded.
-      const LOG_CHUNK = 50;
-      for (let i = 0; i < recovered.length; i += LOG_CHUNK) {
-        const chunk = recovered.slice(i, i + LOG_CHUNK);
-        const logResults = await Promise.allSettled(
-          chunk.map((fileId) =>
-            fileService.addIngestionLog(fileId, {
-              level: 'WARN',
-              stage: 'dataprep',
-              message:
-                'Ingestion interrupted: the ingestion service restarted while this file was being processed. ' +
-                'Status released to Pending so it can be ingested again.'
-            })
-          )
-        );
-        logResults.forEach((result, j) => {
-          if (result.status === 'rejected') {
-            // The status flip already happened; a lost log line must not fail
-            // the recovery — dataprep would only retry the whole call. The
-            // reason is not guaranteed to be an Error, so stringify defensively
-            // (a throw here would become a 500 and a 30× dataprep retry).
-            const reason = result.reason && result.reason.message ? result.reason.message : String(result.reason);
-            logger.error(`Failed to log recovery for ${chunk[j]}: ${reason}`);
-          }
-        });
-      }
-      return res.json({ success: true, recovered, count: recovered.length });
+      // The response precedes the log writes (#1252, drainRecoveryLogs
+      // above): the caller's 30 s control-plane budget covers the release
+      // UPDATE, not the per-file bookkeeping. Chunks of 50 keep the drain's
+      // pressure bounded (an unbounded fan-out would fire hundreds of
+      // simultaneous ArangoDB inserts at the just-booted stack).
+      res.json({ success: true, recovered, count: recovered.length });
+      // A throw in the drain itself would be an unhandled rejection; the
+      // per-write rejections are already absorbed inside the drain.
+      drainRecoveryLogs(recovered).catch((error) => logger.error(`Recovery log drain failed: ${error.message}`));
     } catch (error) {
       logger.error('Recover stuck ingests error:', error);
       return res.status(500).json({ success: false, error: error.message });

@@ -4,55 +4,14 @@
 {{- $obsTraces := $obs.traces | default dict -}}
 {{- /* VictoriaLogs tenancy: the otlphttp/victorialogs exporter sends the
        AccountID/ProjectID HTTP headers on every write, split from
-       observability.logs.tenantId ("account:project", default "0:0") —
-       the same split the Compose collector consumes as
-       VICTORIALOGS_TENANT_ID_ACCOUNT_ID/_PROJECT_ID (docker-compose.yaml)
-       and the Ansible lane renders at deploy/ansible/templates/env.j2.
-       An EMPTY part falls back to "0" ("42:" → 42:0), matching the
-       backend client (`part || '0'`, victorialogs-client.js) and env.j2's
-       `default('0', true)` rule. Helm's `index` ERRORS on an out-of-range
-       position, so the project part is guarded by the part count ("42"
-       carries no colon at all). Defined at FILE scope: Helm template
-       variables are block-scoped, and the exporter reads them inside the
-       `$obsLogs.enabled` block further down. The READER side is the
-       backend/doc-repo env row VICTORIALOGS_TENANT_ID (values.yaml,
-       default "0:0") and the Grafana VictoriaLogs datasource's
-       multitenancyHeaders (grafana.yaml): the datasource renders from
-       the same tenantId, but the two env rows MUST be overridden to
-       the same account:project by hand, or the admin logs UI
-       silently shows nothing. */}}
-{{- $vlTenantParts := splitList ":" (toString ($obsLogs.tenantId | default "0:0")) -}}
-{{- $vlTenantAccount := default "0" (index $vlTenantParts 0) -}}
-{{- $vlTenantProject := "0" -}}
-{{- if gt (len $vlTenantParts) 1 }}{{- $vlTenantProject = default "0" (index $vlTenantParts 1) }}{{- end -}}
-{{- if gt (len $vlTenantParts) 2 -}}
-{{- fail (printf "observability.logs.tenantId (%q) must be exactly \"account:project\": it carries %d colon-separated parts and the extra ones would be silently dropped" (toString $obsLogs.tenantId) (len $vlTenantParts)) -}}
-{{- end -}}
-{{- /* VictoriaLogs defines AccountID/ProjectID as 32-bit unsigned
-       integers (docs.victoriametrics.com/victorialogs "Multitenancy"):
-       a non-numeric part renders fine and then VL rejects EVERY
-       collector log write, the exporter retries forever
-       (no max_elapsed_time) and the sending_queue fills — the whole
-       logs tier goes dark with only collector-log noise as the
-       symptom. Fail the render instead, at FILE scope so the guard
-       fires even where the collector CR is skipped (no operator CRD)
-       but the Grafana datasource below still consumes the split.
-       The Grafana datasource template carries its own copy of the
-       split: Helm variables do not cross template files. The check is
-       two-tier ON PURPOSE: the regex bounds the digit count so the
-       `int` conversion cannot overflow, and the range comparison then
-       enforces the 32-bit bound — `^[0-9]+$` alone passes 4294967296
-       and every longer numeral straight into the same dark tier. */ -}}
-{{- if not (regexMatch "^[0-9]{1,10}$" $vlTenantAccount) -}}
-{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the AccountID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantAccount) -}}
-{{- else if gt (int $vlTenantAccount) 4294967295 -}}
-{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the AccountID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantAccount) -}}
-{{- end -}}
-{{- if not (regexMatch "^[0-9]{1,10}$" $vlTenantProject) -}}
-{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the ProjectID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantProject) -}}
-{{- else if gt (int $vlTenantProject) 4294967295 -}}
-{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the ProjectID part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $vlTenantProject) -}}
-{{- end -}}
+       observability.logs.tenantId by genieai-umbrella.vlTenantParts
+       (_lib/_observability.tpl — ONE derivation for the exporter, the
+       Grafana datasource and the backend/doc-repo reader env rows; the
+       edge semantics, the 32-bit guards and the Compose/Ansible lane
+       pointers are documented there). Included at FILE scope: Helm
+       template variables are block-scoped, and the exporter reads the
+       split inside the `$obsLogs.enabled` block further down. */}}
+{{- $vlTenant := include "genieai-umbrella.vlTenantParts" . | fromJson -}}
 {{- if or $obsLogs.enabled $obsMetrics.enabled $obsTraces.enabled }}
 {{- /*
   OTel Collector gateway — deployment mode. Receives OTLP from
@@ -172,14 +131,12 @@ spec:
         # Base URL only — the exporter appends /v1/logs. VictoriaLogs
         # serves OTLP ingestion under /insert/opentelemetry/v1/logs.
         endpoint: http://vlsingle-victorialogs.{{ .Values.namespace }}.svc.cluster.local:9428/insert/opentelemetry
-        # VictoriaLogs tenancy: every write carries the AccountID/ProjectID
-        # HTTP headers, split from observability.logs.tenantId
-        # ($vlTenant* computed at the top of this file — Helm template
-        # variables are block-scoped, so a variable defined inside the
-        # `if` below would not reach this expression).
+        # VictoriaLogs tenancy: the AccountID/ProjectID headers come from
+        # the shared split ($vlTenant, file scope above — _lib/_observability.tpl
+        # owns the edge semantics and the guards).
         headers:
-          AccountID: {{ $vlTenantAccount | quote }}
-          ProjectID: {{ $vlTenantProject | quote }}
+          AccountID: {{ $vlTenant.account | quote }}
+          ProjectID: {{ $vlTenant.project | quote }}
         sending_queue:
           enabled: true
           num_consumers: 10

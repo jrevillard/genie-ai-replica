@@ -7,21 +7,15 @@ parent — the helper below fails by NAME, which is the contract. */ -}}
 {{- $obsLogs := $obs.logs | default dict -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $obsTraces := $obs.traces | default dict -}}
-{{- /* The VictoriaLogs datasource's tenant headers, split from
-observability.logs.tenantId ("account:project", default "0:0") — the
-SAME split (and edge semantics) the collector exporter applies; the
-rationale comment and the numeric fail-guards live at the top of
-otel-collector.yaml (Helm variables do not cross template files, and
-that guard fires on every render, so no duplicate check is needed
-here). Without multitenancyHeaders the datasource plugin queries the
-default 0:0 tenant: on a tenantId override the dashboards' Service
+{{- /* The VictoriaLogs datasource's tenant headers: the SAME shared
+split (genieai-umbrella.vlTenantParts, _lib/_observability.tpl) the
+collector exporter and the backend/doc-repo reader env rows render
+from — without multitenancyHeaders the datasource plugin queries the
+default 0:0 tenant, so on a tenantId override the dashboards' Service
 logs would silently show nothing. jsonData keys follow the plugin's
 TenantHeaderNames (AccountID/ProjectID); an older plugin version
 ignores the key and keeps today's default-tenant behavior. */ -}}
-{{- $vlTenantParts := splitList ":" (toString ($obsLogs.tenantId | default "0:0")) -}}
-{{- $vlTenantAccount := default "0" (index $vlTenantParts 0) -}}
-{{- $vlTenantProject := "0" -}}
-{{- if gt (len $vlTenantParts) 1 }}{{- $vlTenantProject = default "0" (index $vlTenantParts 1) }}{{- end -}}
+{{- $vlTenant := include "genieai-umbrella.vlTenantParts" . | fromJson -}}
 {{- /* The grafana-operator serves its group at ONE version; the
 datasource CR is guarded on it three times below (one per tier the
 datasource is wired into), so the check is bound once here. */ -}}
@@ -225,8 +219,8 @@ spec:
       # account:project the collector's writes carry
       # (observability.logs.tenantId). See the file-top comment.
       multitenancyHeaders:
-        AccountID: {{ $vlTenantAccount | quote }}
-        ProjectID: {{ $vlTenantProject | quote }}
+        AccountID: {{ $vlTenant.account | quote }}
+        ProjectID: {{ $vlTenant.project | quote }}
       derivedFields:
         - datasourceUid: victoriatraces
           matcherRegex: "/trace_id=\"([^\"]+)\"/"

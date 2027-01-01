@@ -121,20 +121,20 @@ observability:
     retentionPeriod: "30d"
     storageSize: 20Gi
     storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
-    # VictoriaLogs tenant the collector's logs writes carry, as
-    # "account:project" (the AccountID/ProjectID HTTP headers the
-    # otlphttp/victorialogs exporter sends on every write — the same
-    # split the Compose collector consumes as
-    # VICTORIALOGS_TENANT_ID_ACCOUNT_ID/_PROJECT_ID and the Ansible
-    # lane renders in deploy/ansible/templates/env.j2). An empty part
-    # falls back to 0 ("42:" → 42:0), matching the backend client
-    # (`part || '0'`) and env.j2. The READER side: the Grafana
-    # VictoriaLogs datasource (its multitenancyHeaders render from this
-    # same value) and the backend / document-repository env rows
-    # VICTORIALOGS_TENANT_ID below (default "0:0") — the env rows MUST
-    # be overridden to the same account:project by hand when this value
-    # moves, or every collector write lands in a tenant the admin logs
-    # UI never queries.
+    # VictoriaLogs tenant, as "account:project" (VictoriaLogs defines
+    # AccountID/ProjectID as 32-bit unsigned integers; the render fails
+    # on anything else). ONE value drives EVERY surface: the collector's
+    # write headers (otlphttp/victorialogs — the same split the Compose
+    # collector consumes as VICTORIALOGS_TENANT_ID_ACCOUNT_ID/_PROJECT_ID
+    # and the Ansible lane renders in deploy/ansible/templates/env.j2),
+    # the Grafana VictoriaLogs datasource's query headers, and the
+    # backend / document-repository reader env rows VICTORIALOGS_TENANT_ID
+    # (derived by their templates). An empty part falls back to 0
+    # ("42:" → 42:0), matching the backend client (`part || '0'`) and
+    # env.j2. Per-service env rows in an overlay still win over the
+    # derivation (last row wins), so a one-service pin stays possible —
+    # but moving the tenant means moving THIS value, not chasing four
+    # surfaces by hand.
     tenantId: "0:0"
     # Extra command-line arguments for the VictoriaLogs binary, rendered
     # onto the VLSingle CR as spec.extraArgs. The operator renders each
@@ -1004,8 +1004,12 @@ services:
       # default here and in Compose); a deployment whose GPU node serves
       # a self-signed certificate sets 0, exactly as Compose does.
       NODE_TLS_REJECT_UNAUTHORIZED: "1"
-      # VictoriaLogs tenancy and query budget for the admin log views.
-      VICTORIALOGS_TENANT_ID: "0:0"
+      # Query budget for the admin log views. The VictoriaLogs tenant
+      # (VICTORIALOGS_TENANT_ID) is NOT set here: the service templates
+      # derive it from observability.logs.tenantId (the same value the
+      # collector's write headers and the Grafana datasource render
+      # from), so one override moves every surface together. A row set
+      # HERE would win the env dedupe and silently pin the reader back.
       VL_QUERY_TIMEOUT_MS: "30000"
       # Multi-turn context budget (S4). Empty = the code defaults, the
       # same values Compose leaves unset — the parity gate compares
@@ -1230,6 +1234,7 @@ services:
       # default here and in Compose); a deployment whose GPU node serves
       # a self-signed certificate sets 0, exactly as Compose does.
       NODE_TLS_REJECT_UNAUTHORIZED: "1"
+
     secrets: []
     pvc:
       enabled: true                     # rendered as PVC by the doc-repo template

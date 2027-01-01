@@ -202,3 +202,56 @@ signal block leaves `enabled` nil — the tier is off, not broken. */ -}}
 {{- $on := or (and (kindIs "bool" $logs.enabled) $logs.enabled) (and (kindIs "bool" $metrics.enabled) $metrics.enabled) (and (kindIs "bool" $traces.enabled) $traces.enabled) -}}
 {{- ternary "1" "0" $on -}}
 {{- end -}}
+
+{{/*
+genieai-umbrella.vlTenantParts — the VictoriaLogs tenant split, ONE
+derivation for every consumer (the collector exporter's write headers,
+the Grafana datasource's query headers, the backend and
+document-repository reader env rows): _env-rows.tpl's
+arangoCredentialIdentity records the same lesson — hand-copied
+derivations drift.
+
+Input: the chart context (`.`). Reads
+Values.observability.logs.tenantId ("account:project", default "0:0")
+and returns a JSON object {"account": "...", "project": "..."}.
+
+Edge semantics — the shared contract every lane renders:
+  - an EMPTY part falls back to "0" ("42:" → 42:0), matching the
+    backend client (`part || '0'`, victorialogs-client.js) and the
+    Ansible split (`default('0', true)`, deploy/ansible/templates/env.j2);
+  - a tenant without a colon is guarded by the part count ("42" → 42:0)
+    — Helm's `index` ERRORS on an out-of-range position;
+  - a third colon segment FAILS the render (VictoriaLogs' tenant is
+    exactly account:project; silently dropping parts would mis-tenant).
+VictoriaLogs defines AccountID/ProjectID as 32-bit unsigned integers
+(docs.victoriametrics.com/victorialogs "Multitenancy"; the server parses
+`strconv.ParseUint(s, 10, 32)`): a non-numeric or oversized part renders
+fine and then VL rejects EVERY log write — the exporter retries forever
+(no max_elapsed_time) and the sending_queue fills, the whole logs tier
+dark with only collector-log noise as the symptom. The check is
+two-tier ON PURPOSE: the regex bounds the digit count so the `int`
+conversion cannot overflow, and the range comparison enforces the
+32-bit bound — `^[0-9]+$` alone passes 4294967296. `or` short-circuits,
+so the `int` conversion only ever sees a regex-passed ≤10-digit string.
+
+The render fails BY NAME on any of these, wherever the value is
+consumed — including renders where the collector CR is skipped (no
+operator CRD) but the Grafana datasource still queries.
+*/}}
+{{- define "genieai-umbrella.vlTenantParts" -}}
+{{- $obs := .Values.observability | default dict -}}
+{{- $obsLogs := $obs.logs | default dict -}}
+{{- $parts := splitList ":" (toString ($obsLogs.tenantId | default "0:0")) -}}
+{{- if gt (len $parts) 2 -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be exactly \"account:project\": it carries %d colon-separated parts and the extra ones would be silently dropped" (toString $obsLogs.tenantId) (len $parts)) -}}
+{{- end -}}
+{{- $vlTenantAccount := default "0" (index $parts 0) -}}
+{{- $vlTenantProject := "0" -}}
+{{- if gt (len $parts) 1 }}{{- $vlTenantProject = default "0" (index $parts 1) }}{{- end -}}
+{{- range $name, $part := dict "AccountID" $vlTenantAccount "ProjectID" $vlTenantProject -}}
+{{- if or (not (regexMatch "^[0-9]{1,10}$" $part)) (gt (int $part) 4294967295) -}}
+{{- fail (printf "observability.logs.tenantId (%q) must be \"account:project\" of 32-bit unsigned integers (VictoriaLogs multitenancy): the %s part %q is not a 32-bit unsigned integer" (toString $obsLogs.tenantId) $name $part) -}}
+{{- end -}}
+{{- end -}}
+{{- dict "account" $vlTenantAccount "project" $vlTenantProject | toJson -}}
+{{- end -}}

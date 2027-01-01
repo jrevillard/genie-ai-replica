@@ -210,6 +210,17 @@ the backend's translation endpoint is what declares one. */ -}}
 {{- if $obsLogs.enabled -}}
 {{- $urls = concat $urls (list (dict "name" "VICTORIALOGS_URL" "value" (printf "http://vlsingle-victorialogs.%s.svc.cluster.local:9428" $ns))) -}}
 {{- end }}
+{{- /* VictoriaLogs tenant the backend reads — derived from
+      observability.logs.tenantId (the SAME shared split the collector's
+      write headers and the Grafana datasource render from,
+      genieai-umbrella.vlTenantParts), so ONE override moves every
+      surface; an operator's services.backend.env row still wins
+      (envRowsDedupe keeps the LAST row per name). Unconditional:
+      the row is inert without VICTORIALOGS_URL (the backend keys VL
+      availability off the URL), and the parity gate value-compares
+      this name against Compose on every render. */ -}}
+{{- $vlTenant := include "genieai-umbrella.vlTenantParts" . | fromJson -}}
+{{- $urls = concat $urls (list (dict "name" "VICTORIALOGS_TENANT_ID" "value" (printf "%s:%s" $vlTenant.account $vlTenant.project))) -}}
 {{- $urls = concat $urls $translationEnv -}}
 {{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "backend") | fromJsonArray -}}
 {{- $secretEnv = concat $secretEnv $translationSecrets -}}

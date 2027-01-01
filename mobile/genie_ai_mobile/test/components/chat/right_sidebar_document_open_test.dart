@@ -543,19 +543,6 @@ void main() {
     fail(reason ?? 'pumpUntilRealIo exhausted its bound');
   }
 
-  /// Captures the rung's debugPrint lines — the completion markers the
-  /// runAsync windows wait for (the write chain itself is invisible to
-  /// the fake zone).
-  List<String> captureLogs() {
-    final List<String> logs = [];
-    final previousPrint = debugPrint;
-    debugPrint = (String? message, {int? wrapWidth}) {
-      logs.add(message ?? '');
-    };
-    addTearDown(() => debugPrint = previousPrint);
-    return logs;
-  }
-
   testWidgets('two same-named documents land in distinct temp files with '
       'their own bytes', (tester) async {
     // The temp file used to be the raw metadata name in the SHARED temp
@@ -637,14 +624,13 @@ void main() {
         {'id': 'file-4', 'fileName': 'notes.md', 'title': 'Md doc'},
       ],
     );
-    final logs = captureLogs();
 
     await tester.tap(find.text('Md doc'));
     await pumpUntilRealIo(
       tester,
-      () => logs.any((l) => l.contains('markdown_pushed')),
+      () => find.text('Service Report').evaluate().isNotEmpty,
+      reason: 'the markdown page never rendered from the fetched file',
     );
-    await tester.pump();
     await tester.pump();
 
     expect(
@@ -678,12 +664,12 @@ void main() {
         {'id': 'file-5', 'fileName': 'truncated.pdf', 'title': 'Cut doc'},
       ],
     );
-    final logs = captureLogs();
 
     await tester.tap(find.text('Cut doc'));
     await pumpUntilRealIo(
       tester,
-      () => logs.any((l) => l.contains('stream_failed')),
+      () => find.text(tr('sidebar.documentOpenError')).evaluate().isNotEmpty,
+      reason: 'the mid-stream failure never answered its notice',
     );
     await tester.pump();
 
@@ -712,15 +698,14 @@ void main() {
         {'id': 'file-8', 'fileName': 'notes.md', 'title': 'Pop doc'},
       ],
     );
-    final logs = captureLogs();
 
     await tester.tap(find.text('Pop doc'));
     await pumpUntilRealIo(
       tester,
-      () => logs.any((l) => l.contains('markdown_pushed')),
+      () => find.text('Service Report').evaluate().isNotEmpty,
+      reason: 'the markdown page never rendered from the fetched file',
     );
     await tester.pump();
-    expect(find.text('Service Report'), findsOneWidget);
     expect(tempFiles(), isNotEmpty);
 
     final NavigatorState nav = tester.state(find.byType(Navigator));
@@ -800,14 +785,13 @@ void main() {
         {'id': 'file-9', 'fileName': 'report.txt', 'title': 'Misnamed'},
       ],
     );
-    final logs = captureLogs();
 
     await tester.tap(find.text('Misnamed'));
     await pumpUntilRealIo(
       tester,
-      () => logs.any((l) => l.contains('markdown_pushed')),
+      () => find.text('Misnamed Report').evaluate().isNotEmpty,
+      reason: 'the served text/markdown type never routed to the viewer',
     );
-    await tester.pump();
     await tester.pump();
 
     expect(

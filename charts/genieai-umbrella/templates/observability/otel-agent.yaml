@@ -190,6 +190,15 @@ spec:
           num_consumers: 10
           queue_size: 1000
         retry_on_failure:
+          # No max_elapsed_time, on purpose — unlike the collector's
+          # exporters, all capped at 300s (the VictoriaLogs one since
+          # #3354). The peer here is the IN-CLUSTER collector: its
+          # outage mode is a pod restart (seconds-minutes), and shedding
+          # logs during a routine collector restart is worse than
+          # holding. The held retries are bounded by the sending_queue
+          # above (1000 batches, in memory); memory_limiter applies
+          # inflow backpressure ahead of batch. The queue drains once
+          # the collector answers again (#3358).
           enabled: true
           initial_interval: 5s
           max_interval: 30s

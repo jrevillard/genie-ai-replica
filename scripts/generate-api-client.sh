@@ -203,16 +203,19 @@ for (const f of fs.readdirSync(modelDir)) {
     const end = i + 1 < positions.length ? positions[i + 1].start : src.length;
     const body = src.slice(pos.start, end);
     const names = [...body.matchAll(/required this\.(\w+),/g)].map((mm) => mm[1]);
-    if (!names.length) return;
     // The scan regex requires the trailing comma dartfmt emits today; a
     // generator that dropped it would silently narrow every synthesized
-    // example (the defect this patch exists for, regenerated). Detect the
-    // shape drift: every required marker must have been captured.
+    // example (the defect this patch exists for, regenerated) — and would
+    // drop EVERY marker at once, so the guard must run BEFORE the
+    // no-required-fields early return: strict=0 with loose>0 is a shape
+    // change, strict=0 with loose=0 is a class without required fields.
+    // Detect the drift: every required marker must have been captured.
     const loose = [...body.matchAll(/required this\.(\w+)/g)].map((mm) => mm[1]);
     if (loose.length !== names.length) {
       console.error('ERROR: model ' + pos.name + ' has ' + loose.length + ' required markers but only ' + names.length + ' matched the trailing-comma shape — the generator emission changed; inspect lib/model and update patch_required_ctor_examples.');
       process.exit(1);
     }
+    if (!names.length) return;
     const fields = names.map((name) => {
       const dm = body.match(new RegExp('^\\\\s+(.+?)\\\\s+' + name + ';\$', 'm'));
       return dm ? { name, type: dm[1].trim() } : null;

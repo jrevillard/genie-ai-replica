@@ -1325,8 +1325,10 @@ function createConversationStore({ getDb }) {
           // queue every concurrent chat write behind them. Every filter
           // reads ONLY the bound id sets of step 1 — no removal reads a
           // collection another removal modifies — so order-independence
-          // holds inside the single query, and each id array binds exactly
-          // once.
+          // holds inside the single query. (Some id sets interpolate in
+          // more than one subquery — msgIds, queryIds, convIds, folderIds
+          // — arangojs composes the repeated fragments as separate bind
+          // values safely.)
           const counts = await trx.step(async () => {
             const cursor = await db.query(aql`
               LET removedMessages = (FOR doc IN messages FILTER doc._id IN ${sets.msgIds} REMOVE doc IN messages RETURN 1)

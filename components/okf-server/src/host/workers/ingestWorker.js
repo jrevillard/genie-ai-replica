@@ -131,6 +131,11 @@ const claimRetryDelayMs = (attempt) => {
   const delay = CLAIM_RETRY_BACKOFF_MS * attempt;
   return delay + Math.floor(delay * 0.25 * Math.random());
 };
+/** The ONE transient-write-fault policy (#1545 review): the only classes a
+ * claim-clear retry may cover — the 1200 write-write conflict and the
+ * connection-class failure. Named once so _releaseClaim and _unclaimAttempt
+ * cannot drift apart: "the same policy" is enforced here, not in prose. */
+const isTransientWriteFault = (err) => isArangoConflict(err) || isConnectionError(err);
 let _dataprepBusyUntil = 0;
 /** File-local sleep (same idiom as rerank-client / the ragas suite service). */
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -493,6 +498,19 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
   // Without that prior failure the nonce was never written, so a miss is a
   // plain ownership loss and the probe would be a wasted query.
   let ackLost = false;
+  // The adopt-and-normalize step, ONCE (simplify review): all three give-up
+  // arms (a CAS miss after a connection failure, a non-connection fault on
+  // the retry after one, loop exhaustion) share the same recovery — probe
+  // by our own nonce, log the recovery, return the stamp shape.
+  const adoptOrRefuse = async () => {
+    const adopted = await _adoptOwnStamp(db, owner, repoId, conceptId);
+    if (!adopted) return null;
+    logger.info('Ingest worker: claim stamp recovered after a lost ack — adopting this claim', {
+      repo_id: repoId,
+      concept_id: conceptId
+    });
+    return { claim: adopted.worker_claimed_at, attempts: adopted.ingest_attempts };
+  };
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const result = await db.query(
@@ -519,14 +537,8 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
         // landed stamp instead of leaving a ghost (#1551) — the ghost claim
         // would count in-flight for a full window, owned by nobody, with a
         // phantom attempt toward the reaper.
-        const adopted = await _adoptOwnStamp(db, owner, repoId, conceptId);
-        if (adopted) {
-          logger.info('Ingest worker: claim stamp recovered after a lost ack — adopting this claim', {
-            repo_id: repoId,
-            concept_id: conceptId
-          });
-          return { claim: adopted.worker_claimed_at, attempts: adopted.ingest_attempts };
-        }
+        const adopted = await adoptOrRefuse();
+        if (adopted) return adopted;
         logger.warn(
           'Ingest worker: claim stamp CAS missed after a connection failure and the stamp did not land (the row moved under this claim, or the probe could not confirm)',
           {
@@ -549,14 +561,8 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
         // lost — a fault THIS attempt saw does not unstamp it. Probe before
         // the refusal, or the ghost survives behind it.
         if (ackLost) {
-          const adoptedAfterFault = await _adoptOwnStamp(db, owner, repoId, conceptId);
-          if (adoptedAfterFault) {
-            logger.info('Ingest worker: claim stamp recovered after a lost ack — adopting this claim', {
-              repo_id: repoId,
-              concept_id: conceptId
-            });
-            return { claim: adoptedAfterFault.worker_claimed_at, attempts: adoptedAfterFault.ingest_attempts };
-          }
+          const adopted = await adoptOrRefuse();
+          if (adopted) return adopted;
         }
         // A persistent fault here (parse error, auth…) stalls EVERY FIFO
         // claim with only this line — it must not be a warn nobody greps for.
@@ -593,14 +599,8 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
   }
   // Every attempt lost to a connection failure: the LAST one may still have
   // committed (its ack is what was lost). Adopt before refusing (#1551).
-  const adopted = await _adoptOwnStamp(db, owner, repoId, conceptId);
-  if (adopted) {
-    logger.info('Ingest worker: claim stamp recovered after a lost ack — adopting this claim', {
-      repo_id: repoId,
-      concept_id: conceptId
-    });
-    return { claim: adopted.worker_claimed_at, attempts: adopted.ingest_attempts };
-  }
+  const adopted = await adoptOrRefuse();
+  if (adopted) return adopted;
   return null;
 }
 
@@ -828,14 +828,18 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
       ).all();
       break;
     } catch (err) {
-      if (!isArangoConflict(err) && !isConnectionError(err)) throw err;
+      // ONE named policy (see isTransientWriteFault) and ONE conflict
+      // classification per fault: the carve-out and the log label must
+      // agree by construction, not by three repeated tests.
+      const conflict = isArangoConflict(err);
+      if (!isTransientWriteFault(err)) throw err;
       if (attempt >= CLAIM_RETRY_ATTEMPTS) throw err;
-      if (!isArangoConflict(err)) sawLostAck = true;
+      if (!conflict) sawLostAck = true;
       logger.warn('Ingest worker: claim release transient failure — retrying', {
         repo_id: repoId,
         concept_id: conceptId,
         attempt,
-        failure: isArangoConflict(err) ? 'conflict' : 'connection',
+        failure: conflict ? 'conflict' : 'connection',
         error: err.message
       });
       await sleepMs(claimRetryDelayMs(attempt));
@@ -1246,7 +1250,7 @@ async function _unclaimAttempt(db, repoId, conceptId, claimedAt, owner) {
       }
       return;
     } catch (err) {
-      if (!isArangoConflict(err) && !isConnectionError(err)) {
+      if (!isTransientWriteFault(err)) {
         // Not a conflict and not a connection failure (parse error, auth…) —
         // a deterministic fault no retry can fix. Surface it: the claim
         // stays stamped until staleness (the fair pick starves this repo
@@ -1308,12 +1312,16 @@ async function claimNextJobFair(db) {
   // The LEASE OWNER of the claim IN FLIGHT, minted per attempt (the 1200
   // retry below re-mints): held outside `run` so the lost-ack adopt probe
   // (#1551) can name the stamp the failed attempt may have left on the row.
+  // ONE owner variable for the claim in flight, re-minted by the single
+  // retry below — the loop's one catch owns the whole classification, so
+  // both attempts share the same 1200 / connection / else dispatch
+  // (simplify review: the nested catch duplicated it).
   let owner = newLeaseToken();
-  const run = async (owner) => {
+  const run = async (token) => {
     // The LEASE OWNER rides the argument (ADR agentic-017 D7): the fused
     // UPDATE below stamps it with the claim, so the release writes stay
     // conditional on still holding the row. Re-minted per attempt — the
-    // 1200 retry below passes a fresh token.
+    // 1200 retry passes a fresh token.
     const rows = await (
       await db.query(aql`
       // Per-row staleness (issue #2005): each row is judged against its OWN
@@ -1364,7 +1372,7 @@ async function claimNextJobFair(db) {
       // conditional on still holding the row.
       UPDATE cand WITH {
         worker_claimed_at: DATE_ISO8601(DATE_NOW()),
-        worker_claimed_by: { instance: ${owner.instance}, nonce: ${owner.nonce} },
+        worker_claimed_by: { instance: ${token.instance}, nonce: ${token.nonce} },
         ingest_attempts: (cand.ingest_attempts == null ? 0 : cand.ingest_attempts) + 1
       } IN okf_concepts_meta
       RETURN {
@@ -1404,8 +1412,34 @@ async function claimNextJobFair(db) {
     // probe before the retract, never skips one.
     return Object.assign({}, adopted, { was_stale_reclaim: true });
   };
-  try {
-    const out = await run(owner);
+  for (let attempt = 1; ; attempt++) {
+    let out;
+    try {
+      out = await run(owner);
+    } catch (err) {
+      if (err && err.errorNum === 1200 && attempt === 1) {
+        // Write-write conflict: another WORKER claimed the same head row
+        // between our snapshot and the UPDATE. Nothing was written (the
+        // loser's whole query aborted) — retry ONCE on the fresh snapshot;
+        // a second collision waits for the next poll (another lane's cycle
+        // will have advanced the queue by then).
+        logger.warn('Ingest worker: fair claim write-conflict (1200) — retrying on fresh snapshot', {
+          error: err.message
+        });
+        owner = newLeaseToken();
+        continue;
+      }
+      if (isConnectionError(err)) {
+        // #1551 — the LOST ACK: the fused statement may have COMMITTED (the
+        // row carries THIS claim's nonce and the fresh stamp) while its
+        // response never came back. Throwing the error away would leave the
+        // ghost claim: in-flight in the claim scans for a full window, owned
+        // by nobody, carrying a phantom attempt. The nonce names the claim —
+        // re-read by our own token and adopt the landed job instead.
+        return await adoptOrThrow(owner, err);
+      }
+      throw err;
+    }
     if (!out) return null;
     logger.info('Ingest worker: fair claim', {
       strategy: 'fair',
@@ -1416,36 +1450,6 @@ async function claimNextJobFair(db) {
       claim_wait_ms: out.claim_wait_ms
     });
     return out.job;
-  } catch (err) {
-    if (err && err.errorNum === 1200) {
-      // Write-write conflict: another WORKER claimed the same head row between
-      // our snapshot and the UPDATE. Nothing was written (the loser's whole
-      // query aborted) — retry once on the fresh snapshot; a second collision
-      // waits for the next poll (another lane's cycle will have advanced the
-      // queue by then).
-      logger.warn('Ingest worker: fair claim write-conflict (1200) — retrying on fresh snapshot', {
-        error: err.message
-      });
-      owner = newLeaseToken();
-      try {
-        const out = await run(owner);
-        return out ? out.job : null;
-      } catch (retryErr) {
-        if (retryErr && retryErr.errorNum === 1200) throw retryErr; // second collision → next poll
-        if (isConnectionError(retryErr)) return await adoptOrThrow(owner, retryErr); // the retry's ack died
-        throw retryErr;
-      }
-    }
-    if (isConnectionError(err)) {
-      // #1551 — the LOST ACK: the fused statement may have COMMITTED (the
-      // row carries THIS claim's nonce and the fresh stamp) while its
-      // response never came back. Throwing the error away would leave the
-      // ghost claim: in-flight in the claim scans for a full window, owned
-      // by nobody, carrying a phantom attempt. The nonce names the claim —
-      // re-read by our own token and adopt the landed job instead.
-      return await adoptOrThrow(owner, err);
-    }
-    throw err;
   }
 }
 

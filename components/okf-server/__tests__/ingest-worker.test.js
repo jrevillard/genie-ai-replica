@@ -95,6 +95,22 @@ function queryText(q) {
   return q && q.query ? String(q.query) : '';
 }
 
+// ── shared error factories and query-signature predicates (simplify
+// review): ONE shape each, so a signature change is one edit and the
+// mocks' dispatch contract is pinned once, not six times. ──
+const connErr = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+const connRefusedErr = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8529'), { code: 'ECONNREFUSED' });
+const conflictErr = () => Object.assign(new Error('conflict: write-write'), { errorNum: 1200 });
+/** The lost-ack adopt probe's query signature: a nonce-filtered KEEP read
+ * (the legacy probe reads RETURN 1, the releases UPDATE). */
+const isAdoptProbe = (t) => t.includes('nonce ==') && t.includes('KEEP(m');
+/** The lease-conditional release write's signature. */
+const isReleaseWrite = (t) => t.includes('nonce ==') && t.includes('UPDATE m WITH MERGE');
+/** The #2223 armed-set gate query (the standalone okf_repositories read —
+ * NOT the fair strategy's fused LET, which also reads okf_concepts_meta). */
+const isArmedGate = (t) =>
+  t.includes('rag_drain_active') && t.includes('okf_repositories') && !t.includes('okf_concepts_meta');
+
 // The ARMED-SET rows the gate query returns (#2223). Default ARMED so the
 // pre-existing tests (whose claim row rides results[0]) keep their meaning;
 // the gate tests set this to [] / a custom list.
@@ -142,10 +158,8 @@ function programQueries(...results) {
     if (text.includes('UPDATE r WITH') && text.includes('rag_ingestion')) {
       return { all: async () => [] }; // fused progress write — unpositioned side-write
     }
-    // The #2223 armed-set gate: a standalone read of okf_repositories for
-    // the drain-armed ids (NOT the fair strategy's fused LET — that one
-    // also reads okf_concepts_meta).
-    if (text.includes('rag_drain_active') && text.includes('okf_repositories') && !text.includes('okf_concepts_meta')) {
+    // The #2223 armed-set gate (the shared predicate above).
+    if (isArmedGate(text)) {
       return { all: async () => armedRows || [{ _key: 'armed-by-default' }] };
     }
     const r = results[Math.min(i, results.length - 1)];
@@ -811,7 +825,7 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
         }
         return { all: async () => [] }; // attempt 2: CAS matched nothing
       }
-      if (t.includes('nonce ==') && t.includes('KEEP(m')) {
+      if (isAdoptProbe(t)) {
         return { all: async () => [] }; // the adopt probe: the stamp did not land
       }
       return base(q);
@@ -1107,8 +1121,6 @@ describe('the claim stamp lost-ack adopt (#1551 — the lane-owned token makes t
   const TERMINAL = [{ index_status: 'indexed', chunk_count: 1 }];
   /** The adopt probe's signature: a nonce-filtered KEEP read (the legacy
    * probe reads RETURN 1, the releases UPDATE — neither carries KEEP(m). */
-  const isAdoptProbe = (t) => t.includes('nonce ==') && t.includes('KEEP(m');
-  const connErr = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
 
   /** Layer the lost-ack scenario over the standard positional sequence: the
    * armed gate and the claim read come from `results`, the stamp and the
@@ -1118,7 +1130,7 @@ describe('the claim stamp lost-ack adopt (#1551 — the lane-owned token makes t
     let i = 0;
     mockDb.query.mockImplementation(async (q) => {
       const t = queryText(q);
-      if (t.includes('rag_drain_active') && t.includes('okf_repositories') && !t.includes('okf_concepts_meta')) {
+      if (isArmedGate(t)) {
         return { all: async () => [{ _key: 'armed-by-default' }] };
       }
       if (t.includes('ingest_attempts: (m.ingest_attempts')) return stamp();
@@ -1257,8 +1269,6 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
     delete process.env.OKF_CLAIM_STRATEGY;
     delete process.env.OKF_REPO_INGEST_CAP;
   });
-  const connErr = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
-  const conflictErr = () => Object.assign(new Error('conflict: write-write'), { errorNum: 1200 });
 
   const FAIR_ROW = {
     job: { repo_id: REPO, concept_id: 'fc', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# fc' },
@@ -1368,9 +1378,7 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
     // A deterministic fault never committed the stamp — the lost-ack adopt
     // probe (#1551) must not run on this arm (a connection-class failure is
     // the lost-ack signature; a 403 is not).
-    const adoptProbes = mockDb.query.mock.calls
-      .map((c) => queryText(c[0]))
-      .filter((t) => t.includes('nonce ==') && t.includes('KEEP(m'));
+    const adoptProbes = mockDb.query.mock.calls.map((c) => queryText(c[0])).filter((t) => isAdoptProbe(t));
     expect(adoptProbes).toHaveLength(0);
   });
 
@@ -1399,11 +1407,11 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
       let adoptProbes = 0;
       mockDb.query.mockImplementation(async (q) => {
         const t = queryText(q);
-        if (t.includes('rag_drain_active') && t.includes('okf_repositories') && !t.includes('okf_concepts_meta')) {
+        if (isArmedGate(t)) {
           return { all: async () => [{ _key: 'armed-by-default' }] };
         }
         if (t.includes('COLLECT') && t.includes('UPDATE cand WITH')) throw connErr(); // committed, ack lost
-        if (t.includes('nonce ==') && t.includes('KEEP(m')) {
+        if (isAdoptProbe(t)) {
           adoptProbes += 1;
           return { all: async () => [row] }; // the stamp LANDED — adopt it
         }
@@ -1451,7 +1459,7 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
       let adoptProbes = 0;
       mockDb.query.mockImplementation(async (q) => {
         const t = queryText(q);
-        if (t.includes('rag_drain_active') && t.includes('okf_repositories') && !t.includes('okf_concepts_meta')) {
+        if (isArmedGate(t)) {
           return { all: async () => [{ _key: 'armed-by-default' }] };
         }
         if (t.includes('COLLECT') && t.includes('UPDATE cand WITH')) {
@@ -1459,7 +1467,7 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
           if (fused === 1) throw conflictErr(); // another worker won the head row
           throw connErr(); // the retry COMMITS, its ack is lost
         }
-        if (t.includes('nonce ==') && t.includes('KEEP(m')) {
+        if (isAdoptProbe(t)) {
           adoptProbes += 1;
           return { all: async () => [row] }; // the retry's stamp LANDED — adopt it
         }
@@ -1489,7 +1497,7 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
       mockDb.query.mockImplementation(async (q) => {
         const t = queryText(q);
         if (t.includes('COLLECT') && t.includes('UPDATE cand WITH')) throw connErr();
-        if (t.includes('nonce ==') && t.includes('KEEP(m')) return { all: async () => [] };
+        if (isAdoptProbe(t)) return { all: async () => [] };
         return { all: async () => results };
       });
       await expect(worker._processOneJob()).rejects.toThrow('socket hang up');
@@ -3010,7 +3018,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     let attempts = 0;
     mockDb.query.mockImplementation(async (q) => {
       const t = queryText(q);
-      if (t.includes('nonce ==') && t.includes('UPDATE m WITH MERGE')) {
+      if (isReleaseWrite(t)) {
         attempts += 1;
         if (attempts <= failures) throw makeErr();
         return { all: async () => [{ _key: 'released' }] };
@@ -3019,10 +3027,6 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     });
     return () => attempts;
   }
-
-  const conflictErr = () => Object.assign(new Error('conflict: write-write'), { errorNum: 1200 });
-  const connRefusedErr = () =>
-    Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8529'), { code: 'ECONNREFUSED' });
 
   test('a release that loses a 1200 write-conflict is RETRIED until it lands (#1545)', async () => {
     // The pre-#1545 release was single-shot: a conflict loser left the claim
@@ -3089,7 +3093,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     let legacyProbes = 0;
     mockDb.query.mockImplementation(async (q) => {
       const t = queryText(q);
-      if (t.includes('nonce ==') && t.includes('UPDATE m WITH MERGE')) {
+      if (isReleaseWrite(t)) {
         attempts += 1;
         if (attempts === 1) throw conflictErr(); // aborts — nothing landed
         return { all: async () => [] }; // the retry's CAS matches nothing
@@ -3121,7 +3125,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     let attempts = 0;
     mockDb.query.mockImplementation(async (q) => {
       const t = queryText(q);
-      if (t.includes('nonce ==') && t.includes('UPDATE m WITH MERGE')) {
+      if (isReleaseWrite(t)) {
         attempts += 1;
         if (attempts === 1) throw connRefusedErr(); // the write lands, the ack is lost
         return { all: async () => [] }; // the retry's CAS matches nothing

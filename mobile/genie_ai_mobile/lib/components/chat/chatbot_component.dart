@@ -716,8 +716,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       setState(() {
         _quickHelpLayout = layout;
         // The id is the button's IDENTITY. Two cards sharing one is a
-        // configuration error: the FIRST wins and the duplicate never
-        // becomes a card — the same rule the web applies at its own load.
+        // configuration error the load gate refuses (#3383) — a
+        // gate-passing document never reaches the parse with one; the
+        // parse's first-wins dedupe is the defensive copy for the
+        // hand-built shapes, on both platforms.
         _quickHelpButtons = buttons;
         // The locale these titles were resolved under — the drift marker
         // didChangeDependencies reloads on.

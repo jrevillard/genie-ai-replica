@@ -29,6 +29,7 @@ void main() {
   setUpAll(() async {
     configBytes = await chatbotConfigBytesWithButtons(const [
       {
+        'id': 'unrelated-card-id',
         'title': {'en': 'Unrelated Card'},
         'category': '2',
         'serviceLabels': ['Births'],
@@ -36,6 +37,7 @@ void main() {
     ]);
     configBytesWithLiveCard = await chatbotConfigBytesWithButtons(const [
       {
+        'id': 'births-card-id',
         'title': {'en': 'Births Card'},
         'category': '2',
         'serviceLabels': ['Births'],

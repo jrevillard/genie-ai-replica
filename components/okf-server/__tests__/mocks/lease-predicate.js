@@ -96,12 +96,15 @@ function skipQuoted(text, from) {
  * identifier. Inside a literal or a name, a character is text — not an
  * operator, a parenthesis, a clause keyword or a run of whitespace.
  *
- * Every scanner of this file reads this one scan instead of carrying its
- * own quote/regex state machine: the walkers resolve bracket depth over
+ * Every clause scanner of this file reads this one scan instead of carrying
+ * its own quote/regex state machine: the walkers resolve bracket depth over
  * the code spans, the readers match their keywords and fields at
  * code-span positions, and the rewriters rebuild the text with the code
  * spans rewritten and the other spans verbatim. The per-scanner depth
- * counters and accumulation stay with the consumers.
+ * counters and accumulation stay with the consumers. (The name and payload
+ * readers — canonicalLiteral, nameEndAt, scannedCollection,
+ * canonicalValue, payloadEntryValue — keep the direct skipQuoted walk they
+ * already share; they skip a literal WHOLE, not span by span.)
  *
  * @param {string} text the text to scan
  * @returns {Array<{type: string, start: number, end: number}>} the spans
@@ -197,20 +200,10 @@ function opensOwnScope(text, opener, from) {
  * @returns {boolean} true when a ternary operator stands at the top level
  */
 function statesTernary(text) {
-  let depth = 0;
-  let question = false;
-  for (const span of typedSpans(text)) {
-    if (span.type !== 'code') continue;
-    for (let i = span.start; i < span.end; i += 1) {
-      const ch = text[i];
-      if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-      else if (ch === ')' || ch === ']' || ch === '}') {
-        if (depth > 0) depth -= 1;
-      } else if (depth === 0 && ch === '?') question = true;
-      else if (depth === 0 && ch === ':' && question) return true;
-    }
-  }
-  return false;
+  // ONE machine answers both questions: the parts exist exactly when a
+  // ternary operator stands at the top level (a statement the server has
+  // validated never leaves the pairing unterminated).
+  return ternaryParts(text) !== null;
 }
 
 /**
@@ -263,11 +256,12 @@ function ternaryParts(text) {
  * `(x ? y : z) ? b : c` from `x ? y : z ? b : c`.
  *
  * @param {string} text the ternary expression
- * @returns {string} its canonical form
+ * @returns {string|null} its canonical form, or null when the text states
+ *   no ternary
  */
 function canonicalTernary(text) {
   const parts = ternaryParts(text);
-  if (!parts) return canonicalLiteral(text.trim());
+  if (!parts) return null;
   const [condition, truthy, falsy] = parts.map((part) => canonicalPredicate(part));
   // The shorthand spelling (`a ?: b`) states no true branch: it is kept.
   return truthy ? `${condition} ? ${truthy} : ${falsy}` : `${condition} ?: ${falsy}`;
@@ -307,12 +301,13 @@ function canonicalConjuncts(text) {
   for (const part of splitClauses(text, '&&')) {
     const body = groupBody(part);
     const term = body === null ? part : body;
-    if (statesTernary(term)) {
-      // A ternary is kept as ONE conjunct: the canonical form reads its
-      // operands through the boolean form (the parentheses that carry no
-      // meaning are dropped), but the condition and the branches are never
-      // reordered across the ternary.
-      conjuncts.push(`(${canonicalTernary(term)})`);
+    // A ternary is kept as ONE conjunct: the canonical form reads its
+    // operands through the boolean form (the parentheses that carry no
+    // meaning are dropped), but the condition and the branches are never
+    // reordered across the ternary.
+    const ternary = canonicalTernary(term);
+    if (ternary !== null) {
+      conjuncts.push(`(${ternary})`);
       continue;
     }
     if (body === null) {
@@ -902,6 +897,9 @@ function leaseClauses(text, field) {
 function namesField(clause, field) {
   const scopes = [];
   const inOwnScope = () => !scopes.some(Boolean);
+  // A field that names its own variable is QUALIFIED: its `.`-boundary rule
+  // differs from a bare (attribute-relative) name's. Fixed for the call.
+  const qualified = field.includes('.');
   for (const span of typedSpans(clause)) {
     if (span.type === 'backtick') {
       // A backtick-quoted identifier IS a name (a string literal is a
@@ -914,7 +912,6 @@ function namesField(clause, field) {
       continue;
     }
     if (span.type !== 'code') continue;
-    const qualified = field.includes('.');
     for (let i = span.start; i < span.end; i += 1) {
       const ch = clause[i];
       if (ch === '(' || ch === '[' || ch === '{') {

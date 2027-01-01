@@ -6702,6 +6702,17 @@ chart:parity:
     # and the allowlist's doc-repo mayDiffer row for VICTORIALOGS_URL went
     # stale with the same delivery. Re-measured on the chart:parity
     # render: 342 compared, 0 gaps.
+    # 342 → 342 (#3352): the gate walks the chart side too — every
+    # rendered env row (main AND init containers) with no Compose
+    # counterpart is a gap unless filed chartOnly. The twenty-six
+    # chart-only rows the first reverse pass found (the PORT wiring, the
+    # in-cluster addresses, the Secret-carried rows, the convergence
+    # Job's plumbing, plus five DEAD rows on their service — dataprep's
+    # GUARDRAIL_URL, VLLM_MAX_MODEL_LEN and GPU_NODE_HOST, okf-server's
+    # CHATQNA_ENFORCE_ABSTENTION and CHATQNA_SYSTEM_PROMPT — filed with
+    # the removal named as the remedy, tracked in #3355) all landed in
+    # the new category, so the compared count is unchanged. Re-measured
+    # on the chart:parity render: 342 compared, 0 gaps.
     - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=342
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
@@ -6716,6 +6727,12 @@ chart:parity:
     # branch used to name a knob for the operator to set, and a name the
     # chart no longer accepts turns the advice into a dead end.
     - python3 -m pytest scripts/ci/test_agent_knob_parity.py -q
+    # ... and so is the parity gate's own judging, both directions: the
+    # forward walk (every Compose row must exist on the chart) and the
+    # reverse walk (#3352 — every chart-rendered row must have a Compose
+    # counterpart or a filed chartOnly reason; the forward-only walk
+    # shipped a dead chart row green in !1856).
+    - python3 -m pytest scripts/ci/test_config_parity_check.py -q
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

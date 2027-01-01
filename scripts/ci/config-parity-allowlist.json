@@ -166,10 +166,7 @@
       "chart": "dataprep",
       "chartOnly": {
         "PORT": "the dataprep's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
-        "GPU_NODE_HOST": "dead on this service: dataprep never reads the name (the reader is the backend's own GPU-node row, which Compose sets and the gate judges); the chart's dataprep endpoint comes from VLLM_ENDPOINT, derived from the same GPU-node value — the row should be removed from the template",
-        "HF_TOKEN": "the gated-model token, carried by the vllm-api-key Secret the operator provides; Compose delivers the same token as HUGGINGFACEHUB_API_TOKEN",
-        "GUARDRAIL_URL": "dead row: the guardrail tier is not rendered by the chart and no reader of the name exists anywhere in the shipped source; the row should be removed from the template",
-        "VLLM_MAX_MODEL_LEN": "dead row: dataprep discovers the served window at runtime instead of reading the variable (Compose sets it only on the vllm containers), so the dataprep pod needs no such row; it should be removed from the template"
+        "HF_TOKEN": "the gated-model token, carried by the vllm-api-key Secret the operator provides; Compose delivers the same token as HUGGINGFACEHUB_API_TOKEN"
       },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
@@ -178,7 +175,6 @@
         "BACKEND_SERVICE_URL": "in-cluster Service DNS instead of the Compose service name",
         "DOCUMENT_REPOSITORY_URL": "in-cluster Service DNS instead of the Compose service name",
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
-        "GPU_NODE_HOST": "the chart names the GPU node it was configured with; Compose leaves it empty unless the remote-GPU topology is used",
         "HUGGINGFACEHUB_API_TOKEN": "aliased to the `vllm-api-key` Secret's `VLLM_API_KEY` key (the OPEA name for the same credential; HF_TOKEN sits beside it on the same Secret)",
         "KC_DATAPREP_CLIENT_SECRET": "carried by the kc-dataprep-client-secret Secret the operator provides",
         "KEYCLOAK_URL": "the service authenticates in-cluster; Compose reaches Keycloak through the public origin",
@@ -360,9 +356,7 @@
       "chartOnly": {
         "PORT": "the okf-server's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
         "DOCUMENT_REPOSITORY_URL": "in-cluster Service DNS instead of the code default Compose runs",
-        "OKF_RAGAS_SERVE_URL": "the agent-service runs URL the RAGAS suite serves against; Compose takes the same code default",
-        "CHATQNA_ENFORCE_ABSTENTION": "dead on this service: the legacy chat's abstention switch — okf-server never read it (agent-service's config.py reads the name, but neither surface sets it there — the code default applies); the row should be removed from the okf-server template",
-        "CHATQNA_SYSTEM_PROMPT": "dead on this service: the legacy chat's prompt override — okf-server never read it (agent-service's config.py reads the name, but neither surface sets it there — the code default applies); the row should be removed from the okf-server template"
+        "OKF_RAGAS_SERVE_URL": "the agent-service runs URL the RAGAS suite serves against; Compose takes the same code default"
       },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database — the same adaptation the backend, dataprep and retriever entries carry",

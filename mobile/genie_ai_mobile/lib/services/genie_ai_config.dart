@@ -240,18 +240,17 @@ class GenieAiConfig {
         );
       }
 
-      // The candidates, best first. The bundled copy is decoded outside
-      // the ladder: a decode failure there lands in the outer catch
-      // (defaults stay, as before).
-      final Map<String, dynamic> bundled =
-          json.decode(await rootBundle.loadString(bundledConfigAsset))
-              as Map<String, dynamic>;
+      // The candidates, best first: the served document, the stored
+      // copy, then the bundled asset — decoded ONLY when the ladder
+      // reaches it (a widget-test FakeAsync zone cannot answer the
+      // asset platform call, and a start that adopted a served document
+      // has no business paying the read anyway; Dart's `??` was lazy
+      // for the same reason).
       Map<String, dynamic>? adopted;
       var adoptedFromFetch = false;
       for (final Map<String, dynamic> candidate in <Map<String, dynamic>>[
         ?served,
         ?stored,
-        bundled,
       ]) {
         try {
           adopted = await _adopt(candidate);
@@ -261,6 +260,18 @@ class GenieAiConfig {
           debugPrint(
             '[CONFIG] A config candidate was rejected, '
             'trying the next tier: $e',
+          );
+        }
+      }
+      if (adopted == null) {
+        try {
+          adopted = await _adopt(
+            json.decode(await rootBundle.loadString(bundledConfigAsset))
+                as Map<String, dynamic>,
+          );
+        } catch (e) {
+          debugPrint(
+            '[CONFIG] The bundled copy is not adoptable either: $e',
           );
         }
       }

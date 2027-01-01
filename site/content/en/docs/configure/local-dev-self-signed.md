@@ -15,7 +15,7 @@ pins:
   - "docker-compose.yaml:1174: NODE_TLS_REJECT_UNAUTHORIZED=$"
   - "docker-compose.yaml:2442: NODE_TLS_REJECT_UNAUTHORIZED=$"
   - "env:1220: Default: 1 (strict, production)"
-  - "env:2260: NODE_TLS_REJECT_UNAUTHORIZED=0"
+  - "env:2259: NODE_TLS_REJECT_UNAUTHORIZED=0"
 ---
 
 When you point a local GENIE.AI stack at a hostname other than `localhost`

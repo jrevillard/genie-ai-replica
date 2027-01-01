@@ -192,11 +192,11 @@ ADMIN_TOKEN=...   # test user JWT
 
 # Trigger reset (wipes profile data, keeps account)
 curl -sk -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \
-  https://<NGINX_PUBLIC_DOMAIN>/api/me/reset-data
+  https://genieai.example.org/api/me/reset-data
 
 # Confirm profile is wiped
 curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" \
-  https://<NGINX_PUBLIC_DOMAIN>/api/me | jq .
+  https://genieai.example.org/api/me | jq .
 # Expect: most fields empty / null
 ```
 

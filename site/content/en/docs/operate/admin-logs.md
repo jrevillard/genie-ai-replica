@@ -265,7 +265,7 @@ on a fresh deployment:
 1. **VL is reachable from the backend container**
 
    ```bash
-   docker exec <stack>_backend wget -qO- "http://victorialogs:9428/health"
+   docker exec genieai_backend wget -qO- "http://victorialogs:9428/health"
    # → "OK"
    ```
 

@@ -303,7 +303,7 @@ docker service logs genieai_vllm-translation-guardrail --since 15m | grep -iE 'e
 
   ```bash
   # On the GPU node (10.0.0.110 in the reference deployment)
-  ssh govstack@<gpu-node> 'nvidia-smi --query-gpu=memory.used,memory.total --format=csv'
+  ssh govstack@gpu-node 'nvidia-smi --query-gpu=memory.used,memory.total --format=csv'
   # Expected: a single row showing MB used / MB total.
   # If "memory.used" is near "memory.total", one of the _GPU_UTIL budgets
   # (VLLM_GPU_UTILIZATION, VLLM_TRANSLATION_GPU_UTILIZATION) is too high.

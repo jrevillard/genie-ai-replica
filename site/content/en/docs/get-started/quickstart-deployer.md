@@ -204,7 +204,7 @@ docker compose ps --format json | jq -r '.[] | "\(.Service): \(.Health // "no he
 docker compose ps keycloak kong keycloak-config | grep -E "running|healthy"
 
 # 3. Tail logs for any service stuck in 'starting' longer than 90 s
-docker compose logs -f --tail=100 <service-name>
+docker compose logs -f --tail=100 backend
 ```
 
 ## Step 5 — Smoke test
@@ -256,10 +256,10 @@ Set in `.env` (or as a runtime override):
 
 ```bash
 ENABLE_OBSERVABILITY=1
-GRAFANA_ADMIN_PASSWORD=<strong-password>
+GRAFANA_ADMIN_PASSWORD=change-me-strong-password
 GRAFANA_ADMIN_USER=admin               # default — only override if you changed it
 KC_GRAFANA_CLIENT_ID=grafana           # default
-KC_GRAFANA_CLIENT_SECRET=<secret>
+KC_GRAFANA_CLIENT_SECRET=change-me-long-random-string
 VICTORIAMETRICS_RETENTION=30d          # default
 VICTORIALOGS_RETENTION=30d             # default
 VICTORIATRACES_RETENTION=30d           # default
@@ -305,9 +305,9 @@ node has no GPU containers and reaches the GPU node via HTTPS.
 Set on the **app node** in `.env`:
 
 ```bash
-GPU_NODE_HOST=<gpu-node-ip-or-hostname>     # e.g. gpu.example.com
+GPU_NODE_HOST=gpu.example.com     # e.g. gpu.example.com
 GPU_MODEL_REPLICAS=0                        # Docker Swarm: scale GPU containers (vllm, tei, tei_reranker) to 0 on the app node. Docker Compose: omit --profile gpu-models — the env var is ignored (gpu-models is profile-gated).
-VLLM_API_KEY=<api-key>                      # Authorization: Bearer on GPU node nginx
+VLLM_API_KEY=change-me-gpu-api-key                      # Authorization: Bearer on GPU node nginx
 MODEL_SSL_SKIP_VERIFY=1                      # ONLY if GPU node uses self-signed certs
 KEYCLOAK_SSL_SKIP_VERIFY=1                  # ONLY if Keycloak uses self-signed certs
 NODE_TLS_REJECT_UNAUTHORIZED=0              # ONLY if NGINX on this host uses self-signed

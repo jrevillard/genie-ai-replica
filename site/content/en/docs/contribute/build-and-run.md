@@ -929,7 +929,7 @@ DATAPREP_CONTEXTUAL_MAX_TOKENS=512   # default in `env`
 Verify the daemon is installed in the deployed image:
 
 ```bash
-docker exec <doc-repo> clamdscan --version
+docker exec doc-repo clamdscan --version
 ```
 
 If it returns `command not found`, `clamav-daemon` was dropped by

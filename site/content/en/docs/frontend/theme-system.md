@@ -156,7 +156,7 @@ The config file is **baked into the image at build time** — it is not loaded a
    ```
    Or for Swarm:
    ```bash
-   docker service update --image <registry>/<image>:<tag> genieai_frontend
+   docker service update --image registry.example.com/genie-ai-frontend:latest genieai_frontend
    ```
 
 > The rebuild is required because `public/config/*.json` is copied into the static-asset layer of the `nginx` image at `docker build` time. Restarting an old image with a new file on disk does nothing.

@@ -138,7 +138,7 @@ the fat pair resolves from plain PyPI):
 ```bash
 uv pip compile requirements-slim.in \
   --generate-hashes \
-  --python-version <FLOOR> \
+  --python-version 3.11 \
   --python-platform x86_64-manylinux_2_31 \
   --output-file requirements-slim.txt
 ```

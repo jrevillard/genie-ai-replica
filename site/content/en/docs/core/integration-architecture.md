@@ -1072,9 +1072,9 @@ services:
 **Service placement:** node labels control where services run.
 
 ```bash
-docker node update --label-add gpu=true <gpu-node>
-docker node update --label-add gateway=true <gateway-node>
-docker node update --label-add genieai=true <genieai-node>
+docker node update --label-add gpu=true gpu-node
+docker node update --label-add gateway=true gateway-node
+docker node update --label-add genieai=true genieai-node
 ```
 
 **Placement constraints** (`docker-compose.yaml`):
@@ -1098,9 +1098,9 @@ deploy:
 
 ```bash
 # From a container with access to the kong network:
-docker exec <kong-container> curl -s http://localhost:8001/routes | jq '.data[].paths[]'
+docker exec kong-container curl -s http://localhost:8001/routes | jq '.data[].paths[]'
 # or, from the host:
-docker exec <kong-container> curl -s http://localhost:8001/routes | jq '.data[].paths[]'
+docker exec kong-container curl -s http://localhost:8001/routes | jq '.data[].paths[]'
 ```
 
 Compare against `jq '.routes[].paths' api-gateway-solution/new-config/kong_config.json`.

@@ -151,7 +151,7 @@ kong_nginx_http_proxy_max_temp_file_size: '0'
 Verify that the value reached the gateway:
 
 ```bash
-docker exec <kong-container> grep -n 'proxy_buffer' /usr/local/kong/nginx-kong.conf
+docker exec kong-container grep -n 'proxy_buffer' /usr/local/kong/nginx-kong.conf
 # proxy_buffer_size 1m;
 # proxy_buffers 8 1m;
 # proxy_max_temp_file_size 0;
@@ -243,7 +243,7 @@ curl -sk -o /dev/null -w "links: %{size_download} bytes in %{time_total}s\n" \
   "https://<venue>/api/okf/repos/<repo_id>/links"
 
 # The gateway's spooling symptom (should be empty once the buffers are raised)
-docker logs <kong-container> --since 1h | grep -c "buffered to a temporary file"
+docker logs kong-container --since 1h | grep -c "buffered to a temporary file"
 ```
 
 For the topic-link pass, the assistant call count is in the job's progress

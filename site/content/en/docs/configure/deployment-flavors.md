@@ -67,7 +67,7 @@ After deploying a flavor change:
 
 ```bash
 # Web: confirm the brand string is in the rendered config
-curl -s https://<domain>/config/genie-ai-config.json | jq -r '.appTitle'
+curl -s https://genieai.example.org/config/genie-ai-config.json | jq -r '.appTitle'
 
 # Mobile: confirm the OIDC client id matches what Keycloak was configured for
 flutter run --flavor itu --dart-define=FLAVOR=itu

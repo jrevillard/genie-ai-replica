@@ -174,7 +174,7 @@ While you wait for the one-shots (typically 10–30 s; `keycloak-config`
 can take ~2 min the first time):
 
 ```bash
-docker compose logs -f <service>                    # live tail
+docker compose logs -f backend                    # live tail
 docker compose logs --tail=200 keycloak-config db-migrations   # one-shots
 ```
 
@@ -235,7 +235,7 @@ The host source tree is **not** bind-mounted at runtime — it is copied in at
 **build** time. Every code change therefore needs a rebuild:
 
 ```bash
-docker compose build <service>
+docker compose build backend
 ```
 
 Build context is `components/` (or `genie-ai-overlay/` for OPEA services);
@@ -246,21 +246,21 @@ slow (~1 min); subsequent builds are incremental thanks to BuildKit layer
 cache. To force a cold rebuild (e.g. after `package.json` changes):
 
 ```bash
-docker compose build <service> --no-cache
+docker compose build backend --no-cache
 ```
 
 ## Step 7 — Recreate the `<service>` container
 
 ```bash
-docker compose up -d <service>
+docker compose up -d backend
 ```
 
 Compose tears down the old container, starts a fresh one from the new image,
 and waits for the healthcheck. Watch it come up:
 
 ```bash
-docker compose ps <service>                    # should be "running (healthy)" within ~30s
-docker compose logs -f --tail=100 <service>    # exit with Ctrl-C
+docker compose ps backend                    # should be "running (healthy)" within ~30s
+docker compose logs -f --tail=100 backend    # exit with Ctrl-C
 ```
 
 ## Step 8 — Verify the change
@@ -270,9 +270,9 @@ How you verify depends on which service you touched:
 **Backend / API changes** — hit through NGINX (the host entry point):
 
 ```bash
-curl -sk https://localhost/<your-endpoint> | jq .
+curl -sk https://localhost/api/health | jq .
 # or, with auth:
-curl -sk https://localhost/<your-endpoint> -H "Authorization: Bearer $GENIE_TOKEN"
+curl -sk https://localhost/api/health -H "Authorization: Bearer $GENIE_TOKEN"
 ```
 
 Mint a realm token first if your route is gated (see [Reference →
@@ -312,7 +312,7 @@ them from the component directory:
 cd components/gov-chat-backend
 npm test                                             # full suite
 npx jest --testPathPatterns='__tests__/routes/'      # route handlers only
-npx jest __tests__/routes/<file>.test.js             # one file
+npx jest __tests__/routes/your-file.test.js             # one file
 cd ../..
 ```
 

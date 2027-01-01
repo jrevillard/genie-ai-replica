@@ -48,13 +48,13 @@ Two files are deliberately **outside** the mount and must not be hand-edited:
 2. **Restart only what caches.** A directory bind mount is live: the frontend nginx reads the mounted files from disk on every request, so a web-app change needs nothing beyond the browser reload below. Keycloak caches themes in memory, so it is the one container that must be restarted after a theme file change:
    ```bash
    # Swarm — Keycloak only
-   docker service update --force <stack>_keycloak
+   docker service update --force genieai_keycloak
    ```
    In Compose mode use `docker compose up -d --force-recreate keycloak` instead.
 
    A restart alone is **not enough for the stylesheets** — Keycloak also keeps a compressed copy of every theme resource and never invalidates it (see [Theme caching](#theme-caching-the-server-and-the-browser)). Clear the cache along with the restart:
    ```bash
-   docker exec <keycloak-container> sh -c 'rm -rf /opt/keycloak/data/tmp/kc-gzip-cache/*'
+   docker exec keycloak-container sh -c 'rm -rf /opt/keycloak/data/tmp/kc-gzip-cache/*'
    ```
    In Compose mode, `docker compose up -d --force-recreate keycloak` replaces the container and drops that directory with it — no extra step.
 3. **Reload the browser.** The first time you do this after upgrading from an older deployment, do a **hard reload** (Ctrl+Shift+R, or Cmd+Shift+R). Browsers that visited the site before the upgrade may still hold a one-year immutable copy of these paths from the previous cache headers, and a normal reload will happily reuse it. After that first hard reload, `/config/` and `/runtime/config.js` are served `Cache-Control: no-cache, must-revalidate`, so ordinary reloads are enough.

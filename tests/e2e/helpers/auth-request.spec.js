@@ -291,6 +291,25 @@ test.describe('the edge upstream-reset retry (auth.request)', () => {
     expect(hits).toBe(1);
   });
 
+  test('the opt-in POST honours the same bound — the LAST reset is rethrown verbatim', async () => {
+    // The bound is the shared engine's, but the opt-in arm could be
+    // re-derived without it: against a persistent reset the POST must
+    // stop at three attempts and carry the edge's own verdict out —
+    // the same exhaustion shape the GET arm pins above.
+    server = await script(RESET_503);
+    const error = await auth
+      .request('POST', urlOf(server), {
+        body: { reason: 'sweep' },
+        edgeResetRetry: true
+      })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.status).toBe(503);
+    expect(error.nonJsonBody).toBe(true);
+    expect(error.message).toContain('upstream connect error or disconnect/reset before headers');
+    expect(hits).toBe(3);
+  });
+
   test('a PUT on the edge reset is retried — RFC 7231 idempotent', async () => {
     // The admin surface's verb (realm-key rotation, the fixture converge):
     // a re-sent PUT lands in the same state, so the once-per-run reset

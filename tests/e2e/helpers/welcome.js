@@ -314,9 +314,26 @@ async function closeLoudly(ctx, failure) {
   // the wrap below keeps the ORIGINAL throw as its cause (the verdict's
   // identity, #1906) while the close failure's message rides along
   // verbatim — the caught error is not lost, it is inlined.
-  const suffix = ` — additionally, closing the session's context failed: ${closeFailure.message}`;
+  const closeMessage = closeFailure instanceof Error ? closeFailure.message : String(closeFailure);
+  const suffix = ` — additionally, closing the session's context failed: ${closeMessage}`;
   if (failure !== null && failure !== undefined && typeof failure === 'object') {
-    failure.message = `${failure.message}${suffix}`;
+    // The write is VERIFIED, not assumed: a frozen (or sealed, or
+    // getter-only-message) object refuses the assignment — silently in
+    // sloppy mode, with a TypeError under Playwright's strict-mode
+    // transform — and both refusals would steal or lose the verdict,
+    // the exact failure class #1906 fixes. The try rides the strict
+    // throw, the comparison rides the silent no-op (the suffix is never
+    // empty, so an unchanged message proves the write did not take).
+    const previous = failure.message;
+    let wrote = true;
+    try {
+      failure.message = `${previous}${suffix}`;
+    } catch {
+      wrote = false;
+    }
+    if (!wrote || failure.message === previous) {
+      throw new Error(`${String(previous)}${suffix}`, { cause: failure });
+    }
   } else {
     throw new Error(`${String(failure)}${suffix}`, { cause: failure });
   }

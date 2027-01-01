@@ -207,7 +207,11 @@ test('the compositing settle gate polls on the cadence its doc block claims (#19
   // fails nothing, and the cadence lives in Playwright's own poller), so
   // the option NAME is the contract, and the source read is the cheapest
   // independent guard (the documents.spec.js precedent): it fails when
-  // the key regresses and survives an identifier-only refactor.
+  // the key regresses and survives an identifier-only refactor. The
+  // accepted trade-off: hoisting the cadence into a named constant (a
+  // behavior-preserving change) also turns this red — the pin reads the
+  // literal because the literal IS the contract; update the pin with
+  // such a refactor, do not delete it.
   const source = fs.readFileSync(path.join(__dirname, 'welcome.js'), 'utf8');
   expect(source, 'the settle gate asks for the flat 250 ms cadence').toMatch(/intervals: \[250\]/);
   expect(source, 'the ignored singular key is gone').not.toMatch(/\binterval: 250\b/);
@@ -305,6 +309,28 @@ test.describe('the welcome session closes itself', () => {
     );
     expect(caught.message, 'the close failure is named').toContain('the context refused to close');
     expect(caught.cause, 'the original throw is kept as the cause').toBeNull();
+    expect(log.closes, 'the close was attempted').toBe(1);
+  });
+
+  test('a body that throws a FROZEN Error still gets the close failure joined (#1906)', async () => {
+    // The adornment's write is verified, not assumed: a frozen Error
+    // makes the in-place write a sloppy-mode silent no-op — the same
+    // swallow the wrap path exists to prevent, one trigger narrower.
+    // The wrap carries the verdict instead: the frozen error is the
+    // cause, its message and the close failure's are both on the wrap.
+    const { browser, log } = fakeBrowser({ closeFails: true });
+    const frozenError = Object.freeze(new Error('the body failed frozen'));
+
+    const caught = await rejection(
+      withWelcomeSession(browser, {}, async () => {
+        throw frozenError;
+      })
+    );
+
+    expect(caught, 'the frozen error cannot carry the suffix — the wrap does').not.toBe(frozenError);
+    expect(caught.message, 'the body failure is named').toContain('the body failed frozen');
+    expect(caught.message, 'the close failure is named').toContain('the context refused to close');
+    expect(caught.cause, 'the original error is kept as the cause').toBe(frozenError);
     expect(log.closes, 'the close was attempted').toBe(1);
   });
 });

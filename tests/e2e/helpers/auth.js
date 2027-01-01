@@ -78,7 +78,7 @@ function isRawEdgeReset(method, res, retryAllowed = false) {
  *   contentType, timeoutMs, edgeResetRetry) — `timeoutMs` overrides the
  *   30 s transport budget for a caller whose leg is legitimately slower
  *   (the venue profile's agent posture probe); expiry stays the failure.
- *   `edgeResetRetry: true` admits a NON-idempotent method into the
+ *   `edgeResetRetry: true` admits the POST (and only a POST) into the
  *   bounded edge-reset retry — a per-call opt-in for a POST whose effect
  *   converges (the sweep's retract, #1892; sanctioned in
  *   tests/e2e/CLAUDE.md's retry inventory, entry 4), never a widening of
@@ -176,8 +176,10 @@ function request(method, path, options = {}) {
   // (`edgeResetRetry: true`, #1892): a POST whose effect converges (the
   // sweep's retract — retracting an already-retracted file is a no-op)
   // may ask for the same bounded gate, and the tests/e2e/CLAUDE.md
-  // inventory owns the sanction.
-  const retryAllowed = options.edgeResetRetry === true;
+  // inventory owns the sanction. The opt-in is scoped to POST exactly:
+  // the convergence argument names the retract, and a PATCH or another
+  // stateful method may not ride the same flag.
+  const retryAllowed = options.edgeResetRetry === true && method === 'POST';
   if (!IDEMPOTENT_METHODS.includes(method) && !retryAllowed) {
     return attempt();
   }

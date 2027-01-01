@@ -568,11 +568,11 @@ const PINNED_REPO_PATH = new RegExp(String.raw`([A-Za-z0-9_./@+~%-]+)${QUERY}(${
 // A blob link to this project: its path follows the single-segment ref after
 // `/-/blob/`. Used for the anchorless shape (no line pin), whose only claim
 // is that the file exists — the pinned shapes above carry the pin checks.
-// The captured path carries the query string and any pin that follows it,
-// so the pin test below sees a pin written after a query string and leaves
-// the link to the pinned scans.
+// The capture is the bare path: the query string and any pin stay outside
+// it, and the loop below tests the WHOLE match for a pin, so a pin written
+// after a query string still leaves the link to the pinned scans.
 const ANCHORLESS_BLOB = new RegExp(
-  `${PROJECT_WEB_PATH}/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%#-]+${QUERY}(?:${LINE_PIN.source})?)`,
+  `${PROJECT_WEB_PATH}/-/blob/([^/\\s)\`"']+)\\/([A-Za-z0-9_./@+~%-]+)${QUERY}(?:${LINE_PIN.source})?`,
   'g'
 );
 // The paths the scoped SOURCE_PATH scan follows; it checks their existence
@@ -584,11 +584,12 @@ const SOURCE_PATH_FAMILY = new RegExp(String.raw`^${SOURCE_PATH_FAMILY_SRC}/`);
  * (#3236): the path it carries is another repository's copy — a fork, a
  * mirror — and must not be validated against this tree.  The scan follows
  * paths in prose too, so the test is whether the match sits inside a URL,
- * not whether the text is a link.  A URL names the project the same way
- * BLOB_LINK_PATH reads one: its text carries PROJECT_WEB_PATH — or the
+ * not whether the text is a link.  A URL names the project when its text
+ * carries the project's path (the way BLOB_LINK_PATH reads one) or the
  * project's legacy-instance path: the frozen copy is not this tree either,
  * and a stale pin there must be reported so the citation is repointed at
- * gitlab.com.
+ * gitlab.com.  Either origin must end at a path boundary — the same rule
+ * isWrongHost applies, `…/genie-ai-wiki` is another project.
  */
 function insideForeignUrl(text, at) {
   let start = at;
@@ -596,9 +597,17 @@ function insideForeignUrl(text, at) {
   let end = at;
   while (end < text.length && !/\s/.test(text[end])) end += 1;
   const run = text.slice(start, end);
-  const scheme = /[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(run);
+  const scheme = SCHEME_IN_RUN.exec(run);
   if (!scheme || scheme.index > at - start) return false;
-  return !run.includes(PROJECT_WEB_PATH) && !run.includes(`${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`);
+  return !runNamesOrigin(run, PROJECT_WEB_PATH) && !runNamesOrigin(run, LEGACY_ORIGIN);
+}
+
+/** True when an origin occurs in the run and ends at a path boundary. */
+function runNamesOrigin(run, origin) {
+  const at = run.indexOf(origin);
+  if (at === -1) return false;
+  const next = run[at + origin.length];
+  return next === undefined || '/?#'.includes(next);
 }
 
 const statCache = new Map();
@@ -737,13 +746,12 @@ function checkSourcePaths(file, lineNo, text) {
   // not an entry of the checkout (a local-only `.env*`) cannot be checked
   // against it.
   for (const m of text.matchAll(ANCHORLESS_BLOB)) {
-    // A bare-form path in prose carries the sentence's punctuation with it,
-    // and the capture carries GitLab's query string when the URL has one.
-    const path = m[2]
-      .split('#')[0]
-      .split('?')[0]
-      .replace(/[.,;:]+$/, '');
-    if (LINE_PIN.test(m[2])) continue;
+    // A link that carries a line pin — directly, or after GitLab's query
+    // string — is the pinned scans'; test the whole match, the capture is
+    // only the path.
+    if (LINE_PIN.test(m[0])) continue;
+    // A bare-form path in prose carries the sentence's punctuation with it.
+    const path = m[2].replace(/[.,;:]+$/, '');
     if (SOURCE_PATH_FAMILY.test(path)) continue;
     if (path.includes('...') || path.includes('node_modules')) continue;
     if (!ROOT_ENTRIES.has(path.split('/')[0])) continue;
@@ -763,10 +771,10 @@ function checkSourcePaths(file, lineNo, text) {
 // URL liveness.
 const LEGACY_PROJECT_HOST = 'opensource.unicc.org';
 const LEGACY_PROJECT_PATH = 'un/itu/genie-ai';
-const WRONG_HOST_PREFIXES = [
-  `http://${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`,
-  `https://${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`
-];
+// The project's origin on the frozen legacy instance, host and path as one
+// string: the wrong-host prefixes and the foreign-URL guard both read it.
+const LEGACY_ORIGIN = `${LEGACY_PROJECT_HOST}/${LEGACY_PROJECT_PATH}`;
+const WRONG_HOST_PREFIXES = [`http://${LEGACY_ORIGIN}`, `https://${LEGACY_ORIGIN}`];
 
 function isWrongHost(target) {
   const lower = target.toLowerCase();
@@ -781,6 +789,10 @@ function isWrongHost(target) {
 
 // The characters a URI scheme may contain after its first letter.
 const SCHEME_TAIL_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789+.-';
+// The same grammar as one pattern: it finds a scheme ANYWHERE in a run of
+// text — hasScheme reads only a target that STARTS with one, and a URL run
+// may be prefixed by markdown's `](` or an `href="`.
+const SCHEME_IN_RUN = new RegExp(`[A-Za-z][${SCHEME_TAIL_CHARS}]*://`);
 
 /** True when the target starts with a URI scheme (`https:`, `mailto:`, `tel:`). */
 function hasScheme(target) {

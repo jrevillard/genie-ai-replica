@@ -644,6 +644,14 @@ test('ignores a backend path in a Markdown link to another repository', () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test('ignores a backend path inside a sibling project whose URL merely contains the project path', () => {
+  const root = sourcePage(
+    'See https://gitlab.com/x/international-telecommunications-union/genie-ai-wiki/-/blob/main/components/gov-chat-backend/src/host/main.js#L9999.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
 test('ignores a backend-relative src path inside a foreign URL', () => {
   const root = sourcePage('At https://example.com/mirror/src/host/main.js#L9999.\n');
   const r = run(root, { repoRoot: root });

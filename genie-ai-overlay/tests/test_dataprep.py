@@ -5543,6 +5543,26 @@ class TestInitializeClient:
             dp._initialize_client()
             fake_db.create_database.assert_not_called()
 
+    def test_system_connection_does_not_verify_against_system(self, monkeypatch):
+        """The _system handle must not pass a truthy ``verify``.
+
+        python-arango >= 8 pings the connection's own database when ``verify``
+        is set — ``/_db/_system/_api/database/current`` — an endpoint a scoped
+        service user (dataprep) cannot read. The ping 401s and boot dies
+        before the real work; the very next line (``has_database``) exercises
+        the connection against the user-scoped database listing anyway, so a
+        dead server still surfaces. Found live: the #3155 lock regen moved the
+        image to python-arango 8.3.3 and the dataprep crash-looped on 401 at
+        boot against every scoped-user deployment.
+        """
+        monkeypatch.setenv("ARANGO_DB", "genie-ai")
+        dp = create_dataprep()
+        with self._mock_arango()[0]:
+            dp._initialize_client()
+        sys_db_call = dp.client.db.call_args_list[0]
+        assert sys_db_call.kwargs["name"] == "_system"
+        assert not sys_db_call.kwargs.get("verify")
+
 
 class TestResolveDoclingDevice:
     """DOCLING_DEVICE → docling AcceleratorDevice mapping (CUDA default, safe fallback)."""

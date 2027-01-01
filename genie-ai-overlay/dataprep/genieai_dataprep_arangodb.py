@@ -2832,11 +2832,16 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             import arango
 
             self.client = arango.ArangoClient(hosts=os.getenv("ARANGO_URL", "http://localhost:8529"))
+            # No ``verify`` here: python-arango >= 8 pings the connection's own
+            # database when verify is set — /_db/_system/_api/database/current —
+            # an endpoint a scoped service user (dataprep) cannot read, so the
+            # ping 401s and boot dies before any real work. The has_database()
+            # call below exercises the connection against the user-scoped
+            # database listing, so a dead server still surfaces immediately.
             sys_db = self.client.db(
                 name="_system",
                 username=os.getenv("ARANGO_USERNAME", os.getenv("ARANGO_USER", "root")),
                 password=os.getenv("ARANGO_PASSWORD", "test"),
-                verify=True,
             )
 
             if not sys_db.has_database(db_name):

@@ -376,7 +376,9 @@ describeRender('Empty-string group-var fallback gate — core rows (#3359)', () 
   // One combined render serves the table: the swept rows are independent
   // passthroughs (the composed/derived rows live in their own blocks
   // below), and renderCase memoizes by args — one renderer spawn instead
-  // of one per row.
+  // of one per row. The render runs in beforeAll, not in the describe
+  // body: jest still executes a skipped suite's body, and a machine
+  // without the renderer must SKIP these suites, not fail them.
   const coreRows = [
     ['translation_cache', 'TRANSLATION_CACHE', 'on'],
     ['email_port', 'EMAIL_PORT', '587'],
@@ -466,11 +468,14 @@ describeRender('Empty-string group-var fallback gate — core rows (#3359)', () 
     ['dataprep_contextual_max_tokens', 'DATAPREP_CONTEXTUAL_MAX_TOKENS', '512'],
     ['contextual_strategy', 'CONTEXTUAL_STRATEGY', 'per_chunk']
   ];
-  const emptiedRender = renderCase(
-    'nvidia',
-    'env',
-    coreRows.map(([key]) => `${key}=""`)
-  );
+  let emptiedRender;
+  beforeAll(() => {
+    emptiedRender = renderCase(
+      'nvidia',
+      'env',
+      coreRows.map(([key]) => `${key}=""`)
+    );
+  });
   test.each(coreRows)('%s="" renders %s=%s', (key, row, rendered) => {
     expect(variable(emptiedRender, row)).toBe(rendered);
   });
@@ -496,16 +501,16 @@ describeRender('Zero-valued and cleared group vars on the guard rows (#3359)', (
     ['kong_tracing_sampling_rate', 'KONG_TRACING_SAMPLING_RATE', '1.0'],
     ['retriever_route_head_margin', 'RETRIEVER_ROUTE_HEAD_MARGIN', '0.01']
   ];
-  const zeroRender = renderCase(
-    'nvidia',
-    'env',
-    GUARD_ROWS.map(([key]) => `${key}=0`).concat('enable_observability=1')
-  );
-  const clearedRender = renderCase(
-    'nvidia',
-    'env',
-    GUARD_ROWS.map(([key]) => `${key}=null`).concat('enable_observability=1')
-  );
+  let zeroRender;
+  let clearedRender;
+  beforeAll(() => {
+    zeroRender = renderCase('nvidia', 'env', GUARD_ROWS.map(([key]) => `${key}=0`).concat('enable_observability=1'));
+    clearedRender = renderCase(
+      'nvidia',
+      'env',
+      GUARD_ROWS.map(([key]) => `${key}=null`).concat('enable_observability=1')
+    );
+  });
   test.each(GUARD_ROWS)('%s: an unquoted 0 stays 0, a cleared var falls back to %s', (key, row, rendered) => {
     expect(variable(zeroRender, row)).toBe('0');
     expect(variable(clearedRender, row)).toBe(rendered);
@@ -647,11 +652,14 @@ describeRender('Documented-empty rows keep an explicitly empty value (#3359)', (
     ['contextual_label_raw', 'CONTEXTUAL_LABEL_RAW'],
     ['genie_ai_opea_image_tag_suffix', 'GENIE_AI_OPEA_IMAGE_TAG_SUFFIX']
   ];
-  const clearedRender = renderCase(
-    'nvidia',
-    'env',
-    emptyRows.map(([key]) => `${key}=""`)
-  );
+  let clearedRender;
+  beforeAll(() => {
+    clearedRender = renderCase(
+      'nvidia',
+      'env',
+      emptyRows.map(([key]) => `${key}=""`)
+    );
+  });
   test.each(emptyRows)('%s="" renders %s empty', (key, row) => {
     expect(variable(clearedRender, row)).toBe('');
   });

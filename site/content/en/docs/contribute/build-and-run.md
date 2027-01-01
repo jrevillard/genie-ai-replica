@@ -889,7 +889,7 @@ lsof -i :3000
 sudo lsof -i :3000            # If lsof returns no PID, the port may be
                               # held by a system process — try sudo or
                               # `fuser 3000/tcp`
-kill -9 "$(lsof -t -i :3000)"
+kill -9 $(lsof -t -i :3000)
 
 # macOS
 sudo lsof -i :3000

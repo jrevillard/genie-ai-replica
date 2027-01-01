@@ -732,7 +732,7 @@ sudo systemd-resolve --interface=eth0 --set-dns=10.0.0.100
 sudo systemd-resolve --interface=eth0 --set-domain=~acme.int
 ```
 
-Verify with `resolvectl status <iface>` or `systemd-resolve --status <iface>`.
+Verify with `resolvectl status eth0` or `systemd-resolve --status eth0` (your interface name may differ).
 
 **Option C — `nmcli` (NetworkManager-based Linux host):**
 

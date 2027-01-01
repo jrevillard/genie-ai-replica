@@ -1097,10 +1097,10 @@ deploy:
 **Verify the live Kong routes match the file** (useful after a deploy):
 
 ```bash
-# From a container with access to the kong network:
+# From the host (compose project checked out):
 docker compose exec kong curl -s http://localhost:8001/routes | jq '.data[].paths[]'
-# or, from the host:
-docker compose exec kong curl -s http://localhost:8001/routes | jq '.data[].paths[]'
+# or, on a Swarm venue (the task container idiom):
+docker exec "$(docker ps --filter name=genieai_kong -q | head -1)" curl -s http://localhost:8001/routes | jq '.data[].paths[]'
 ```
 
 Compare against `jq '.routes[].paths' api-gateway-solution/new-config/kong_config.json`.

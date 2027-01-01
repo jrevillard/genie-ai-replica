@@ -908,16 +908,16 @@ describe('ServiceCategoryService', () => {
     });
 
     it('initializes the service before the search (every sibling method does)', async () => {
-      // A fresh instance holds no store: without init the search
-      // dereferences a null catalogStore — a TypeError the caller would
-      // report as a server fault instead of a clear initialization.
+      // init() refuses a store-less instance with a clear error; a missing
+      // init would instead dereference the null store (a TypeError).
+      // Asserting the init error proves init ran before the store was
+      // touched — behavior, not a spy on the wiring.
       service.initialized = false;
-      const initSpy = jest.spyOn(service, 'init');
-      mockDb.query.mockResolvedValue(createMockCursor([{ categories: [], services: [] }]));
+      service.catalogStore = null;
 
-      await service.searchCategoriesAndServices('tax', 'en');
-
-      expect(initSpy).toHaveBeenCalled();
+      await expect(service.searchCategoriesAndServices('tax', 'en')).rejects.toThrow(
+        /catalog-store connector was not injected/
+      );
     });
   });
 

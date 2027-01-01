@@ -309,15 +309,10 @@ describe('DELETE /api/service-categories/:categoryId (AC16)', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ message: 'Category cat-1 deleted successfully' });
-    // No existence precheck here: the service's delete owns the 404
-    // verdict (the connector's remove classifies absence), so the route
-    // does not spend an extra database round trip on it.
     expect(serviceCategoryService.deleteCategory).toHaveBeenCalledWith('cat-1');
   });
 
   it('should return 404 when category not found', async () => {
-    // The typed absence verdict comes from the service (the same shape the
-    // services delete route exercises below), not from a route precheck.
     serviceCategoryService.deleteCategory.mockRejectedValue(new NotFoundError('Category nonexistent not found'));
 
     const response = await authDelete('/api/service-categories/nonexistent');

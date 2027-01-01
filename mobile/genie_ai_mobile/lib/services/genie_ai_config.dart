@@ -205,7 +205,8 @@ class GenieAiConfig {
 
   /// Loads the configuration, by tier: the deployment's served file
   /// first, the last adopted served document (#3374) when the fetch
-  /// cannot answer, the bundled asset when nothing was ever persisted.
+  /// cannot answer, the bundled asset when neither of the above
+  /// answers (including a stored copy the ladder rejects).
   /// Call once at startup, before the first frame.
   ///
   /// The fetch decision reads the persisted tier FIRST (#3371's review

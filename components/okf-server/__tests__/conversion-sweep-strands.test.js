@@ -536,6 +536,83 @@ describe('the conversion strands', () => {
       expect(stamp).toContain('doc.conversion_liveness.at <= @staleBefore');
     });
 
+    it('#1795 — a ZIP import takes the shared conversion reservation (one owner of the slot)', async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh } = await withServer(faults);
+
+      const handle = fresh.beginZipRun('r1');
+      expect(fresh.live.has('r1')).toBe(true); // the reservation registry holds the import
+
+      fresh.endZipRun(handle);
+      expect(fresh.live.has('r1')).toBe(false); // and releases exactly it
+    });
+
+    it('#1795 — a second ZIP import on the same repo is refused CONVERSION_IN_FLIGHT', async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh } = await withServer(faults);
+
+      const first = fresh.beginZipRun('r1');
+      let caught;
+      try {
+        fresh.beginZipRun('r1');
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toMatchObject({ code: 'CONVERSION_IN_FLIGHT', status: 409 });
+
+      fresh.endZipRun(first);
+      const second = fresh.beginZipRun('r1'); // free again once the first closed
+      fresh.endZipRun(second);
+    });
+
+    it('#1795 — a CRAWL start is refused while a zip import runs, and the reverse', async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh } = await withServer(faults);
+
+      const zip = fresh.beginZipRun('r1');
+      let caught;
+      try {
+        fresh.reserveConversion('r1');
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toMatchObject({ code: 'CONVERSION_IN_FLIGHT', status: 409 });
+      fresh.endZipRun(zip);
+
+      const settle = fresh.reserveConversion('r1');
+      let caughtZip;
+      try {
+        fresh.beginZipRun('r1');
+      } catch (err) {
+        caughtZip = err;
+      }
+      expect(caughtZip).toMatchObject({ code: 'CONVERSION_IN_FLIGHT', status: 409 });
+      fresh.releaseConversion('r1', settle);
+    });
+
+    it('#1795 — a stale endZipRun cannot steal a LATER import on the same repo', async () => {
+      // The handle IS the release (the #2523 rule, carried into the
+      // reservation): a repeated release of the same handle is a no-op and
+      // must not delete the reservation a later import took.
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh } = await withServer(faults);
+
+      const first = fresh.beginZipRun('r1');
+      fresh.endZipRun(first);
+      const second = fresh.beginZipRun('r1');
+      fresh.endZipRun(first); // the first import's stray double release
+      expect(fresh.live.has('r1')).toBe(true); // the second import still holds it
+
+      fresh.endZipRun(second);
+      expect(fresh.live.has('r1')).toBe(false);
+    });
+
+    it('#1795 — a zip run without a repo cannot exist (the reservation names a repo)', async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh } = await withServer(faults);
+      expect(() => fresh.beginZipRun()).toThrow();
+    });
+
     it('#2482 — a ZIP import holds a lease too (it takes no reservation)', async () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
@@ -564,27 +641,30 @@ describe('the conversion strands', () => {
       expect(readRepo(mockDb, 'r1').conversion_liveness.instance).toContain(require('os').hostname());
     });
 
-    it('#2482 — a run that ends does NOT clear the lease a SIBLING run in this process still needs', async () => {
-      // The lease is the CONVERSION SLOT's, not a run's: the zip path takes
-      // no reservation and shares the slot with the crawl path (#2533).
-      // The crawl run's release must not strip the zip run's protection —
-      // a peer's sweep would then reap live work.
+    it('#2482/#1795 — a stale release cannot strip the lease the CURRENT holder re-stamped', async () => {
+      // The lease is the CONVERSION SLOT's: a run's release strips it only
+      // when no sibling still holds the slot. Two writers can no longer
+      // share the slot (issue #1795 — the zip import holds the ONE
+      // reservation), so the sibling case is the take-over: a later run's
+      // claim re-stamps the lease, and the EARLIER run's stale release must
+      // not clear the lease the current holder lives on.
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'running', started_at: 'T1' });
 
-      const settle = fresh.reserveConversion('r1');
-      const zip = fresh.beginZipRun('r1');
+      const first = fresh.reserveConversion('r1');
+      fresh.releaseConversion('r1', first);
+      const second = fresh.reserveConversion('r1'); // a later run took the slot
       await new Promise((resolve) => setImmediate(resolve));
       expect(readRepo(mockDb, 'r1').conversion_liveness).toBeDefined();
 
-      fresh.releaseConversion('r1', settle);
+      fresh.releaseConversion('r1', first); // the earlier run's stale release
       await new Promise((resolve) => setImmediate(resolve));
       expect(readRepo(mockDb, 'r1').conversion_liveness).toBeDefined();
       expect(readRepo(mockDb, 'r1').conversion_liveness.instance).toContain(require('os').hostname());
 
-      // The zip run ends too: the slot is idle, so the lease goes.
-      fresh.endZipRun(zip);
+      // The current holder's release ends the slot: the lease goes.
+      fresh.releaseConversion('r1', second);
       await new Promise((resolve) => setImmediate(resolve));
       expect(readRepo(mockDb, 'r1').conversion_liveness).toBeFalsy();
     });
@@ -623,45 +703,22 @@ describe('the conversion strands', () => {
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed'); // and ran when idle
     });
 
-    it('the whole-collection retry waits for an in-flight ZIP import (it takes no reservation)', async () => {
-      // The zip path is invisible to the reservation registry (#2523): the
-      // import endpoint gates only on the repository's existence and
-      // writability. The gate reads the zip registry too, or a wholesale
-      // re-run would flip a live import's record to failed mid-run.
+    it('the whole-collection retry waits for an in-flight ZIP import (it holds the reservation, #1795)', async () => {
+      // The zip import holds the ONE shared conversion reservation (issue
+      // #1795), so the sweep's idle gate sees it through the SAME registry
+      // every other writer uses — a wholesale re-run never flips a live
+      // import's record to failed mid-run.
       const faults = { close: 0, wholesale: 1 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
 
       await fresh.sweepInterruptedOnce(); // fails
 
-      const handle = fresh.beginZipRun();
+      const handle = fresh.beginZipRun('r1');
       await fresh.sweepInterruptedOnce();
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued'); // the retry waited
 
       fresh.endZipRun(handle);
-      await fresh.sweepInterruptedOnce();
-      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed'); // and ran when idle
-    });
-
-    it('the gate holds until the LAST concurrent zip import on a repo closes (one handle each)', async () => {
-      // Nothing refuses a second zip import on a repository while one runs:
-      // a per-repository counter would drop the entry at the FIRST import's
-      // close and the gate would go blind on the second while it still runs.
-      // Each import holds its OWN handle, and the release removes exactly
-      // that one.
-      const faults = { close: 0, wholesale: 1 };
-      const { fresh, mockDb } = await withServer(faults);
-      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
-
-      await fresh.sweepInterruptedOnce(); // fails
-
-      const first = fresh.beginZipRun();
-      const second = fresh.beginZipRun(); // a second concurrent import on the same repo
-      fresh.endZipRun(first); // the first import closes
-      await fresh.sweepInterruptedOnce();
-      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued'); // the second still runs
-
-      fresh.endZipRun(second); // the second import closes
       await fresh.sweepInterruptedOnce();
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed'); // and ran when idle
     });

@@ -752,12 +752,15 @@ function createIngestService(deps) {
   async function ingestRepoConcepts(repo_id, input, actor) {
     return withSpan('okf.ingest.repo', async (span) => {
       span.setAttribute('okf.repo_id', repo_id);
-      // The sweep's idle gate must see a live zip import: the zip path takes
-      // no conversion reservation (#2523). The entry is ref-counted and is
-      // released exactly once per import: by the record's own close
-      // (including an async-curation close on the background tail), or by
-      // this catch when the import died before its close. A release without
-      // a matching begin would steal ANOTHER import's entry.
+      // The zip import holds the ONE shared conversion reservation (issue
+      // #1795) — the crawl and documents flushes inside this service pass no
+      // `zip` and take none. The claim throws 409 CONVERSION_IN_FLIGHT when
+      // a crawl/documents/zip run already owns the repository, before any
+      // work begins. The entry is released exactly once per import: by the
+      // record's own close (including an async-curation close on the
+      // background tail), or by this catch when the import died before its
+      // close. The handle IS the release — a release without a matching
+      // begin cannot steal ANOTHER import's entry.
       const zipRun = input && input.zip ? crawlHelpers.beginZipRun(repo_id) : null;
       try {
         return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span, zipRun);
@@ -1122,7 +1125,20 @@ function createIngestService(deps) {
     // zip at Pending and bricked the publish. The bundle doc itself is stored
     // BEFORE the concepts are parsed (see the ORDERING note above) — only this
     // status flip waits for the enqueue tally.
-    if (summary.enqueued === 0 && summary.bundle_file_id) {
+    //
+    // THE FAILED SHAPE IS EXCLUDED (issue #1732, the product call): `enqueued
+    // === 0` also holds when EVERY concept FAILED, and stamping the bundle
+    // 'Ingested' then lies — nothing was ever ingested, the admin sees an
+    // ingested bundle whose Ingestion Log holds only errors. A wholly failed
+    // import leaves the bundle 'Pending' with its error rows; the mint's
+    // stale-Pending reconcile (version-service) then handles it honestly at
+    // publish time — no in-flight import, so the Pending marker IS stale and
+    // the reconcile flips it. The empty-corpus publish outcome is the
+    // reconcile's own stale-marker contract; what changes is the badge, which
+    // now stops reporting a failed import as ingested. The failed run is
+    // visible where it happened: summary.success=false, the failed conversion
+    // record, and last_ingest_summary's error rows.
+    if (summary.enqueued === 0 && summary.enqueue_errors.length === 0 && summary.bundle_file_id) {
       try {
         await docRepoClient.patchFileStatus(
           summary.bundle_file_id,

@@ -255,34 +255,10 @@ function createCrawlConversionService(deps) {
     config
   } = deps;
 
-  // The zip imports in flight in THIS process (#2523): the zip path takes no
-  // conversion reservation, so the sweep's idle gate - which reads the
-  // reservation registry - cannot see it. ONE HANDLE PER IMPORT: the handle
-  // IS the release, so a repeated release is a no-op and a release without a
-  // matching begin cannot steal another import's entry.
-  const zipRuns = new Set();
-  function beginZipRun(repoId) {
-    const handle = { repo_id: repoId || null };
-    zipRuns.add(handle);
-    stampConversionLease(handle.repo_id);
-    ensureLeaseHeartbeat();
-    return handle;
-  }
-  function endZipRun(handle) {
-    if (!handle) return;
-    zipRuns.delete(handle);
-    releaseConversionLease(handle.repo_id);
-    stopLeaseHeartbeatIfIdle();
-  }
-
-  /** The repositories this process is converting: the reservation registry
-   * (the crawl and documents paths) plus the zip imports. */
+  // The repositories this process is converting (the reservation registry —
+  // the crawl, documents and zip paths all hold the ONE reservation).
   function leasedRepoIds() {
-    const ids = new Set(heldRuns());
-    for (const handle of zipRuns) {
-      if (handle && handle.repo_id) ids.add(handle.repo_id);
-    }
-    return [...ids];
+    return heldRuns();
   }
   assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
   assertPort(stream, 'crawl-source-stream', STREAM_PORT_MEMBERS);
@@ -408,6 +384,31 @@ function createCrawlConversionService(deps) {
     stopLeaseHeartbeatIfIdle();
   };
 
+  // ── the zip import's slot ownership (issue #1795) ───────────────────────
+  //
+  // The zip import holds the SAME shared conversion reservation the crawl
+  // and documents paths take (#1684): one owner of the record at a time in
+  // this process — a concurrent crawl/documents/zip start on the repository
+  // is refused 409 CONVERSION_IN_FLIGHT, and no writer's progress record can
+  // be overwritten by another's. The claim's end is the lease's end (the
+  // wrapped pair stamps and releases the #2482 lease), so the sweep's idle
+  // gate and the read-path heal see a live zip import through the SAME
+  // registry every other writer uses — the #2523 side registry (zipRuns) is
+  // gone with the model that needed it. The handle IS the release: a
+  // repeated release is a no-op, and a release without a matching begin
+  // cannot steal another import's entry (the settle rides the handle).
+  function beginZipRun(repoId) {
+    if (!repoId) {
+      throw new Error('beginZipRun requires a repo_id — the reservation names a repository');
+    }
+    const settle = reserveConversion(repoId);
+    return { repo_id: repoId, settle };
+  }
+  function endZipRun(handle) {
+    if (!handle) return;
+    releaseConversion(handle.repo_id, handle.settle);
+  }
+
   // ── the durable arm registry (#2525) ────────────────────────────────────
   //
   // The strands THIS process armed - a run whose terminal record could not
@@ -418,7 +419,7 @@ function createCrawlConversionService(deps) {
   const armedStrands = new Map();
 
   /** The identity of an armed strand: the repository AND the run that owns
-   * it (two runs can share one slot - the zip path takes no reservation). */
+   * it (the record's started_at names the run that owns the slot). */
   function armKey(repoId, startedAt) {
     return `${repoId}:${startedAt}`;
   }
@@ -598,10 +599,9 @@ function createCrawlConversionService(deps) {
     if (resweepTimer) return;
     resweepTimer = setTimeout(() => {
       resweepTimer = null;
-      // The idle gate: reservations (crawl/documents) plus zip imports,
-      // which take no reservation (#2523) - so it counts the zip registry
-      // itself, not just the repositories a zip handle names.
-      if (heldRuns().length > 0 || zipRuns.size > 0) {
+      // The idle gate: the reservation registry — the crawl, documents and
+      // zip paths all hold the ONE reservation (issue #1795).
+      if (heldRuns().length > 0) {
         scheduleStrandResweep(); // the gate DEFERS, it never consumes the re-sweep
         return;
       }
@@ -628,7 +628,7 @@ function createCrawlConversionService(deps) {
   async function sweepInterruptedOnce() {
     await closeArmedStrands();
     if (!claimSweep()) return;
-    if (heldRuns().length > 0 || zipRuns.size > 0) {
+    if (heldRuns().length > 0) {
       releaseSweep(); // nothing swept - the next start still gets its try
       return;
     }
@@ -1163,8 +1163,9 @@ function createCrawlConversionService(deps) {
     // The read-path self-heal (#2554): the repository read path closes the
     // conversion records whose holder is gone, on the read that finds them.
     healStrandedConversions,
-    // The zip path's in-flight registry (#2523): the import endpoint takes no
-    // reservation, so the sweep's idle gate needs these to see a live import.
+    // The zip import's slot ownership (issue #1795): the import holds the
+    // ONE shared conversion reservation, through the same wrapped pair the
+    // crawl and documents paths use.
     beginZipRun,
     endZipRun,
     // The durable terminal close (#2524) and its arm (#2525): the documents

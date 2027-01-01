@@ -21,6 +21,12 @@ const DEFAULT_MAX_CRAWL_SOURCE_MB = 10240;
 
 function createConversionRuntime({ env, logger }) {
   const live = new Map();
+  // The release's handle-scope (#1795): the registry stores the PROMISE
+  // (its values are drained by the suite harnesses), and this side map
+  // pairs each settle with the promise it resolved, so a repeated release
+  // of a STALE handle cannot delete the entry a LATER run took on the same
+  // repository. WeakMap: the settle is the identity, the pair dies with it.
+  const settlePromises = new WeakMap();
   const waiting = [];
   let running = 0;
   let swept = false;
@@ -46,12 +52,18 @@ function createConversionRuntime({ env, logger }) {
       settle = resolve;
     });
     live.set(repoId, inFlight);
+    settlePromises.set(settle, inFlight);
     return settle;
   }
 
   function releaseConversion(repoId, settle) {
     settle();
-    live.delete(repoId);
+    // HANDLE-SCOPED (issue #1795): the entry is removed only while it is
+    // still THIS settle's — a repeated release of a stale handle is a no-op
+    // and must never delete the reservation a LATER run took on the same
+    // repository (the handle IS the release, #2523's rule, now carried by
+    // the registry itself).
+    if (live.get(repoId) === settlePromises.get(settle)) live.delete(repoId);
   }
 
   function maxSourceBytesFromEnv() {

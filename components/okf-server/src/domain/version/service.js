@@ -36,6 +36,11 @@ const { assertPort } = require('../port-check');
 
 const { PORT_MEMBERS } = require('../../ports/version-store');
 
+// The ONE conversion-record terminal vocabulary (the failed-record
+// vocabulary and TERMINAL_STATES live in the crawl-conversion domain — the
+// writers and this reader cannot drift on what "closed" means).
+const { TERMINAL_STATES } = require('../crawl-conversion/service');
+
 const TRIGGERS = ['manual', 'publish', 'crawl'];
 
 class VersionError extends Error {
@@ -74,12 +79,17 @@ const ledgerTrunc = (v) => (typeof v === 'string' && v.length > LEDGER_TEXT_CAP 
 /**
  * @param {{store: object, logger: object, withSpan: Function, audit: object,
  *   conceptMeta: object, backingFiles: object, recordOp: Function,
- *   nowIso: Function, fingerprintOf: Function}} deps — fingerprintOf is the
+ *   nowIso: Function, fingerprintOf: Function,
+ *   runLease: object}} deps — fingerprintOf is the
  *   fp:2 hasher (the shim's pure static, node:crypto); nowIso the luxon UTC
- *   ISO clock; recordOp the per-process metrics counter.
+ *   ISO clock; recordOp the per-process metrics counter; runLease the
+ *   shared lease vocabulary (a HOST module — injected, the domain may not
+ *   import it, #2482), read here for the conversion lease's freshness
+ *   window (the mint's in-flight signal, issue #1731).
  */
 function createVersionService(deps) {
-  const { store, logger, withSpan, audit, conceptMeta, backingFiles, recordOp, nowIso, fingerprintOf } = deps;
+  const { store, logger, withSpan, audit, conceptMeta, backingFiles, recordOp, nowIso, fingerprintOf, runLease } =
+    deps;
   assertPort(store, 'version-store', PORT_MEMBERS);
 
   /** The fingerprint of the concepts as they stand RIGHT NOW (live meta rows). */
@@ -203,48 +213,63 @@ function createVersionService(deps) {
       // Delegated to backingFileService.markIngested — the same flip the settle
       // path uses (same condition, same endpoint, non-fatal); one definition.
       //
-      // A ZIP IMPORT IN FLIGHT is not that: the import stores its bundle zip
-      // before it parses the concepts (issue #1709), so a Pending bundle can
-      // belong to a running import. Reconciling it would report a drain that
-      // never happened — the zip's conversion record ('adding' → 'done'/'failed')
-      // is the in-flight signal, and it is written by the same import that
-      // stores the bundle. The record is SHARED with the crawl conversion, so
-      // `status === 'adding'` alone is not enough: the crawl's own 'adding'
-      // windows (flush, curating) must not read as a zip import. `concepts_total`
-      // is the discriminator — only the zip import pairs it with status
-      // 'adding' (the producer writes it standalone at 'classifying'), and the
-      // crawl's start patch clears it, so a repo zip-imported ONCE does not
-      // carry the marker into a later crawl through the record's MERGE.
+      // A LIVE IMPORT is not that: the import stores its bundle zip before it
+      // parses the concepts (issue #1709), so a Pending bundle can belong to a
+      // running import. Reconciling it would report a drain that never
+      // happened.
       //
-      // The skip is AGE-BOUNDED on the record's started_at: nothing clears a
-      // record whose import CRASHED mid-run (no reaper for the conversion
-      // doc), and an 'adding' marker frozen forever would permanently disable
-      // this reconcile — the self-heal would be dead for that repo. An import
-      // runs minutes; anything still 'adding' after a day is a crashed run,
-      // and its Pending bundle (if any) is exactly the stale marker the
-      // reconcile exists for. No / unparsable started_at = no proof of a live
-      // run = reconcile runs. The bound is TWO-SIDED (absolute distance): a
-      // stamp far in the FUTURE (clock skew, a bogus writer) proves no more
-      // than a stale one, so it is treated as unproven; a small forward skew
-      // stays inside the window and reads as a live run.
-      const ZIP_IMPORT_IN_FLIGHT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-      const startedAtMs = repo.conversion ? Date.parse(repo.conversion.started_at) : NaN;
-      const zipImportInFlight = !!(
-        repo.conversion &&
-        repo.conversion.status === 'adding' &&
-        repo.conversion.concepts_total != null &&
-        !Number.isNaN(startedAtMs) &&
-        Math.abs(Date.parse(nowIso()) - startedAtMs) < ZIP_IMPORT_IN_FLIGHT_MAX_AGE_MS
-      );
-      if (!zipImportInFlight && (await store.hasPendingBundles(repo_id)).length > 0) {
-        try {
-          const res = await backingFiles.markIngested(repo_id);
-          logger.info('Stale Pending bundle zip(s) reconciled to Ingested at mint', {
-            repo_id,
-            count: res.marked.length
-          });
-        } catch (err) {
-          logger.warn('Stale Pending bundle reconcile failed (non-fatal)', { repo_id, error: err.message });
+      // THE IN-FLIGHT SIGNAL IS THE CONVERSION LEASE (issue #1731). The
+      // conversion record is MERGE-patched by THREE writers (the crawl, the
+      // documents import, the zip import), so no field-presence heuristic can
+      // name the live one — a concurrent crawl's start patch erases the zip's
+      // `concepts_total` marker while a dead record keeps a marker alive
+      // through the MERGE, and every heuristic wins for one overlap and loses
+      // the other. The lease (`conversion_liveness`, #2482) is stamped by
+      // EVERY writer — the zip path included, which now holds the shared
+      // conversion reservation — and renewed by a heartbeat, so "a live run"
+      // is ONE predicate: the record is non-terminal AND its lease names a
+      // holder whose stamp is inside the shared freshness window. The bound
+      // is TWO-SIDED (absolute distance): a stamp far in the FUTURE (clock
+      // skew, a bogus writer) proves no more than a stale one. The mint holds
+      // no conversion lease of its own, so an OWN-instance stamp is as live
+      // as a foreign one — it names a run in this process.
+      //
+      // The decision is read from a FRESH record fetched AFTER the Pending
+      // probe — the snapshot at the top of this run predates the probe, so a
+      // run that starts inside that window would be invisible to it (issue
+      // #1731, defect 2). Deferral trade-off: the lease cannot tell WHICH
+      // writer holds it, so any live conversion on the repository defers the
+      // reconcile — a bundle left Pending by an EARLIER import flips at the
+      // next mint after the live conversion closes (a conversion runs
+      // minutes; the deferral is bounded), while flipping a LIVE import's
+      // bundle — the defect the signal exists to prevent — is not
+      // recoverable. A record with no lease, a terminal record, and a
+      // non-terminal record whose holder stopped renewing are all NOT live:
+      // the strand sweep closes the crashed holder's record separately.
+      if ((await store.hasPendingBundles(repo_id)).length > 0) {
+        const freshRepo = await store.fetchRepoDoc(repo_id);
+        const record = freshRepo && freshRepo.conversion;
+        const lease = freshRepo && freshRepo.conversion_liveness;
+        const leaseAtMs = lease ? Date.parse(lease.at) : NaN;
+        const recordLive = !!(
+          record &&
+          record.status != null &&
+          !TERMINAL_STATES.includes(record.status) &&
+          lease &&
+          lease.instance &&
+          Number.isFinite(leaseAtMs) &&
+          Math.abs(Date.parse(nowIso()) - leaseAtMs) < runLease.leaseFreshMs()
+        );
+        if (!recordLive) {
+          try {
+            const res = await backingFiles.markIngested(repo_id);
+            logger.info('Stale Pending bundle zip(s) reconciled to Ingested at mint', {
+              repo_id,
+              count: res.marked.length
+            });
+          } catch (err) {
+            logger.warn('Stale Pending bundle reconcile failed (non-fatal)', { repo_id, error: err.message });
+          }
         }
       }
 

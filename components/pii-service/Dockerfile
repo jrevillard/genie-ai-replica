@@ -34,7 +34,7 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
     CACHE_BUST=$CACHE_BUST apt-get upgrade -y --with-new-pkgs --fix-missing -o Acquire::Retries=5 && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-COPY app.py .
+COPY app.py supervisor.py ./
 
 USER piiuser
 EXPOSE 8000
@@ -82,4 +82,10 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
 # AC7 (config-validator) pins this default against compose and env.j2 — a change
 # here that is not mirrored in both surfaces fails the pipeline, which is how the
 # original 2-vs-4 drift was caught.
-CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port 8000 --workers ${PII_WEB_CONCURRENCY:-4}"]
+#
+# The entrypoint is supervisor.py, not the bare `uvicorn` CLI: same CLI surface,
+# but `Multiprocess.keep_subprocess_alive` is wrapped so each `Child process
+# [N] died` line (which uvicorn emits for ANY child exit) is followed by a
+# structured attribution line — exit code / signal, kernel-OOM delta, elapsed
+# time — plus the container memory limit at startup (#1728).
+CMD ["sh", "-c", "python supervisor.py app:app --host 0.0.0.0 --port 8000 --workers ${PII_WEB_CONCURRENCY:-4}"]

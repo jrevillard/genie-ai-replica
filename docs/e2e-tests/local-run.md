@@ -19,7 +19,7 @@ moved (#1823, [suite-map.md](suite-map.md)).
 ## The command
 
 ```bash
-BASE_URL=https://<your-venue-host>:4443 tests/e2e/run/run-local-e2e.sh
+BASE_URL=https://genieai-forge.local:4443 tests/e2e/run/run-local-e2e.sh
 ```
 
 One command, from the repository root. It:
@@ -269,8 +269,9 @@ path holds whatever ran last):
 
 ```bash
 ls reports/playwright-report-run-*.json
-node tests/e2e/run/file-failure-issues.js --report reports/playwright-report-run-<stamp>.json \
-  --venue https://<your-venue-host>:4443
+node tests/e2e/run/file-failure-issues.js \
+  --report "$(ls -t reports/playwright-report-run-*.json | head -1)" \
+  --venue https://genieai-forge.local:4443
 ```
 
 `--venue` is the address the FAILED RUN pointed at — the venue-alive
@@ -291,7 +292,7 @@ exactly the same report as a defect of the product:
 
   ```bash
   kubectl get events -A --field-selector reason=NodeReady --sort-by=.lastTimestamp
-  kubectl -n <venue-namespace> get events --sort-by=.lastTimestamp | tail
+  kubectl -n genieai get events --sort-by=.lastTimestamp | tail
   ```
 
 - a **stale venue build** (#1844/#1845, #1895, #1896): every deployment
@@ -308,7 +309,7 @@ behind it — it is current). A venue behind cannot serve the handles the
 checkout declares — the remedy is a venue refresh, not a code change:
 
 ```bash
-kubectl -n <venue-namespace> rollout restart deploy/<frontend-deployment>
+kubectl -n genieai rollout restart deploy/genieai-genieai-umbrella-frontend
 ```
 
 then re-run the red specs before believing anything.

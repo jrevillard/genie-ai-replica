@@ -358,19 +358,6 @@ RUN useradd -ms /bin/bash user && \
     # deps_builder stage, which has no /app/comps.
     RUN python -c "import comps.dataprep.src.utils; import comps.dataprep.src.integrations.arangodb; print('boot-surface ok')"
 
-# The OS packages are refreshed by a separate, bustable layer: the monthly
-# rebuild passes --build-arg CACHE_BUST=<timestamp>, and a layer that takes
-# that argument is the only one whose cache key changes.
-#
-# Position: after the expensive layers (what sits above it stays cached — a
-# layer's cache key includes its parent), before the writes to package-owned
-# paths (a package that moves would restore its own files over ours), and
-# still root.
-ARG CACHE_BUST=0
-RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
-    apt-get upgrade -y --with-new-pkgs --fix-missing -o Acquire::Retries=5 && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
-
 # Step L2: Pre-install the spaCy model unstructured's tokenizer needs at first
 # use. The runtime installer (unstructured/nlp/tokenize.py _install_spacy_model)
 # moves the model into site-packages — fine when the image ran as root, fatal
@@ -385,9 +372,26 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
 # asset's sha256. The trailing python -c is the build-time load proof: a
 # future lock regen that moves spaCy off the 3.8.x line fails the BUILD
 # instead of re-breaking every .md ingest at runtime.
+# Position: BEFORE the CACHE_BUST layer below — an expensive, month-stable
+# layer rides above the bust (what sits above it stays cached), per this
+# file's own layer rule; nothing here depends on the apt refresh (the pinned
+# spaCy comes from an earlier layer).
 RUN pip install --no-cache-dir --no-deps \
       https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85 \
     && python -c "import spacy; spacy.load('en_core_web_sm'); print('spacy model ok')"
+
+# The OS packages are refreshed by a separate, bustable layer: the monthly
+# rebuild passes --build-arg CACHE_BUST=<timestamp>, and a layer that takes
+# that argument is the only one whose cache key changes.
+#
+# Position: after the expensive layers (what sits above it stays cached — a
+# layer's cache key includes its parent), before the writes to package-owned
+# paths (a package that moves would restore its own files over ours), and
+# still root.
+ARG CACHE_BUST=0
+RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
+    apt-get upgrade -y --with-new-pkgs --fix-missing -o Acquire::Retries=5 && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Step L: Run the new GENIE-AI entry point from its new location
 USER user

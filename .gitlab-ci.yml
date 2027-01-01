@@ -4786,6 +4786,10 @@ lint:chart-comment-paths:
   interruptible: true
   dependencies: []
   before_script:
+    # The gate reads the repo from GIT (the tracked paths are what the repo
+    # holds), so git must be in the image - the slim python image ships
+    # none.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
     # The gate's own self-test drives it as a subprocess over temp trees.
     - pip install --no-cache-dir "pytest==${PYTEST_VERSION}"
   script:
@@ -4798,6 +4802,10 @@ lint:chart-comment-paths:
     # branches pushed directly (dev/el-salvador, the PRD campaign branch)
     # carry the same chart comments.
     - if: '$CI_COMMIT_BRANCH'
+      when: on_success
+    # A TAG pipeline carries no branch, and a release is exactly when a
+    # dangling pointer must not ship.
+    - if: '$CI_COMMIT_TAG'
       when: on_success
 
 # --- Test jobs ---

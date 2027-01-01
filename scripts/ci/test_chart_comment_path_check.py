@@ -18,10 +18,14 @@ must FAIL naming that path; the same fixture with the path present must
 PASS; and the shipped tree must pass with its census intact.
 """
 
+import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).with_name("chart-comment-path-check.py")
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -31,19 +35,57 @@ CHART = "charts/genieai-umbrella/values.yaml"
 COMMENT = "# the gate lives at scripts/ci/values-schema-bools-check.py\n"
 
 
+def _load_module():
+    """The gate itself, imported - the twin must not own a second copy of
+    the rules or of the numbers they check."""
+    spec = importlib.util.spec_from_file_location(
+        "chart_comment_path_check", SCRIPT
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _tree(tmp_path, comment, extra_files=(), top_level=("scripts",)):
     """A minimal repo tree: charts/ with one comment file, plus the
     top-level entries a pointer's first segment must name, plus the paths
-    the comment names."""
+    the comment names.
+
+    Every top-level entry carries a WITNESS file: the repo is read from
+    the paths git tracks, and an empty directory holds none - a top-level
+    entry with nothing tracked in it is not a top-level entry of the
+    repo."""
     chart = tmp_path / CHART
     chart.parent.mkdir(parents=True, exist_ok=True)
     chart.write_text("key: value\n" + comment, encoding="utf-8")
     for name in top_level:
-        (tmp_path / name).mkdir(parents=True, exist_ok=True)
+        witness = tmp_path / name / "witness.txt"
+        witness.parent.mkdir(parents=True, exist_ok=True)
+        witness.write_text("x\n", encoding="utf-8")
     for relative in extra_files:
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("x\n", encoding="utf-8")
+    return tmp_path
+
+
+def _git_tree(tmp_path, add=("charts", "scripts")):
+    """Turn the tree into a git checkout, so the gate reads it the way it
+    reads the real repo: from the TRACKED paths."""
+    subprocess.run(
+        ["git", "init", "--quiet", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "add", "-A", *add],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
     return tmp_path
 
 
@@ -55,6 +97,12 @@ def _run(root):
         timeout=60,
         check=False,
     )
+
+
+def _pointers(root):
+    module = _load_module()
+    occurrences, _ = module.collect_pointers(root)
+    return {pointer for pointer, _, _ in occurrences}
 
 
 def test_a_comment_naming_a_live_path_passes(tmp_path):
@@ -102,6 +150,41 @@ def test_a_path_in_a_block_scalar_is_not_a_pointer(tmp_path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
+def test_a_path_in_a_sequence_block_scalar_is_not_a_pointer(tmp_path):
+    """A block scalar that is a sequence item ("- |") is literal content
+    too."""
+    root = _tree(
+        tmp_path,
+        "items:\n  - |\n    # scripts/ci/absent-gate.py\n    text\n",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_a_second_block_scalar_starts_where_the_first_one_ends(tmp_path):
+    """The line that ends a block scalar may open the next one: its
+    content is literal too. A scanner that ends the first block without
+    testing the terminating line as a header reads the second block's
+    content as comments - a silent narrowing of the extraction."""
+    root = _tree(
+        tmp_path,
+        "first: |\n  text\nsecond: |\n  # scripts/ci/absent-gate.py\n",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_a_helm_comment_inside_a_block_scalar_is_not_a_pointer(tmp_path):
+    """A Helm comment inside a block scalar is literal content of the
+    YAML, not a comment of the chart."""
+    root = _tree(
+        tmp_path,
+        "body: |\n  {{- /* see scripts/ci/absent-gate.py */ -}}\n",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_a_path_in_a_helm_comment_is_a_pointer(tmp_path):
     root = _tree(tmp_path, "{{- /*\n# see scripts/ci/absent-gate.py\n*/ -}}\n")
     proc = _run(root)
@@ -137,6 +220,19 @@ def test_a_doubled_single_quote_does_not_end_the_scalar(tmp_path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
+def test_an_apostrophe_in_a_plain_scalar_does_not_swallow_the_comment(tmp_path):
+    """A plain scalar may hold an apostrophe ("the operator's own file").
+    A scanner that opened a quoted scalar there would swallow the rest of
+    the line - the comment with it - and miss the pointer."""
+    root = _tree(
+        tmp_path,
+        "description: the operator's note # see scripts/ci/absent-gate.py\n",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
 def test_a_comment_line_is_not_a_block_scalar_header(tmp_path):
     """A comment line that ends in ": |" is a COMMENT, not a block-scalar
     header: reading it as a header would swallow the comment lines below
@@ -159,12 +255,25 @@ def test_an_absolute_path_is_not_a_pointer(tmp_path):
 
 
 def test_a_dot_slash_prefixed_path_is_a_pointer(tmp_path):
-    """A "./"-prefixed path is repo-relative: the prefix is dropped and
-    the rest is read as the pointer it is."""
+    """A "./"-prefixed path is repo-relative: the prefix is dropped and the
+    rest is read as the pointer it is."""
     root = _tree(tmp_path, "# see ./scripts/ci/absent-gate.py\n")
     proc = _run(root)
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_a_parent_relative_link_resolves_against_its_own_file(tmp_path):
+    """A "../"-prefixed path is relative to the file that carries it: in
+    charts/README.md, "../docs/charts/absent.md" names
+    docs/charts/absent.md, and that file moving away dangles the link."""
+    root = _tree(tmp_path, "", top_level=("scripts", "docs"))
+    (root / "charts/README.md").write_text(
+        "see [the status](../docs/charts/absent.md)\n", encoding="utf-8"
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "docs/charts/absent.md" in proc.stderr
 
 
 def test_a_json_comment_field_is_a_pointer(tmp_path):
@@ -201,6 +310,46 @@ def test_markdown_prose_is_a_pointer(tmp_path):
     assert "scripts/ci/absent-gate.py" in proc.stderr
 
 
+def test_an_extensionless_repo_file_is_a_pointer(tmp_path):
+    """A repo file without an extension (charts/ci/kube-version) is a
+    pointer like any other: renaming it moves the census, and the census
+    pin says so."""
+    root = _tree(
+        tmp_path,
+        "# see charts/ci/kube-version\n",
+        extra_files=("charts/ci/kube-version",),
+        top_level=("scripts", "charts"),
+    )
+    assert "charts/ci/kube-version" in _pointers(root)
+
+
+def test_an_extensionless_path_that_is_not_a_file_is_not_a_pointer(tmp_path):
+    """An extensionless path that names no repo file is a directory, a
+    Kubernetes resource or a glob - not a file pointer."""
+    root = _tree(
+        tmp_path,
+        "# kubectl logs deploy/genieai-agent\n",
+        top_level=("scripts", "deploy"),
+    )
+    assert "deploy/genieai-agent" not in _pointers(root)
+
+
+def test_an_untracked_top_level_directory_is_not_a_pointer(tmp_path):
+    """The repo is read from git, not from the filesystem: a stray
+    directory a developer box carries (a log directory, a coverage report)
+    is not a top-level entry of the repo, so the same commit gives the
+    same verdict on that box and in CI."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = _tree(tmp_path, "# see logs/absent-gate.py\n")
+    stray = root / "logs"
+    stray.mkdir()
+    (stray / "ingest.log").write_text("x\n", encoding="utf-8")
+    _git_tree(root)
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_the_shipped_tree_passes_with_its_census(tmp_path):
     """The shipped chart tree: every pointer resolves and the census pins
     hold."""
@@ -212,13 +361,7 @@ def test_the_shipped_tree_passes_with_its_census(tmp_path):
 def test_the_census_pins_describe_the_shipped_tree():
     """The census is read from the gate itself (the twin must not own a
     second copy of the numbers it checks)."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "chart_comment_path_check", SCRIPT
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _load_module()
     occurrences, files = module.collect_pointers(REPO_ROOT)
     seen = {pointer for pointer, _, _ in occurrences}
     assert len(seen) == module.EXPECTED_POINTERS
@@ -230,33 +373,38 @@ def test_the_census_pins_describe_the_shipped_tree():
         assert pointer in seen
 
 
-def test_a_narrowed_extraction_fails_the_census(tmp_path):
+def test_a_narrowed_extraction_fails_the_census():
     """A scanner that stops reading the comment the required pointer sits
     in must fail, even when the counts could still balance."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "chart_comment_path_check", SCRIPT
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _load_module()
     occurrences, files = module.collect_pointers(REPO_ROOT)
     # Drop the dataprep bools pointer: the census still counts 31 pointers
     # only if the removal is compensated, so assert the presence pin
     # catches it on its own.
-    filtered = [item for item in occurrences if item[0] != "scripts/ci/values-schema-bools-check.py"]
+    filtered = [
+        item
+        for item in occurrences
+        if item[0] != "scripts/ci/values-schema-bools-check.py"
+    ]
     failures = module.census_failures(filtered, files)
-    assert any("values-schema-bools-check.py" in failure for failure in failures)
-
-
-def test_a_stale_external_reference_row_fails(tmp_path):
-    """A row that matches nothing is a row to delete or re-point."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "chart_comment_path_check", SCRIPT
+    assert any(
+        "values-schema-bools-check.py" in failure for failure in failures
     )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+
+
+def test_a_vacuous_run_fails_the_census():
+    """A run that finds no pointer at all has judged nothing: a vacuous
+    pass is a false pass."""
+    module = _load_module()
     failures = module.census_failures([], set())
     assert any("no pointer found" in failure for failure in failures)
+
+
+def test_a_stale_external_reference_row_fails():
+    """A row that matches nothing is a row to delete or re-point."""
+    module = _load_module()
+    failures = module.census_failures(
+        [("scripts/ci/values-schema-bools-check.py", "charts/a.yaml", 1)],
+        {"charts/a.yaml"},
+    )
+    assert any("external reference" in failure for failure in failures)

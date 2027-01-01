@@ -316,7 +316,12 @@ async function closeLoudly(ctx, failure) {
   // verbatim — the caught error is not lost, it is inlined.
   const closeMessage = closeFailure instanceof Error ? closeFailure.message : String(closeFailure);
   const suffix = ` — additionally, closing the session's context failed: ${closeMessage}`;
-  if (failure !== null && failure !== undefined && typeof failure === 'object') {
+  const canAdorn = typeof failure === 'object' && failure !== null;
+  // The object's message as it read BEFORE any write attempt: undefined
+  // when the object carries none or its getter threw — the wrap site
+  // below reads it to name the verdict honestly.
+  let previous;
+  if (canAdorn) {
     // The write is VERIFIED, not assumed: a frozen (or sealed, or
     // getter-only-message) object refuses the assignment — silently in
     // sloppy mode, with a TypeError under Playwright's strict-mode
@@ -324,8 +329,7 @@ async function closeLoudly(ctx, failure) {
     // the exact failure class #1906 fixes. The try rides the strict
     // throw, the comparison rides the silent no-op (the suffix is never
     // empty, so an unchanged message proves the write did not take).
-    let wrote = true;
-    let previous;
+    let adorned;
     try {
       // The read rides the same try as the write: a body whose object
       // carries a THROWING getter for message must not throw out of the
@@ -334,15 +338,22 @@ async function closeLoudly(ctx, failure) {
       // cause).
       previous = failure.message;
       failure.message = `${previous}${suffix}`;
+      adorned = failure.message !== previous;
     } catch {
-      wrote = false;
+      adorned = false;
     }
-    if (!wrote || failure.message === previous) {
-      throw new Error(`${String(previous)}${suffix}`, { cause: failure });
-    }
-  } else {
-    throw new Error(`${String(failure)}${suffix}`, { cause: failure });
+    if (adorned) return;
   }
+  // The ONE wrap site: an object that refused the adornment keeps its
+  // read text as the verdict's base (or names it honestly when the text
+  // was unobtainable); any non-object throw is rendered as itself.
+  const base =
+    canAdorn && previous !== undefined
+      ? String(previous)
+      : canAdorn
+        ? 'the body failure has no readable message'
+        : String(failure);
+  throw new Error(`${base}${suffix}`, { cause: failure });
 }
 
 /**

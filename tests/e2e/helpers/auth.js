@@ -43,12 +43,12 @@ function isEdgeResetReply(status, bodyText) {
  *  or the race landed before any headers (a raw ECONNRESET — Node does
  *  not distinguish a mid-body reset, which an idempotent re-issue also
  *  survives; the bound and the verbatim rethrow keep either shape
- *  honest). `retryAllowed` is the per-call POST opt-in (`options.
- *  edgeResetRetry`, #1892): the method gate admits RFC 7231 idempotent
- *  methods, and — for the one sanctioned convergent POST (the sweep's
- *  retract) — the caller that asks for it. */
-function isEdgeResetRetryEligible(method, error, retryAllowed = false) {
-  if ((!IDEMPOTENT_METHODS.includes(method) && !retryAllowed) || !error) {
+ *  honest). `mayRetry` is the admission decision, computed ONCE in
+ *  `request()` — RFC 7231 idempotent methods, plus the one sanctioned
+ *  convergent POST (the sweep's retract) when its caller asks for it —
+ *  so the two arms can never disagree about who may retry. */
+function isEdgeResetRetryEligible(mayRetry, error) {
+  if (!mayRetry || !error) {
     return false;
   }
   if (error.code === 'ECONNRESET') {
@@ -62,9 +62,9 @@ function isEdgeResetRetryEligible(method, error, retryAllowed = false) {
  *  is that text — the rejection arm never fires for that caller. A JSON
  *  content type is the endpoint's OWN verdict (a product envelope can
  *  quote the reset text verbatim) and is never retried. */
-function isRawEdgeReset(method, res, retryAllowed = false) {
+function isRawEdgeReset(mayRetry, res) {
   return (
-    (IDEMPOTENT_METHODS.includes(method) || retryAllowed) &&
+    mayRetry &&
     isEdgeResetReply(res.status, res.data) &&
     !/json/i.test(String((res.headers && res.headers['content-type']) || ''))
   );
@@ -82,7 +82,10 @@ function isRawEdgeReset(method, res, retryAllowed = false) {
  *   bounded edge-reset retry — a per-call opt-in for a POST whose effect
  *   converges (the sweep's retract, #1892; sanctioned in
  *   tests/e2e/CLAUDE.md's retry inventory, entry 4), never a widening of
- *   POST at large.
+ *   POST at large. Any other combination — another method, or a truthy
+ *   value that is not the literal `true` — is REFUSED with a rejection
+ *   naming the option: an opt-in the mechanism cannot honour is never
+ *   silently ignored (the #1905 lesson).
  * @returns {Promise<{status: number, data: object, headers: object}>}
  */
 function request(method, path, options = {}) {
@@ -169,18 +172,27 @@ function request(method, path, options = {}) {
       req.end();
     });
 
-  // A non-idempotent method can never retry by default: hand it the bare
-  // transport — the gate's method set already says no, but the
-  // short-circuit makes the POST contract visible in code, not only in
-  // two predicates. The one exception is the per-call opt-in
-  // (`edgeResetRetry: true`, #1892): a POST whose effect converges (the
-  // sweep's retract — retracting an already-retracted file is a no-op)
-  // may ask for the same bounded gate, and the tests/e2e/CLAUDE.md
-  // inventory owns the sanction. The opt-in is scoped to POST exactly:
-  // the convergence argument names the retract, and a PATCH or another
-  // stateful method may not ride the same flag.
+  // The admission decision is computed ONCE here, and both retry arms
+  // read it — they can never disagree about who may retry. RFC 7231
+  // idempotent methods are admitted by the method set; a non-idempotent
+  // method only by the per-call opt-in (`edgeResetRetry: true`, #1892),
+  // whose convergence argument names the sweep's retract POST and
+  // nothing else. A flag the mechanism cannot honour — another method,
+  // or a value that is not the literal `true` — is refused LOUD: an
+  // opt-in silently absorbed is the caller believing it opted in while
+  // riding the bare transport (the #1905 lesson, one layer down).
   const retryAllowed = options.edgeResetRetry === true && method === 'POST';
-  if (!IDEMPOTENT_METHODS.includes(method) && !retryAllowed) {
+  if (options.edgeResetRetry !== undefined && !retryAllowed) {
+    return Promise.reject(
+      new Error(
+        `edgeResetRetry is POST-only and literal-true: ${method} with ${JSON.stringify(options.edgeResetRetry)} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
+      )
+    );
+  }
+  const mayRetry = IDEMPOTENT_METHODS.includes(method) || retryAllowed;
+  if (!mayRetry) {
+    // Bare transport, visible in code: the gate's method set already
+    // says no, but the short-circuit makes the POST contract explicit.
     return attempt();
   }
   let attemptsLeft = EDGE_RESET_MAX_ATTEMPTS;
@@ -188,13 +200,13 @@ function request(method, path, options = {}) {
     attempt()
       .catch((error) => {
         attemptsLeft -= 1;
-        if (attemptsLeft > 0 && isEdgeResetRetryEligible(method, error, retryAllowed)) {
+        if (attemptsLeft > 0 && isEdgeResetRetryEligible(mayRetry, error)) {
           return run();
         }
         throw error;
       })
       .then((res) => {
-        if (isRawEdgeReset(method, res, retryAllowed)) {
+        if (isRawEdgeReset(mayRetry, res)) {
           attemptsLeft -= 1;
           if (attemptsLeft > 0) {
             return run();

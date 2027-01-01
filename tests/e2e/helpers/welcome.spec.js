@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
-const path = require('path');
 const { withWelcomeSession, withComposerSession, DEFAULT_SESSION, DEFAULT_VIEWPORT } = require('./welcome');
 const chatbot = require('./chatbot');
 
@@ -212,7 +211,7 @@ test('the compositing settle gate polls on the cadence its doc block claims (#19
   // behavior-preserving change) also turns this red — the pin reads the
   // literal because the literal IS the contract; update the pin with
   // such a refactor, do not delete it.
-  const source = fs.readFileSync(path.join(__dirname, 'welcome.js'), 'utf8');
+  const source = fs.readFileSync(require.resolve('./welcome'), 'utf8');
   expect(source, 'the settle gate asks for the flat 250 ms cadence').toMatch(/intervals: \[250\]/);
   expect(source, 'the ignored singular key is gone').not.toMatch(/\binterval: 250\b/);
 });

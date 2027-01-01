@@ -324,9 +324,15 @@ async function closeLoudly(ctx, failure) {
     // the exact failure class #1906 fixes. The try rides the strict
     // throw, the comparison rides the silent no-op (the suffix is never
     // empty, so an unchanged message proves the write did not take).
-    const previous = failure.message;
     let wrote = true;
+    let previous;
     try {
+      // The read rides the same try as the write: a body whose object
+      // carries a THROWING getter for message must not throw out of the
+      // cleanup either — the wrap below carries the verdict instead
+      // (the original's text is unobtainable, its identity stays on the
+      // cause).
+      previous = failure.message;
       failure.message = `${previous}${suffix}`;
     } catch {
       wrote = false;

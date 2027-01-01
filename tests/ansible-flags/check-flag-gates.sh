@@ -30,7 +30,7 @@
 # listed in NOT_A_FLAG below — adding one there is a reviewed decision,
 # because it removes that comparison from the coverage check. A gate that
 # reads a NORMALISED flag against an UNQUOTED integer literal (`== 1`) is
-# dead in both spellings and fails the run outright.
+# dead in every spelling and fails the run outright.
 #
 # The agent secrets' vault assert is proven here too (section 7): its two
 # conditions are extracted from the task and rendered for a null, an empty,
@@ -56,6 +56,16 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # narrowing of the coverage is the defect this gate exists to close.
 EXPECTED_EXPRESSIONS=21
 EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "rocm_pooling": 2}'
+
+# The flags whose domain ACCEPTS the boolean spelling — the switches. The
+# probe derives the set from the deployment's own patterns, so a pattern that
+# stopped accepting the boolean spelling (a dropped `(?i)`) would drop its
+# flag OUT of the boolean probe: the third spelling would no longer be
+# probed for that flag, and the script would stay green while the play
+# refused the operator's YAML boolean. The set is PINNED for the same
+# reason EXPECTED_EXPRESSIONS is: a flag that leaves the boolean probe is a
+# reviewed decision, not a derivation.
+EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "rocm_pooling"]'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -278,7 +288,7 @@ for line in open(envj2).read().split("\n"):
         take(envj2, m.group(2))
 
 # a gate that reads a NORMALISED flag against an unquoted integer literal is
-# dead in both spellings — the normalisation always produces a string, so
+# dead in every spelling — the normalisation always produces a string, so
 # `== 1` never matches and the gate takes its else-branch whatever the
 # operator wrote. That is the silent-wrong-branch class itself.
 dead = []
@@ -288,7 +298,7 @@ for entry in found:
             dead.append("%s (%s)" % (subject, entry["expr"][:80]))
 if dead:
     sys.exit("a gate compares a NORMALISED flag against an unquoted integer literal "
-             "— dead in both spellings: %s. Quote the literal. (A gate that "
+             "— dead in every spelling: %s. Quote the literal. (A gate that "
              "normalises with `| int` is live with an unquoted literal — do not "
              "convert it to this spelling; refactor the gate or document an "
              "exception.)" % "; ".join(dead))
@@ -377,10 +387,10 @@ PYEOF
 # ---------------------------------------------------------------------------
 # The probe playbook is GENERATED: each extracted expression is embedded in
 # the template SOURCE (an expression handed to a loop as an ITEM would be
-# rendered as its source text, and the two spellings would then compare
+# rendered as its source text, and the three renderings would then compare
 # equal no matter what the gate decided), and the per-case values bind the
 # DERIVED flag set — a gate on a new flag must be probed like the others.
-python3 - "$TMP" <<'PYEOF'
+python3 - "$TMP" "$EXPECTED_SWITCHES" <<'PYEOF'
 import json, os, re, sys
 tmp = sys.argv[1]
 expressions = json.load(open(tmp + "/expressions.json"))
@@ -388,7 +398,7 @@ flags = json.load(open(tmp + "/flags.json"))
 
 # the probe playbook: each extracted expression is embedded in the template
 # SOURCE (an expression handed to a loop as an ITEM would be rendered as its
-# source text, and the two spellings would then compare equal no matter what
+# source text, and the three renderings would then compare equal no matter what
 # the gate decided), and the per-case values bind the DERIVED flag set — a
 # gate on a new flag must be probed like the others.
 lines = [
@@ -430,9 +440,19 @@ domains = json.load(open(os.path.join(tmp, "domains.json")))
 # A switch is a flag whose domain pattern accepts the BOOLEAN spelling. The
 # validation play stringifies the value before matching it, and a YAML
 # boolean stringifies to "True" — so the pattern is tested against THAT
-# form: a case-sensitive pattern would refuse the boolean at deploy time,
-# and the probe must not go on exercising a refused spelling.
+# form. A flag that stopped accepting it (a dropped `(?i)`) would otherwise
+# drop OUT of the boolean probe — the third spelling would no longer be
+# probed for that flag, and the script would stay green while the play
+# refused the operator's YAML boolean. The set is therefore PINNED: it must
+# equal the census, and a flag that leaves it fails the gate loudly.
 switches = set(f for f in flags if re.match(domains[f]["pattern"], "True"))
+expected_switches = set(json.loads(sys.argv[2]))
+if switches != expected_switches:
+    sys.exit("the switch set drifted: %s — a flag's domain no longer accepts the "
+             "boolean spelling, so the third spelling is not probed for it (the "
+             "deployment refuses the operator's YAML boolean while this gate "
+             "stays green). Update EXPECTED_SWITCHES in this header with the "
+             "change." % sorted(expected_switches ^ switches))
 for spelling in ("quoted", "unquoted", "boolean"):
     def value(flag, on):
         if spelling == "quoted":
@@ -521,7 +541,7 @@ fi
 
 # ---------------------------------------------------------------------------
 # 3. The compose-profile list: the okf profile must follow okf_enabled
-#    (in BOTH spellings, #2465), the agent profile must follow
+#    (in every spelling, #2465), the agent profile must follow
 #    agent_web_search_enabled (the optional searxng / pii-service pair),
 #    the opea profile must be absent when deploy_opea is 0 (in BOTH
 #    spellings — the unquoted 0 used to leave the profile ON), and the

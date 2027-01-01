@@ -286,10 +286,15 @@ An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
 value is refused like any other unreadable value.
 
 The switch flags accept the YAML-idiomatic boolean the operator wrote
-unquoted (`okf_enabled: true`): the deployment renders the CANONICAL
-`1` / `0` into the `.env`, the spelling every consumer compares against,
-and the `.env` row and the `PII_SERVICE_ENABLED` derivation read the same
-spelling — a flag and its derivation cannot disagree.
+unquoted (`okf_enabled: true`). The three profile switches
+(`agent_web_search_enabled`, `enable_observability`, `okf_enabled`) render
+the CANONICAL `1` / `0` into the `.env` — the spelling every consumer
+compares against — and their `.env` row and the `PII_SERVICE_ENABLED`
+derivation read the same spelling, so a flag and its derivation cannot
+disagree. The boolean flags (`certbot_staging`, `chat_streaming_enabled`)
+render the canonical lowercase `true` / `false` their own consumers
+compare against, and `rocm_pooling` gates the ROCm tier without an `.env`
+row of its own.
 
 Set them to one of the accepted values in `group_vars/<env>/vars.yml`.
 The Compose side reads some of these same variables as a REPLICA count

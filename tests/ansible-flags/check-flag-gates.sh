@@ -534,7 +534,7 @@ done
 # results, and each flag-alone case must differ from the all-zero case —
 # a flag whose value never reaches its own expressions would render the
 # same whatever the gate decided.
-python3 - "$TMP/out-quoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
+python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
 import json, sys
 flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
 for path in sys.argv[1:]:

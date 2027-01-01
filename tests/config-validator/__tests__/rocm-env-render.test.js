@@ -373,7 +373,11 @@ describeRender('Empty-string group-var fallback gate — core rows (#3359)', () 
   // explicit false to the truthy default (rocm_pooling: false renders the
   // pooling rows again). Those rows keep the bare default() and are pinned
   // in the documented-empty table below.
-  test.each([
+  // One combined render serves the table: the swept rows are independent
+  // passthroughs (the composed/derived rows live in their own blocks
+  // below), and renderCase memoizes by args — one renderer spawn instead
+  // of one per row.
+  const coreRows = [
     ['translation_cache', 'TRANSLATION_CACHE', 'on'],
     ['email_port', 'EMAIL_PORT', '587'],
     ['email_secure', 'EMAIL_SECURE', 'false'],
@@ -461,54 +465,50 @@ describeRender('Empty-string group-var fallback gate — core rows (#3359)', () 
     ['dataprep_contextual_doc_budget_doc_level', 'DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL', '100000'],
     ['dataprep_contextual_max_tokens', 'DATAPREP_CONTEXTUAL_MAX_TOKENS', '512'],
     ['contextual_strategy', 'CONTEXTUAL_STRATEGY', 'per_chunk']
-  ])('%s="" renders %s=%s', (key, row, rendered) => {
-    const text = renderCase('nvidia', 'env', [`${key}=""`]);
-    expect(variable(text, row)).toBe(rendered);
+  ];
+  const emptiedRender = renderCase(
+    'nvidia',
+    'env',
+    coreRows.map(([key]) => `${key}=""`)
+  );
+  test.each(coreRows)('%s="" renders %s=%s', (key, row, rendered) => {
+    expect(variable(emptiedRender, row)).toBe(rendered);
   });
 });
 
-describeRender('Zero-valued group vars stay zero (#3359)', () => {
+describeRender('Zero-valued and cleared group vars on the guard rows (#3359)', () => {
   // default(_, true) fires on every falsy value — including the unquoted
   // YAML integer 0, which is a MEANINGFUL value on these rows (0 disables
   // the authz budget per the row's own ADR agentic-018 T13 comment, 0.0 is
   // sampling/tracing off, 0 retries / cool-down / margin are legitimate).
-  // Those rows guard on an explicitly empty value instead of carrying the
-  // flag, and this gate pins that an unquoted 0 reaches the .env as 0.
-  const OBSERVABILITY_ROWS = new Set(['OTEL_TRACES_SAMPLER_RATE', 'KONG_TRACING_SAMPLING_RATE']);
-  test.each([
-    ['okf_authz_rate_limit_max', 'OKF_AUTHZ_RATE_LIMIT_MAX'],
-    ['okf_kick_429_cooldown_ms', 'OKF_KICK_429_COOLDOWN_MS'],
-    ['pii_retries', 'PII_RETRIES'],
-    ['ragas_llm_max_retries', 'RAGAS_LLM_MAX_RETRIES'],
-    ['otel_traces_sampler_rate', 'OTEL_TRACES_SAMPLER_RATE'],
-    ['kong_tracing_sampling_rate', 'KONG_TRACING_SAMPLING_RATE'],
-    ['retriever_route_head_margin', 'RETRIEVER_ROUTE_HEAD_MARGIN']
-  ])('%s=0 (unquoted int) renders %s=0', (key, row) => {
-    const sets = OBSERVABILITY_ROWS.has(row) ? ['enable_observability=1', `${key}=0`] : [`${key}=0`];
-    const text = renderCase('nvidia', 'env', sets);
-    expect(variable(text, row)).toBe('0');
-  });
-  // An explicitly CLEARED var (YAML null — `pii_retries:` with nothing
-  // after it) falls back like an empty string: `default(_, true)` handled
-  // null and the guard must not lose that.
-  test.each([
+  // Those rows guard on an emptied value instead of carrying the flag:
+  // an unquoted 0 reaches the .env as 0, and a cleared var (YAML null —
+  // `pii_retries:` with nothing after it) falls back to the documented
+  // default, like an empty string does. One combined render per spelling
+  // serves the whole table; enable_observability=1 rides every render —
+  // it gates only the two sampling/tracing rows and is inert for the rest.
+  const GUARD_ROWS = [
     ['okf_authz_rate_limit_max', 'OKF_AUTHZ_RATE_LIMIT_MAX', '20000'],
     ['okf_kick_429_cooldown_ms', 'OKF_KICK_429_COOLDOWN_MS', '15000'],
     ['pii_retries', 'PII_RETRIES', '2'],
     ['ragas_llm_max_retries', 'RAGAS_LLM_MAX_RETRIES', '5'],
+    ['otel_traces_sampler_rate', 'OTEL_TRACES_SAMPLER_RATE', '100.0'],
+    ['kong_tracing_sampling_rate', 'KONG_TRACING_SAMPLING_RATE', '1.0'],
     ['retriever_route_head_margin', 'RETRIEVER_ROUTE_HEAD_MARGIN', '0.01']
-  ])('%s=null renders %s=%s', (key, row, rendered) => {
-    const text = renderCase('nvidia', 'env', [`${key}=null`]);
-    expect(variable(text, row)).toBe(rendered);
-  });
-  test('an observability-block row cleared to null falls back too', () => {
-    const text = renderCase('nvidia', 'env', [
-      'enable_observability=1',
-      'otel_traces_sampler_rate=null',
-      'kong_tracing_sampling_rate=null'
-    ]);
-    expect(variable(text, 'OTEL_TRACES_SAMPLER_RATE')).toBe('100.0');
-    expect(variable(text, 'KONG_TRACING_SAMPLING_RATE')).toBe('1.0');
+  ];
+  const zeroRender = renderCase(
+    'nvidia',
+    'env',
+    GUARD_ROWS.map(([key]) => `${key}=0`).concat('enable_observability=1')
+  );
+  const clearedRender = renderCase(
+    'nvidia',
+    'env',
+    GUARD_ROWS.map(([key]) => `${key}=null`).concat('enable_observability=1')
+  );
+  test.each(GUARD_ROWS)('%s: an unquoted 0 stays 0, a cleared var falls back to %s', (key, row, rendered) => {
+    expect(variable(zeroRender, row)).toBe('0');
+    expect(variable(clearedRender, row)).toBe(rendered);
   });
 });
 
@@ -611,7 +611,10 @@ describeRender('Documented-empty rows keep an explicitly empty value (#3359)', (
   // (${VAR:-reference} fills it back; the reader refuses empty
   // fail-closed). Flagging one of these would break the documented
   // contract, so the gate pins the empty value.
-  test.each([
+  // One combined render serves the table: these rows are independent
+  // (each documents its own empty contract) and no row's value feeds
+  // another's.
+  const emptyRows = [
     ['email_host', 'EMAIL_HOST'],
     ['hugging_face_hub_token', 'HUGGING_FACE_HUB_TOKEN'],
     ['backend_arango_password', 'BACKEND_ARANGO_PASSWORD'],
@@ -643,9 +646,14 @@ describeRender('Documented-empty rows keep an explicitly empty value (#3359)', (
     ['contextual_retrieval_enabled', 'CONTEXTUAL_RETRIEVAL_ENABLED'],
     ['contextual_label_raw', 'CONTEXTUAL_LABEL_RAW'],
     ['genie_ai_opea_image_tag_suffix', 'GENIE_AI_OPEA_IMAGE_TAG_SUFFIX']
-  ])('%s="" renders %s empty', (key, row) => {
-    const text = renderCase('nvidia', 'env', [`${key}=""`]);
-    expect(variable(text, row)).toBe('');
+  ];
+  const clearedRender = renderCase(
+    'nvidia',
+    'env',
+    emptyRows.map(([key]) => `${key}=""`)
+  );
+  test.each(emptyRows)('%s="" renders %s empty', (key, row) => {
+    expect(variable(clearedRender, row)).toBe('');
   });
 });
 

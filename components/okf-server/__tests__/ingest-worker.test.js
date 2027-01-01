@@ -787,7 +787,12 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
   // The lost-ack signature: attempt 1 fails with a connection error, the
   // retry's CAS then misses — attempt 1 probably COMMITTED and the row now
   // carries this lane's stamp that nobody will work. That must be VISIBLE.
-  test('a stamp whose retry CAS misses after a connection failure warns about the ghost claim (#1391)', async () => {
+  test('a stamp whose retry CAS misses after a connection failure probes and refuses honestly (#1391, #1551)', async () => {
+    // #1551 reworked the old ghost warn: the CAS miss after a connection
+    // failure now runs the adopt probe (the nonce may be on the row). When
+    // the probe confirms the stamp did NOT land (the row carries no claim of
+    // ours), the refusal stands and the warn names it — no ghost claimed as
+    // fact, no kick on a row this lane does not own.
     const { logger } = require('../shared-lib/logger');
     programQueries(
       [{ repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a' }],
@@ -806,15 +811,19 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
         }
         return { all: async () => [] }; // attempt 2: CAS matched nothing
       }
+      if (t.includes('nonce ==') && t.includes('KEEP(m')) {
+        return { all: async () => [] }; // the adopt probe: the stamp did not land
+      }
       return base(q);
     });
     const res = await worker._processOneJob();
     expect(res).toEqual({ outcome: 'idle' });
     expect(stampAttempts).toBe(2);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('possible ghost claim'),
+      expect.stringContaining('the row moved under this claim'),
       expect.objectContaining({ concept_id: 'a' })
     );
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('possible ghost claim'), expect.anything());
   });
 
   // Review round 2: the stamp must return null (never undefined) when every
@@ -1086,11 +1095,145 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
   });
 });
 
+describe('the claim stamp lost-ack adopt (#1551 — the lane-owned token makes the stamp recognizable)', () => {
+  const { logger } = require('../shared-lib/logger');
+  const CLAIM_ROW = {
+    repo_id: REPO,
+    concept_id: 'lost-ack',
+    graph_name: `OKF_${REPO}`,
+    frontmatter: {},
+    body: '# la'
+  };
+  const TERMINAL = [{ index_status: 'indexed', chunk_count: 1 }];
+  /** The adopt probe's signature: a nonce-filtered KEEP read (the legacy
+   * probe reads RETURN 1, the releases UPDATE — neither carries KEEP(m). */
+  const isAdoptProbe = (t) => t.includes('nonce ==') && t.includes('KEEP(m');
+  const connErr = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+
+  /** Layer the lost-ack scenario over the standard positional sequence: the
+   * armed gate and the claim read come from `results`, the stamp and the
+   * adopt probe are programmed by the scenario. */
+  function programLostAck({ stamp, adopt }) {
+    const results = [[CLAIM_ROW], TERMINAL];
+    let i = 0;
+    mockDb.query.mockImplementation(async (q) => {
+      const t = queryText(q);
+      if (t.includes('rag_drain_active') && t.includes('okf_repositories') && !t.includes('okf_concepts_meta')) {
+        return { all: async () => [{ _key: 'armed-by-default' }] };
+      }
+      if (t.includes('ingest_attempts: (m.ingest_attempts')) return stamp();
+      if (isAdoptProbe(t)) return adopt();
+      const r = results[Math.min(i, results.length - 1)];
+      i += 1;
+      return { all: async () => (Array.isArray(r) ? r : [r]) };
+    });
+  }
+
+  test('a stamp whose ack was LOST adopts its own landed claim and proceeds (#1551)', async () => {
+    // Attempt 1 commits and its ack is lost; attempt 2's CAS matches nothing
+    // (the row carries the new stamp). Before the adopt probe the claim was
+    // refused while the row stayed stamped — a ghost claim in-flight for a
+    // full window, owned by nobody, carrying a phantom attempt. The nonce is
+    // the lane-owned token: a row carrying it IS this claim's landed stamp.
+    let stamps = 0;
+    let adoptProbes = 0;
+    programLostAck({
+      stamp: () => {
+        stamps += 1;
+        if (stamps === 1) throw connErr(); // the commit lands, the ack is lost
+        return { all: async () => [] }; // CAS miss — attempt 1's stamp is on the row
+      },
+      adopt: () => {
+        adoptProbes += 1;
+        return { all: async () => [{ ...CLAIM_ROW, worker_claimed_at: STAMPED_CLAIM, ingest_attempts: 1 }] };
+      }
+    });
+    const res = await worker._processOneJob();
+    // The claim was ADOPTED — the cycle proceeded to the kick and the terminal.
+    expect(res.outcome).toBe('ingested');
+    expect(adoptProbes).toBe(1);
+    // The kick fired: the row is owned and worked, not ghosted.
+    const kickUrls = authedAxios.post.mock.calls.map((c) => String(c[0] || ''));
+    expect(kickUrls.some((u) => u.includes('/v1/dataprep/ingest_file'))).toBe(true);
+    // The recovery is visible, the old ghost warn is gone.
+    const infos = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(infos.some((m) => m.includes('adopting this claim'))).toBe(true);
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('row NOT claimed this cycle'))).toBe(false);
+  });
+
+  test('a lost ack the adopt probe cannot confirm still refuses the claim (#1551)', async () => {
+    // The probe finds the row carrying a DIFFERENT (or no) claim: the stamp
+    // did not land — or the row moved under this claim. The refusal stands.
+    let stamps = 0;
+    let adoptProbes = 0;
+    programLostAck({
+      stamp: () => {
+        stamps += 1;
+        if (stamps === 1) throw connErr();
+        return { all: async () => [] };
+      },
+      adopt: () => {
+        adoptProbes += 1;
+        return { all: async () => [] }; // the row moved — nothing to adopt
+      }
+    });
+    const res = await worker._processOneJob();
+    expect(res).toEqual({ outcome: 'idle' });
+    expect(adoptProbes).toBe(1); // the probe ran…
+    expect(authedAxios.post).not.toHaveBeenCalled(); // …but the claim stayed refused
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('row NOT claimed this cycle'))).toBe(true);
+  });
+
+  test('a stamp that loses EVERY attempt to connection failures adopts before refusing (#1551)', async () => {
+    // The second attempt died the same way the first did — its ack lost. The
+    // loop is exhausted, but the LAST attempt may still have committed: the
+    // adopt probe runs before the refusal here too.
+    let stamps = 0;
+    let adoptProbes = 0;
+    programLostAck({
+      stamp: () => {
+        stamps += 1;
+        throw connErr(); // both attempts: committed, ack lost
+      },
+      adopt: () => {
+        adoptProbes += 1;
+        return { all: async () => [{ ...CLAIM_ROW, worker_claimed_at: STAMPED_CLAIM, ingest_attempts: 1 }] };
+      }
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('ingested');
+    expect(stamps).toBe(2);
+    expect(adoptProbes).toBe(1);
+    expect(authedAxios.post.mock.calls.some((c) => String(c[0] || '').includes('/v1/dataprep/ingest_file'))).toBe(true);
+  });
+
+  test('a plain CAS miss (no lost ack) does NOT probe — the refusal is immediate (#1551)', async () => {
+    // Without a prior connection failure this lane never wrote its nonce, so
+    // the adopt probe could only be a wasted query per contested claim: the
+    // stamp lost the ownership race, the row is someone else's.
+    let adoptProbes = 0;
+    programLostAck({
+      stamp: () => ({ all: async () => [] }), // CAS miss, attempt 1, no connection failure before it
+      adopt: () => {
+        adoptProbes += 1;
+        return { all: async () => [{ ...CLAIM_ROW, worker_claimed_at: STAMPED_CLAIM, ingest_attempts: 1 }] };
+      }
+    });
+    const res = await worker._processOneJob();
+    expect(res).toEqual({ outcome: 'idle' });
+    expect(adoptProbes).toBe(0); // no probe without a lost ack
+    expect(authedAxios.post).not.toHaveBeenCalled();
+  });
+});
+
 describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRATEGY=fair)', () => {
   afterEach(() => {
     delete process.env.OKF_CLAIM_STRATEGY;
     delete process.env.OKF_REPO_INGEST_CAP;
   });
+  const connErr = () => Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
 
   const FAIR_ROW = {
     job: { repo_id: REPO, concept_id: 'fc', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# fc' },
@@ -1196,7 +1339,93 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
     // The kick (dataprep POST) never fired — nothing was claimed, so there
     // is nothing to send.
     const kickTexts = authedAxios.post.mock.calls.map((c) => String(c[0] || ''));
-    expect(kickTexts.some((u) => u.includes('/jobs'))).toBe(false);
+    expect(kickTexts.some((u) => u.includes('/v1/dataprep/ingest_file'))).toBe(false);
+    // A deterministic fault never committed the stamp — the lost-ack adopt
+    // probe (#1551) must not run on this arm (a connection-class failure is
+    // the lost-ack signature; a 403 is not).
+    const adoptProbes = mockDb.query.mock.calls
+      .map((c) => queryText(c[0]))
+      .filter((t) => t.includes('nonce ==') && t.includes('KEEP(m'));
+    expect(adoptProbes).toHaveLength(0);
+  });
+
+  test('a fair claim whose ack was LOST adopts its own landed row (#1551)', async () => {
+    // The fused statement committed (the row carries THIS claim's nonce and
+    // the fresh stamp) and the ack was lost — the catch sees a connection
+    // failure. Before the adopt probe the error rethrown left a ghost claim
+    // in-flight for a full window, owned by nobody. The nonce names the
+    // claim: a row carrying it IS this claim's landed stamp.
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      const row = {
+        repo_id: REPO,
+        concept_id: 'fair-lost-ack',
+        graph_name: `OKF_${REPO}`,
+        frontmatter: {},
+        body: '# fla',
+        worker_claimed_at: STAMPED_CLAIM,
+        ingest_attempts: 1
+      };
+      const results = [
+        { job: row, repo_in_flight: 0, repo_queue_depth: 9, claim_wait_ms: 5 },
+        [{ index_status: 'indexed', chunk_count: 1 }]
+      ];
+      let i = 0;
+      let adoptProbes = 0;
+      mockDb.query.mockImplementation(async (q) => {
+        const t = queryText(q);
+        if (t.includes('rag_drain_active') && t.includes('okf_repositories') && !t.includes('okf_concepts_meta')) {
+          return { all: async () => [{ _key: 'armed-by-default' }] };
+        }
+        if (t.includes('COLLECT') && t.includes('UPDATE cand WITH')) throw connErr(); // committed, ack lost
+        if (t.includes('nonce ==') && t.includes('KEEP(m')) {
+          adoptProbes += 1;
+          return { all: async () => [row] }; // the stamp LANDED — adopt it
+        }
+        if (t.includes("KEEP(m, ['index_status'")) {
+          return { all: async () => [{ index_status: 'indexed', chunk_count: 1 }] };
+        }
+        const r = results[Math.min(i, results.length - 1)];
+        i += 1;
+        return { all: async () => (Array.isArray(r) ? r : [r]) };
+      });
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('ingested');
+      expect(adoptProbes).toBe(1);
+      // The conservative was_stale_reclaim: the pre-stamp claim state is
+      // unknowable on this arm, so the job answers TRUE — it only adds the
+      // stale-reclaim liveness probe before the retract (never skips it).
+      expect(res.concept_id).toBe('fair-lost-ack');
+      const kickUrls = authedAxios.post.mock.calls.map((c) => String(c[0] || ''));
+      expect(kickUrls.some((u) => u.includes('/v1/dataprep/ingest_file'))).toBe(true);
+      const { logger } = require('../shared-lib/logger');
+      const infos = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(infos.some((m) => m.includes('fair claim recovered after a lost ack'))).toBe(true);
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
+  test('a fair lost ack the adopt probe cannot confirm still rethrows (#1551)', async () => {
+    // The probe finds nothing (the statement aborted before its UPDATE) —
+    // the Round 21 contract stands: the error propagates, no job, no kick.
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      const results = [
+        { job: { repo_id: REPO, concept_id: 'x' }, repo_in_flight: 0, repo_queue_depth: 1, claim_wait_ms: 1 }
+      ];
+      mockDb.query.mockImplementation(async (q) => {
+        const t = queryText(q);
+        if (t.includes('COLLECT') && t.includes('UPDATE cand WITH')) throw connErr();
+        if (t.includes('nonce ==') && t.includes('KEEP(m')) return { all: async () => [] };
+        return { all: async () => results };
+      });
+      await expect(worker._processOneJob()).rejects.toThrow('socket hang up');
+      const kickTexts = authedAxios.post.mock.calls.map((c) => String(c[0] || ''));
+      expect(kickTexts.some((u) => u.includes('/v1/dataprep/ingest_file'))).toBe(false);
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
   });
 
   test('fair-claim indexes exist in the ensured schema (db/collections.js)', () => {
@@ -2696,6 +2925,98 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
     expect(buckets).toContain('error');
     expect(buckets).not.toContain('lease_lost');
+  });
+
+  // #1545 — the shared claim-clear helper retries the TRANSIENT write
+  // classes (the 1200 conflict, the connection-class failure) with the SAME
+  // policy as the 429 unclaim: a CAS-protected write, so a lost-ack retry
+  // can never double-write; a CAS MISS is a designed outcome and is NOT
+  // retried; a deterministic fault is rethrown after ONE attempt.
+  /** Make every lease-conditional release write fail `failures` times with
+   * makeErr(), then land. Returns a reader for the attempt count. */
+  function failReleaseThenLand(base, failures, makeErr) {
+    let attempts = 0;
+    mockDb.query.mockImplementation(async (q) => {
+      const t = queryText(q);
+      if (t.includes('nonce ==') && t.includes('UPDATE m WITH MERGE')) {
+        attempts += 1;
+        if (attempts <= failures) throw makeErr();
+        return { all: async () => [{ _key: 'released' }] };
+      }
+      return base(q);
+    });
+    return () => attempts;
+  }
+
+  const conflictErr = () => Object.assign(new Error('conflict: write-write'), { errorNum: 1200 });
+  const connRefusedErr = () =>
+    Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8529'), { code: 'ECONNREFUSED' });
+
+  test('a release that loses a 1200 write-conflict is RETRIED until it lands (#1545)', async () => {
+    // The pre-#1545 release was single-shot: a conflict loser left the claim
+    // stamped — the same ghost #1391 fixed for the 429 unclaim — and the
+    // site reported 'unknown'. The kick-failure release goes through the
+    // shared helper, so the conflict heals in place.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails → the release
+    const base = mockDb.query.getMockImplementation();
+    const releaseCount = failReleaseThenLand(base, 1, conflictErr);
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error'); // the kick failure itself, as before
+    expect(releaseCount()).toBe(2); // retried past the conflict
+    // The release LANDED — the cycle keeps its own bucket, never a miss.
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    expect(buckets).not.toContain('release_unknown');
+    expect(buckets).not.toContain('release_refused');
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('claim release transient failure'))).toBe(true);
+  });
+
+  test('a release that loses a connection failure is RETRIED like a conflict (#1545)', async () => {
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' });
+    const base = mockDb.query.getMockImplementation();
+    const releaseCount = failReleaseThenLand(base, 1, connRefusedErr);
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    expect(releaseCount()).toBe(2);
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    expect(buckets).not.toContain('release_unknown');
+  });
+
+  test('a release that loses ALL retries is rethrown — the cycle stays release_unknown (#1545)', async () => {
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' });
+    const base = mockDb.query.getMockImplementation();
+    const releaseCount = failReleaseThenLand(base, Infinity, conflictErr);
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    expect(releaseCount()).toBe(3); // CLAIM_RETRY_ATTEMPTS — no fourth attempt
+    // The rethrown release is the _releaseAndCount catch: the cycle keeps
+    // its OWN bucket ('error' — the write's state is unknown, not a lost
+    // lease) and the outage reaches the log.
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    const { logger } = require('../shared-lib/logger');
+    const errors = logger.error.mock.calls.map((c) => String(c[0]));
+    expect(errors.some((m) => m.includes('could not be executed'))).toBe(true);
+  });
+
+  test('a DETERMINISTIC release failure is never retried (#1545 — no widened retry)', async () => {
+    // The issue's hard rule: the retry never widens beyond the transient
+    // classes (conflict + connection). A parse/auth fault rethrows after
+    // ONE attempt, exactly as the pre-#1544 single shot did.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' });
+    const base = mockDb.query.getMockImplementation();
+    const releaseCount = failReleaseThenLand(base, Infinity, () => new Error('arangodb is down'));
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    expect(releaseCount()).toBe(1);
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
   });
 
   test('the FAIR claim stamps the lease owner too — the fused UPDATE carries the replica id and the nonce', async () => {

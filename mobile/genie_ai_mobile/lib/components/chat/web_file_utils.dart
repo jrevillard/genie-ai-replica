@@ -2,118 +2,159 @@ import 'dart:async';
 import 'dart:convert';
 // ignore: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:html' as html;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
+import 'package:http/http.dart' as http;
+
 import 'package:genie_ai_mobile/config/keycloak_config.dart';
-import 'package:genie_ai_mobile/services/i18n_service.dart'; // IMPORTED I18N
+import 'package:genie_ai_mobile/services/auth/auth_interceptor.dart'
+    show AuthException;
+import 'package:genie_ai_mobile/services/i18n_service.dart';
 import 'package:genie_ai_mobile/utils/theme_manager.dart';
 
 /// WEB implementation.
 /// This file is ONLY imported when the app runs on the browser.
-Future<void> openWebFile({
+///
+/// #1938: the bytes are fetched THROUGH the authenticated client — the
+/// token rides the Authorization header the AuthInterceptor injects; the
+/// old `?access_token=` URL form is gone. The failure ladder matches the
+/// non-web half: 403/404 are the honest unavailable families, 401 the
+/// expired-session notice, everything else the generic open error.
+Future<void> openRepositoryFile({
   required BuildContext context,
+  required http.Client? client,
   required String fileId,
-  required String accessToken,
   required Map<String, dynamic> docMetadata,
+  String logTag = 'file.open',
 }) async {
-  final String viewUrl = '${getConfig().backendUrl}/api/files/$fileId/view';
-  debugPrint("[WEB_UTILS] Opening web window for: $viewUrl");
+  if (client == null) {
+    debugPrint('$logTag no_authenticated_client');
+    _notice(context, tr('auth.sessionExpired'));
+    return;
+  }
 
-  // Check Theme for Dark Mode Support in Markdown Rendering
-  final bool isDark = Theme.of(context).brightness == Brightness.dark;
+  final String viewUrl =
+      '${getConfig().backendUrl}/api/files/$fileId/viewbrowser';
+  debugPrint("[WEB_UTILS] Opening web window for: $viewUrl");
 
   // 1. Open the window IMMEDIATELY to bypass popup blockers.
   final html.WindowBase openedWindow = html.window.open('', '_blank');
 
-  // Note: Popup blockers are handled in the error handling below
-  // If window.open fails, subsequent operations will throw and be caught
+  http.Response response;
+  try {
+    // 2. Fetch the content through the authenticated client.
+    response = await client.get(Uri.parse(viewUrl));
+  } on AuthException {
+    // The interceptor's refresh also failed — the session is over, not
+    // the document (the ladder's honest expired-session rung).
+    debugPrint("[WEB_UTILS] session expired");
+    _closeQuietly(openedWindow);
+    if (!context.mounted) return;
+    _notice(context, tr('auth.sessionExpired'));
+    return;
+  } catch (e) {
+    debugPrint("[WEB_UTILS] Network error: $e");
+    _closeQuietly(openedWindow);
+    if (!context.mounted) return;
+    _notice(context, tr('sidebar.documentOpenError'));
+    return;
+  }
 
   try {
-    // 2. Fetch the content
-    final request = html.HttpRequest();
-    request.open('GET', viewUrl);
-    request.setRequestHeader('Authorization', 'Bearer $accessToken');
-    request.responseType = 'blob'; // restored BLOB type
+    if (response.statusCode == 403 || response.statusCode == 404) {
+      debugPrint("[WEB_UTILS] unavailable: ${response.statusCode}");
+      _closeQuietly(openedWindow);
+      if (!context.mounted) return;
+      _notice(context, tr('chatbot.sourceUnavailable'));
+      return;
+    }
+    if (response.statusCode == 401) {
+      debugPrint("[WEB_UTILS] session expired: 401");
+      _closeQuietly(openedWindow);
+      if (!context.mounted) return;
+      _notice(context, tr('auth.sessionExpired'));
+      return;
+    }
+    if (response.statusCode != 200) {
+      debugPrint("[WEB_UTILS] Server error: ${response.statusCode}");
+      _closeQuietly(openedWindow);
+      if (!context.mounted) return;
+      _notice(context, tr('sidebar.documentOpenError'));
+      return;
+    }
 
-    final c = Completer<void>();
+    // Determine type
+    final bool isMarkdown = _isMarkdown(docMetadata);
+    final String targetMimeType = isMarkdown
+        ? 'text/markdown'
+        : _getMimeType(docMetadata);
 
-    request.onLoadEnd.listen((e) async {
-      try {
-        if (request.status == 200 && request.response is html.Blob) {
-          final rawBlob = request.response as html.Blob;
+    // 3. Unwrap JSON/Base64 if necessary
+    final html.Blob blob = await _unwrapBytes(
+      response.bodyBytes,
+      response.headers['content-type'] ?? '',
+      targetMimeType,
+    );
 
-          // Determine type
-          final bool isMarkdown = _isMarkdown(docMetadata);
-          final String targetMimeType = isMarkdown
-              ? 'text/markdown'
-              : _getMimeType(docMetadata);
+    if (!context.mounted) {
+      // The surface died mid-open — the blank popup must not stand in for
+      // the document (every failure branch closes it; so does this rung).
+      _closeQuietly(openedWindow);
+      return;
+    }
+    if (isMarkdown) {
+      _handleMarkdownRender(context, openedWindow, blob, docMetadata);
+    } else {
+      // Standard File
+      final url = html.Url.createObjectUrlFromBlob(blob);
+      openedWindow.location.href = url;
 
-          // 3. Unwrap JSON/Base64 if necessary
-          final html.Blob blob = await _unwrapBlob(rawBlob, targetMimeType);
-
-          if (isMarkdown) {
-            _handleMarkdownRender(openedWindow, blob, docMetadata, c, isDark);
-          } else {
-            // Standard File
-            final url = html.Url.createObjectUrlFromBlob(blob);
-            openedWindow.location.href = url;
-
-            Future.delayed(const Duration(seconds: 15), () {
-              html.Url.revokeObjectUrl(url);
-            });
-            c.complete();
-          }
-        } else {
-          debugPrint("[WEB_UTILS] Server error: ${request.status}");
-          openedWindow.close();
-          c.completeError("Server returned status ${request.status}");
-        }
-      } catch (err) {
-        debugPrint("[WEB_UTILS] Processing error: $err");
-        openedWindow.close();
-        c.completeError(err);
-      }
-    });
-
-    request.onError.listen((e) {
-      debugPrint("[WEB_UTILS] Network error");
-      openedWindow.close();
-      c.completeError("Network Error");
-    });
-
-    request.send();
-    await c.future;
+      Future.delayed(const Duration(seconds: 15), () {
+        html.Url.revokeObjectUrl(url);
+      });
+    }
   } catch (e) {
     debugPrint("[WEB_UTILS] Error: $e");
-    try {
-      openedWindow.close();
-    } catch (_) {}
-
-    final tokens = ThemeManager().tokens;
+    _closeQuietly(openedWindow);
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: tokens.surface,
-        content: Text(
-          "${tr('sidebar.launchError')}: $e",
-          style: TextStyle(color: tokens.fg),
-        ),
-      ),
-    );
+    _notice(context, '${tr('sidebar.documentOpenError')}: $e');
   }
+}
+
+void _closeQuietly(html.WindowBase window) {
+  try {
+    window.close();
+  } catch (_) {}
+}
+
+void _notice(BuildContext context, String message) {
+  final tokens = ThemeManager().tokens;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      backgroundColor: tokens.surface,
+      content: Text(message, style: TextStyle(color: tokens.fg)),
+    ),
+  );
 }
 
 // --- HELPER FUNCTIONS (Restored Logic) ---
 
 void _handleMarkdownRender(
+  BuildContext context,
   html.WindowBase win,
   html.Blob blob,
   Map<String, dynamic> doc,
-  Completer c,
-  bool isDark,
 ) {
   final reader = html.FileReader();
+  reader.onError.listen((e) {
+    // The read itself failed: the blank popup must not stand in for the
+    // document (the old completer closed the window + surfaced the error).
+    debugPrint("[WEB_UTILS] FileReader error: $e");
+    _closeQuietly(win);
+    if (context.mounted) _notice(context, tr('sidebar.documentOpenError'));
+  });
   reader.onLoadEnd.listen((e) {
     try {
       final String text = reader.result as String;
@@ -124,13 +165,13 @@ void _handleMarkdownRender(
           "[WEB_UTILS] File too large for markdown render. Downloading.",
         );
         _downloadFallback(win, blob, doc);
-        c.complete();
         return;
       }
 
       final String htmlContent = md.markdownToHtml(text);
 
       // Determine styling based on mode
+      final bool isDark = ThemeManager().isDarkMode;
       final String bgColor = isDark ? '#0d1117' : '#ffffff';
       final String textColor = isDark ? '#c9d1d9' : '#24292e';
       final String preBg = isDark ? '#161b22' : '#f6f8fa';
@@ -144,13 +185,13 @@ void _handleMarkdownRender(
 <meta charset="utf-8">
 <title>${doc['title'] ?? 'Document'}</title>
 <style>
-  body { 
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
-    line-height: 1.6; 
-    padding: 40px; 
-    max-width: 900px; 
-    margin: 0 auto; 
-    color: $textColor; 
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+    padding: 40px;
+    max-width: 900px;
+    margin: 0 auto;
+    color: $textColor;
     background-color: $bgColor;
   }
   pre { background: $preBg; padding: 16px; border-radius: 6px; overflow-x: auto; }
@@ -173,10 +214,10 @@ $htmlContent
         const Duration(seconds: 15),
         () => html.Url.revokeObjectUrl(url),
       );
-      c.complete();
     } catch (err) {
+      debugPrint("[WEB_UTILS] Markdown render failed: $err");
       _downloadFallback(win, blob, doc);
-      c.completeError(err);
+      if (context.mounted) _notice(context, tr('sidebar.documentOpenError'));
     }
   });
   reader.readAsText(blob);
@@ -189,46 +230,44 @@ void _downloadFallback(
 ) {
   final url = html.Url.createObjectUrlFromBlob(blob);
   final anchor = html.AnchorElement(href: url)
-    ..download = doc['fileName'] ?? 'document.md';
+    ..download = doc['fileName'] ?? doc['file_name'] ?? 'document.md';
   anchor.click();
   html.Url.revokeObjectUrl(url);
   win.close();
 }
 
-Future<html.Blob> _unwrapBlob(html.Blob originalBlob, String mimeType) async {
-  if (originalBlob.type.contains('json')) {
-    final reader = html.FileReader();
-    final completer = Completer<html.Blob>();
+/// The serve path can answer a JSON envelope carrying the bytes base64
+/// (legacy /view shape); unwrap it into a typed blob. Anything unreadable
+/// rides as the original bytes.
+Future<html.Blob> _unwrapBytes(
+  Uint8List bytes,
+  String contentType,
+  String mimeType,
+) async {
+  final html.Blob originalBlob = html.Blob([bytes], contentType);
+  if (contentType.contains('json')) {
+    try {
+      final dynamic parsed = jsonDecode(utf8.decode(bytes));
+      String? content;
 
-    reader.onLoadEnd.listen((_) {
-      try {
-        final String jsonText = reader.result as String;
-        final dynamic parsed = jsonDecode(jsonText);
-        String? content;
-
-        if (parsed is Map) {
-          if (parsed.containsKey('data') && parsed['data'] is Map) {
-            content ??= parsed['data']['base64'] ?? parsed['data']['content'];
-          }
-          content ??= parsed['base64'] ?? parsed['content'] ?? parsed['file'];
+      if (parsed is Map) {
+        if (parsed.containsKey('data') && parsed['data'] is Map) {
+          content ??= parsed['data']['base64'] ?? parsed['data']['content'];
         }
-
-        if (content != null) {
-          try {
-            final bytes = base64Decode(content);
-            completer.complete(html.Blob([bytes], mimeType));
-          } catch (_) {
-            completer.complete(html.Blob([content], mimeType));
-          }
-        } else {
-          completer.complete(originalBlob);
-        }
-      } catch (_) {
-        completer.complete(originalBlob);
+        content ??= parsed['base64'] ?? parsed['content'] ?? parsed['file'];
       }
-    });
-    reader.readAsText(originalBlob);
-    return completer.future;
+
+      if (content != null) {
+        try {
+          final decoded = base64Decode(content);
+          return html.Blob([decoded], mimeType);
+        } catch (_) {
+          return html.Blob([content], mimeType);
+        }
+      }
+    } catch (_) {
+      return originalBlob;
+    }
   }
   return originalBlob;
 }
@@ -237,7 +276,10 @@ bool _isMarkdown(Map<String, dynamic> doc) {
   final String? type = doc['type']?.toString().toLowerCase();
   if (type == 'markdown' || type == 'md') return true;
   final String name =
-      (doc['fileName'] ?? doc['document_name'] ?? doc['title'])
+      (doc['fileName'] ??
+              doc['document_name'] ??
+              doc['file_name'] ??
+              doc['title'])
           ?.toString()
           .toLowerCase() ??
       '';
@@ -247,7 +289,10 @@ bool _isMarkdown(Map<String, dynamic> doc) {
 String _getMimeType(Map<String, dynamic> doc) {
   final String? type = doc['type']?.toString().toLowerCase();
   final String name =
-      (doc['fileName'] ?? doc['document_name'] ?? doc['title'])
+      (doc['fileName'] ??
+              doc['document_name'] ??
+              doc['file_name'] ??
+              doc['title'])
           ?.toString()
           .toLowerCase() ??
       '';

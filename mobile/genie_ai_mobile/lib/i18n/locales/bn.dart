@@ -1024,6 +1024,8 @@ const Map<String, dynamic> bnLocale = {
   "chatbot": {
     "sourcesBarLabel": "সম্পর্কিত উৎসসমূহ ({n})",
     "sourceUnavailable": "এই উৎসটি দেখার জন্য উপলব্ধ নয়।",
+    "okfOriginMissing": "এই সোর্স ডকুমেন্টটি ডকুমেন্ট রিপোজিটরিতে নেই।",
+    "okfOriginalSource": "মূল উৎস",
     "aiGeneratedNoDocs":
         "এআই-উৎপাদিত — লাইব্রেরির নথিপত্রের উপর ভিত্তি করে নয়",
     "translationUnavailable":

@@ -1011,6 +1011,8 @@ const Map<String, dynamic> arLocale = {
   "chatbot": {
     "sourcesBarLabel": "مصادر ذات صلة ({n})",
     "sourceUnavailable": "هذا المصدر غير متاح للعرض.",
+    "okfOriginMissing": "هذا المستند المصدر غير موجود في مستودع المستندات.",
+    "okfOriginalSource": "المصدر الأصلي",
     "aiGeneratedNoDocs":
         "مُولّد بواسطة الذكاء الاصطناعي — لا يعتمد على وثائق المكتبة",
     "translationUnavailable":

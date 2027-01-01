@@ -1027,6 +1027,8 @@ const Map<String, dynamic> swLocale = {
   "chatbot": {
     "sourcesBarLabel": "Vyanzo vinavyohusiana ({n})",
     "sourceUnavailable": "Chanzo hiki hakipatiki kutazamwa.",
+    "okfOriginMissing": "Hati hii ya chanzo haipo kwenye hazina ya hati.",
+    "okfOriginalSource": "Chanzo asili",
     "aiGeneratedNoDocs": "Imezalishwa na AI — haizingatii nyaraka za maktaba",
     "translationUnavailable":
         "Tafsiri hazipatikani — jibu hili linaweza kuwa na maandishi ambayo hayajatafsiriwa.",

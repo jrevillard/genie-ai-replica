@@ -317,4 +317,29 @@ void main() {
       expect(bad, isEmpty);
     });
   });
+
+  test('the citation notice keys resolve in every shipped locale', () {
+    // The sidebar's open ladder answers through these keys (#1938) — a
+    // locale missing one degrades to English silently (or worse, to the
+    // raw key for keys minted without a fallback), and mobile parity has
+    // no CI gate outside this suite. Asserted for EVERY shipped locale
+    // file.
+    const pinnedKeys = [
+      'auth.sessionExpired',
+      'sidebar.documentOpenError',
+      'chatbot.sourceUnavailable',
+      'chatbot.okfOriginMissing',
+      'chatbot.okfOriginalSource',
+    ];
+    final bad = <String>[];
+    for (final entry in shippedLocales.entries) {
+      for (final key in pinnedKeys) {
+        final value = resolveDottedKey(entry.value, key);
+        if (value is! String || value.isEmpty) {
+          bad.add('${entry.key}: $key');
+        }
+      }
+    }
+    expect(bad, isEmpty, reason: 'missing notice keys: ${bad.join(", ")}');
+  });
 }

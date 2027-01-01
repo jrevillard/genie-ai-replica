@@ -40,6 +40,15 @@ describe('api-client adapter', () => {
     });
   });
 
+  it('lets the options slot carry params, over the query bag', async () => {
+    await apiClient.read('users', { locale: 'en' }, { params: { page: 2 }, silent: true });
+
+    expect(axiosInstance.get).toHaveBeenCalledWith('https://api.example.com/api/users', {
+      params: { page: 2 },
+      silent: true
+    });
+  });
+
   it('creates a resource at the base URL', async () => {
     await apiClient.create('queries', { text: 'hi' }, { headers: { 'X-Test': '1' } });
 

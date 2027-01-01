@@ -254,6 +254,94 @@ test.describe('the edge upstream-reset retry (auth.request)', () => {
     expect(hits).toBe(1);
   });
 
+  test('a POST with the edgeResetRetry opt-in is retried — the sweep retract leg (#1892)', async () => {
+    // The #1864 retract is a POST whose EFFECT converges: retracting an
+    // already-retracted file is a no-op at the chunk level, and the sweep
+    // dedupes its candidates by id. The opt-in admits THAT caller's leg
+    // into the same bounded gate (same signature, same bound, verbatim
+    // last outcome) — it is a per-call admission, never a widening of
+    // POST at large: the test above stays the law for a bare POST.
+    server = await script(RESET_503, NO_CONTENT);
+
+    const res = await auth.request('POST', urlOf(server), {
+      body: { reason: 'sweep' },
+      edgeResetRetry: true
+    });
+    expect(res.status).toBe(204);
+    expect(res.data).toBeNull();
+    expect(hits).toBe(2);
+  });
+
+  test('a POST with the opt-in still never retries a product verdict', async () => {
+    // The opt-in admits the caller past the METHOD gate only — the
+    // signature gate is unchanged, and a JSON body is still the
+    // endpoint's own verdict whatever the method: a retract that the
+    // product REFUSED (dataprep's 500) is answered once.
+    server = await script((res) => {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: 'Dataprep retract failed' }));
+    });
+
+    const res = await auth.request('POST', urlOf(server), {
+      body: { reason: 'sweep' },
+      edgeResetRetry: true
+    });
+    expect(res.status).toBe(500);
+    expect(res.data).toHaveProperty('error', 'Dataprep retract failed');
+    expect(hits).toBe(1);
+  });
+
+  test('the opt-in POST honours the same bound — the LAST reset is rethrown verbatim', async () => {
+    // The bound is the shared engine's, but the opt-in arm could be
+    // re-derived without it: against a persistent reset the POST must
+    // stop at three attempts and carry the edge's own verdict out —
+    // the same exhaustion shape the GET arm pins above.
+    server = await script(RESET_503);
+    const error = await auth
+      .request('POST', urlOf(server), {
+        body: { reason: 'sweep' },
+        edgeResetRetry: true
+      })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.status).toBe(503);
+    expect(error.nonJsonBody).toBe(true);
+    expect(error.message).toContain('upstream connect error or disconnect/reset before headers');
+    expect(hits).toBe(3);
+  });
+
+  test('the opt-in on another stateful method is REFUSED, never silently ignored', async () => {
+    // The #1905 lesson, one layer down: an option the mechanism cannot
+    // honour must not be absorbed — a PATCH leg passing the flag in
+    // good faith would ride the bare transport believing it opted in,
+    // and the venue's once-per-load reset would fail it silently. The
+    // refusal is a REJECTION (the helper always returns a promise), and
+    // the server is never reached.
+    server = await script(NO_CONTENT);
+    const error = await auth
+      .request('PATCH', urlOf(server), {
+        body: { state: 'next' },
+        edgeResetRetry: true
+      })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('edgeResetRetry');
+    expect(hits).toBe(0);
+  });
+
+  test('the opt-in with a non-literal-true value is REFUSED, even on an idempotent method', async () => {
+    // The same boundary on the VALUE arm: `edgeResetRetry: 'yes'` (or 1)
+    // means no retry — the convergence argument names a deliberate
+    // opt-in, not a truthy one — so a caller that passes a truthy
+    // non-true on a GET is refused loud instead of getting the retry it
+    // believed it asked for.
+    server = await script(RESET_503, JSON_REPLY({ recovered: true }));
+    const error = await auth.request('GET', urlOf(server), { edgeResetRetry: 'yes' }).catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('edgeResetRetry');
+    expect(hits).toBe(0);
+  });
+
   test('a PUT on the edge reset is retried — RFC 7231 idempotent', async () => {
     // The admin surface's verb (realm-key rotation, the fixture converge):
     // a re-sent PUT lands in the same state, so the once-per-run reset

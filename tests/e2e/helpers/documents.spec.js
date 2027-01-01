@@ -152,6 +152,14 @@ test.describe('the sweep per-file delete (retract-then-delete, #1864)', () => {
   // method+path pins and only fails at the venue with a wave of 401s.
   const authed = (token) => ({ headers: { Authorization: `Bearer ${token}` } });
   const bearerCall = (method, path, token = 'tok') => [method, path, authed(token)];
+  // The retract leg carries the edgeResetRetry opt-in (#1892): its POST
+  // sits outside RFC 7231 idempotency, so the sanctioned edge-reset retry
+  // is per-call, not method-wide. The flag travels in the OPTIONS the
+  // sweep passes, and the sequence assertions below pin it beside the
+  // bearer header — the wiring regression (a refactor that drops the
+  // flag) is invisible to the transport's own spec, which passes its
+  // options explicitly.
+  const retractCall = (path, token = 'tok') => ['POST', path, { ...authed(token), edgeResetRetry: true }];
 
   const serving = (code = 'STILL_SERVING') => ({
     status: 409,
@@ -181,7 +189,7 @@ test.describe('the sweep per-file delete (retract-then-delete, #1864)', () => {
     // anonymous call (#1864 review).
     expect(t.calls).toEqual([
       bearerCall('DELETE', '/api/files/f123'),
-      bearerCall('POST', '/api/files/f123/retract'),
+      retractCall('/api/files/f123/retract'),
       bearerCall('DELETE', '/api/files/f123')
     ]);
   });
@@ -195,7 +203,7 @@ test.describe('the sweep per-file delete (retract-then-delete, #1864)', () => {
     expect(failure).toBe(
       'test-document-leftover.pdf: retract failed before delete (HTTP 500 — Dataprep retract failed)'
     );
-    expect(t.calls).toEqual([bearerCall('DELETE', '/api/files/f123'), bearerCall('POST', '/api/files/f123/retract')]);
+    expect(t.calls).toEqual([bearerCall('DELETE', '/api/files/f123'), retractCall('/api/files/f123/retract')]);
   });
 
   test('a failed retract surfaces the server details field', async () => {
@@ -219,7 +227,7 @@ test.describe('the sweep per-file delete (retract-then-delete, #1864)', () => {
       'test-document-leftover.pdf: retract failed before delete (HTTP 500 — Dataprep retract failed' +
         ' — details: {"success":false,"reason":"chunk cascade refused"})'
     );
-    expect(t.calls).toEqual([bearerCall('DELETE', '/api/files/f123'), bearerCall('POST', '/api/files/f123/retract')]);
+    expect(t.calls).toEqual([bearerCall('DELETE', '/api/files/f123'), retractCall('/api/files/f123/retract')]);
   });
 
   test('a 401 on the retract leg keeps the token-expiry diagnosis', async () => {
@@ -230,7 +238,7 @@ test.describe('the sweep per-file delete (retract-then-delete, #1864)', () => {
     const failure = await sweepDeleteOneFile(t.request, file, 'tok');
     expect(failure).toContain('the endpoint answered TOKEN_EXPIRED');
     expect(failure).toContain('on the retract after a STILL_SERVING refusal');
-    expect(t.calls).toEqual([bearerCall('DELETE', '/api/files/f123'), bearerCall('POST', '/api/files/f123/retract')]);
+    expect(t.calls).toEqual([bearerCall('DELETE', '/api/files/f123'), retractCall('/api/files/f123/retract')]);
   });
 
   test('a delete that still refuses after a successful retract carries the refusal', async () => {
@@ -245,7 +253,7 @@ test.describe('the sweep per-file delete (retract-then-delete, #1864)', () => {
     );
     expect(t.calls).toEqual([
       bearerCall('DELETE', '/api/files/f123'),
-      bearerCall('POST', '/api/files/f123/retract'),
+      retractCall('/api/files/f123/retract'),
       bearerCall('DELETE', '/api/files/f123')
     ]);
   });

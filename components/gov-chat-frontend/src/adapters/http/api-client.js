@@ -12,7 +12,10 @@ export function createApiClient({ axiosInstance, baseUrl }) {
     read(endpoint, query = {}, options = {}) {
       return axiosInstance.get(joinEndpoint(baseUrl, endpoint), {
         ...options,
-        params: query.params || query
+        // The options slot's own `params` wins (the spread order must not
+        // silently discard it); without one, the query bag rides as params
+        // (bare bag or the `{params}` form the port documents).
+        params: options.params ?? (query.params || query)
       });
     },
 

@@ -305,10 +305,10 @@ describeRender('VictoriaLogs scrape-host render gate', () => {
 });
 
 describeRender('VictoriaLogs URL render gate', () => {
-  // The URL row follows the VL family's empty-string rule
+  // The URL row follows the VL value rows' empty-string rule
   // (default(..., true), #3356): an operator who clears victorialogs_url
-  // ("") gets the in-stack Service URL back, not an empty env var. It is
-  // the one VL-family row that was missing the flag.
+  // ("") gets the in-stack Service URL back, not an empty env var. The
+  // retention/timeout rows keep the bare default (#3357).
   test.each([
     [undefined, 'http://victorialogs:9428'],
     ['http://logs.example.internal:9428', 'http://logs.example.internal:9428'],

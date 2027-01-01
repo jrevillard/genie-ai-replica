@@ -178,16 +178,20 @@ describe('adapters/arangodb user-directory', () => {
     });
   });
 
-  it('resolves one user identity by key', async () => {
-    const db = fakeDb([{ next: { sub: 'uuid-1', issSub: 'iss#sub' } }]);
+  it('resolves one user identity by key, carrying the tombstone digest', async () => {
+    const db = fakeDb([{ next: { sub: 'uuid-1', issSub: 'iss#sub', erasedKey: 'digest-1' } }]);
     const directory = createUserDirectory({ getDb: () => db });
 
-    await expect(directory.findIdentity('u1')).resolves.toEqual({ sub: 'uuid-1', issSub: 'iss#sub' });
+    await expect(directory.findIdentity('u1')).resolves.toEqual({
+      sub: 'uuid-1',
+      issSub: 'iss#sub',
+      erasedKey: 'digest-1'
+    });
 
     const [template] = db.query.mock.calls[0];
     expect(template.query).toContain('FOR u IN users');
     expect(template.query).toContain('FILTER u._key == ');
-    expect(template.query).toContain('RETURN { sub: u.sub, issSub: u.iss_sub }');
+    expect(template.query).toContain('RETURN { sub: u.sub, issSub: u.iss_sub, erasedKey: u.erased_key }');
     expect(Object.values(template.bindVars)).toContain('u1');
     expectDeclaredBindsMatchBound(db);
   });
@@ -199,11 +203,12 @@ describe('adapters/arangodb user-directory', () => {
     expectDeclaredBindsMatchBound(db);
   });
 
-  it('normalizes an unbound identity field to null', async () => {
-    const db = fakeDb([{ next: { sub: '', issSub: null } }]);
+  it('normalizes an unbound identity field to null (erased record: no identity, digest only)', async () => {
+    const db = fakeDb([{ next: { sub: '', issSub: null, erasedKey: 'digest-kept' } }]);
     await expect(createUserDirectory({ getDb: () => db }).findIdentity('u1')).resolves.toEqual({
       sub: null,
-      issSub: null
+      issSub: null,
+      erasedKey: 'digest-kept'
     });
     expectDeclaredBindsMatchBound(db);
   });

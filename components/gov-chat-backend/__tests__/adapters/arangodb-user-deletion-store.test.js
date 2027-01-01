@@ -1,6 +1,7 @@
 // Unit test of the arangodb user-deletion-store adapter with a fake db: it
-// pins the tombstone filter (digest bound, not computed in AQL), the remove
-// and the soft-delete write.
+// pins the tombstone filter (digest bound, not computed in AQL — the removal
+// connector's SHA256 comparison is the contract's one sanctioned AQL site),
+// the digest-targeted duplicate removal and the soft-delete write.
 const { createUserDeletionStore } = require('../../src/adapters/arangodb/user-deletion-store');
 
 function fakeDb(row) {
@@ -65,32 +66,54 @@ describe('adapters/arangodb user-deletion-store', () => {
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['iss#sub', 'T']));
   });
 
-  it('erases the document: identity nulls, section nulls and the kept tombstone', async () => {
+  it('erases the document structurally: KEEP of the system fields plus the erasure markers (#1469)', async () => {
     const { db, query } = fakeDb(undefined);
-    const sectionNulls = { healthMedical: null, emailVerified: null };
 
-    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', 'digest', sectionNulls);
+    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', 'digest');
 
     const [template] = query.mock.calls[0];
     expect(template.query).toContain('FILTER u._key == ');
-    expect(template.query).toContain('UPDATE u WITH MERGE({');
+    // Structural erasure: a REPLACE whose KEEP carries ONLY the system-owned
+    // fields (the connector's own fixed constant — erasedAt/updatedAt are
+    // written by the statement itself) — every other field drops, no
+    // null-list to maintain (#1469)
+    expect(template.query).toContain('REPLACE u WITH MERGE(KEEP(u, ');
+    expect(template.bindVars.value1).toEqual(['createdAt', 'deletedAt', 'erased_key']);
     expect(template.query).toContain('deleted: true');
     expect(template.query).toContain('erased_key: ');
     expect(template.query).toContain('? u.erased_key');
-    expect(template.query).toContain('iss_sub: null');
-    expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest', value2: sectionNulls });
+    expect(template.query).toContain('roles: []');
+    expect(template.query).toContain('active: false');
+    expect(template.bindVars.value2).toBe('digest');
   });
 
-  it('removes the racing duplicates by iss_sub, keeping the erased key', async () => {
+  it('keeps the existing tombstone on a re-delete (erasedKey null)', async () => {
     const { db, query } = fakeDb(undefined);
 
-    await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByIssSub('iss#sub', 'u1');
+    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', null);
 
     const [template] = query.mock.calls[0];
-    expect(template.query).toContain('FILTER u.iss_sub == ');
+    expect(template.query).toContain('? u.erased_key');
+    expect(template.bindVars.value2).toBeNull();
+  });
+
+  it('removes by tombstone digest in ONE atomic statement (#1458)', async () => {
+    const { db, query } = fakeDb(undefined);
+
+    await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByTombstone('digest', 'u1');
+
+    const [template] = query.mock.calls[0];
+    // The candidate filter REQUIRES a non-null iss_sub: an erased document
+    // (iss_sub absent) can never match — the #1458 mass-REMOVE hazard is
+    // structurally impossible whatever the bound digest is
+    expect(template.query).toContain('u.iss_sub != null');
     expect(template.query).toContain('u._key != ');
+    // Digest-targeted: the candidate's iss_sub must hash to the bound
+    // tombstone digest, server-side (one statement — the digest comparison
+    // and the REMOVE share the query's snapshot)
+    expect(template.query).toContain('SHA256(u.iss_sub) == ');
     expect(template.query).toContain('REMOVE u IN users');
-    expect(template.bindVars).toEqual({ value0: 'iss#sub', value1: 'u1' });
+    expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest' });
   });
 
   it('answers null when no document matches the soft delete', async () => {

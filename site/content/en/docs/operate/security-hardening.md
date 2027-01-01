@@ -25,7 +25,7 @@ pins:
   - "api-gateway-solution/nginx/conf/security-headers.inc:11: add_header X-Frame-Options"
   - "api-gateway-solution/nginx/conf/security-headers.inc:15: add_header Strict-Transport-Security"
   - "api-gateway-solution/nginx/conf/security-headers.inc:18: add_header Referrer-Policy"
-  - "components/document-repository/src/controllers/fileController.js:693: async downloadFile(req, res) {"
+  - "components/document-repository/src/controllers/fileController.js:733: async downloadFile(req, res) {"
   - "components/gov-chat-backend/src/host/main.js:103: const connectSrcUrls = ("
   - "components/gov-chat-backend/src/host/main.js:244: app.disable('x-powered-by');"
   - "components/gov-chat-backend/src/host/main.js:276: app.use((req, res, next) => {"

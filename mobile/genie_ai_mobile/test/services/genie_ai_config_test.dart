@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/services/connectivity_service.dart';
 import 'package:genie_ai_mobile/services/genie_ai_config.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/debug_print_capture.dart';
 
@@ -21,11 +23,28 @@ void main() {
   // fetch is pinned to a deterministic answer per test (null = the
   // bundled fallback), and the service's statics reset between tests
   // (a singleton's load-once guard must not leak one test's document
-  // into the next).
+  // into the next). The persisted tier (#3374) is device state: the
+  // mock store starts empty every test, so no test inherits another
+  // test's persisted document.
   setUp(() {
     GenieAiConfig.reset();
     GenieAiConfig.fetchRuntimeConfig = () async => null;
+    SharedPreferences.setMockInitialValues(<String, Object>{});
   });
+
+  tearDown(() {
+    ConnectivityService.resetForTesting();
+  });
+
+  /// Seeds the persisted tier (#3374) with a minimal document — the
+  /// offline-start / stored-tier tests' one-line fixture.
+  void seedStoredConfig([String title = 'LastKnown']) {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      GenieAiConfig.lastKnownConfigKey: jsonEncode(<String, dynamic>{
+        'app': {'title': title},
+      }),
+    });
+  }
 
   group('validateQuickHelpButtons', () {
     // The report channel is the app's log surface (debugPrint — the
@@ -485,6 +504,179 @@ void main() {
           );
           final data = await rootBundle.load(GenieAiConfig.iconPath);
           expect(data, isNotNull);
+        },
+      );
+
+      test('an offline start with a stored copy skips the fetch', () async {
+        // #3371: with a stored copy, an offline fetch can only burn its
+        // timeout before the stored tier answers anyway.
+        seedStoredConfig();
+        ConnectivityService().setUserOfflineMode(true);
+        var fetches = 0;
+        GenieAiConfig.fetchRuntimeConfig = () async {
+          fetches += 1;
+          return null;
+        };
+
+        await GenieAiConfig.load();
+
+        expect(fetches, 0, reason: 'the stored copy answers — no fetch');
+        expect(GenieAiConfig.title, 'LastKnown');
+        expect(GenieAiConfig.isLoaded, isTrue);
+      });
+
+      test(
+        'an offline start without a stored copy attempts the fetch',
+        () async {
+          // #3371's review fix: the skip is gated on a stored copy. A
+          // fresh install attempts the fetch even offline — connectivity's
+          // verdict is not infallible (the plugin's false "none", split-DNS
+          // networks), and with nothing stored the attempt is the only
+          // path to the deployment's document. A truly offline fresh
+          // install pays the fetch timeout, the pre-#3371 behaviour.
+          ConnectivityService().setUserOfflineMode(true);
+          var fetches = 0;
+          GenieAiConfig.fetchRuntimeConfig = () async {
+            fetches += 1;
+            return null;
+          };
+
+          await GenieAiConfig.load();
+
+          expect(fetches, 1);
+          expect(GenieAiConfig.title, 'GENIE.AI');
+          expect(GenieAiConfig.isLoaded, isTrue);
+        },
+      );
+
+      test(
+        'a malformed app.icon rejects the whole document (atomic adoption)',
+        () async {
+          // #3373: a string-typed icon throws at the derived read. The
+          // commit is the LAST statement of the adoption, so the throw
+          // leaves the previous state intact — never the split partition
+          // where `config` was adopted while isLoaded stayed false.
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {'title': 'Served', 'icon': 'logo.png'},
+              });
+
+          await GenieAiConfig.load();
+
+          // The ONE coherent partition: nothing of the served document
+          // adopted — the ladder falls through to the bundled copy (the
+          // web's loader rejects a shape-broken file the same
+          // all-or-nothing way).
+          expect(GenieAiConfig.title, 'GENIE.AI');
+          expect(jsonEncode(GenieAiConfig.config), isNot(contains('Served')));
+          expect(GenieAiConfig.isLoaded, isTrue);
+        },
+      );
+
+      test(
+        'a served document that fails adoption falls back to the stored copy',
+        () async {
+          // #3373's review fix: a served candidate that decodes but
+          // fails a derived read is rejected whole and the NEXT tier
+          // answers — one bad publish must not demote the app past a
+          // good stored copy, and the bad body must not replace the
+          // stored one.
+          seedStoredConfig();
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {'title': 'Served', 'icon': 'logo.png'},
+              });
+
+          await GenieAiConfig.load();
+
+          expect(GenieAiConfig.title, 'LastKnown');
+          expect(GenieAiConfig.isLoaded, isTrue);
+          final prefs = await SharedPreferences.getInstance();
+          final body = prefs.getString(GenieAiConfig.lastKnownConfigKey);
+          expect(body, isNotNull);
+          expect(
+            (json.decode(body!) as Map<String, dynamic>)['app']['title'],
+            'LastKnown',
+          );
+        },
+      );
+
+      test('a document that failed adoption is not persisted', () async {
+        // #3374's persist gate: only a PROVEN-coherent document reaches
+        // the store — a rejected one must not poison the next offline
+        // start with the very shape that broke this one.
+        GenieAiConfig.fetchRuntimeConfig = () async =>
+            jsonEncode(<String, dynamic>{
+              'app': {'title': 'Served', 'icon': 'logo.png'},
+            });
+
+        await GenieAiConfig.load();
+
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString(GenieAiConfig.lastKnownConfigKey), isNull);
+      });
+
+      test(
+        'a successful served fetch is persisted for the next offline start',
+        () async {
+          GenieAiConfig.fetchRuntimeConfig = () async =>
+              jsonEncode(<String, dynamic>{
+                'app': {'title': 'Served'},
+              });
+
+          await GenieAiConfig.load();
+          // The persist is unawaited (off the startup critical path);
+          // drain the microtask chain it rides before reading the store.
+          await Future<void>.delayed(Duration.zero);
+
+          final prefs = await SharedPreferences.getInstance();
+          final body = prefs.getString(GenieAiConfig.lastKnownConfigKey);
+          expect(body, isNotNull);
+          expect(
+            (json.decode(body!) as Map<String, dynamic>)['app']['title'],
+            'Served',
+          );
+        },
+      );
+
+      test('the stored copy answers when the fetch cannot', () async {
+        // #3374: the offline-start tier BETWEEN the served fetch and the
+        // bundled asset — the deployment's branding survives an offline
+        // start instead of silently reverting to the bundle.
+        seedStoredConfig();
+        // fetchRuntimeConfig pinned to null by the suite setUp (the
+        // transport failed / the device is offline).
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.title, 'LastKnown');
+        expect(GenieAiConfig.config['app']['title'], 'LastKnown');
+        expect(GenieAiConfig.isLoaded, isTrue);
+      });
+
+      test('a served config beats the stored copy', () async {
+        seedStoredConfig();
+        GenieAiConfig.fetchRuntimeConfig = () async =>
+            jsonEncode(<String, dynamic>{
+              'app': {'title': 'Served'},
+            });
+
+        await GenieAiConfig.load();
+
+        expect(GenieAiConfig.title, 'Served');
+      });
+
+      test(
+        'a malformed stored body falls through to the bundled copy',
+        () async {
+          SharedPreferences.setMockInitialValues(<String, Object>{
+            GenieAiConfig.lastKnownConfigKey: '{not json',
+          });
+
+          await GenieAiConfig.load();
+
+          expect(GenieAiConfig.title, 'GENIE.AI');
+          expect(GenieAiConfig.isLoaded, isTrue);
         },
       );
     });

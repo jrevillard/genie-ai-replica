@@ -38,7 +38,11 @@ List<dynamic> quickHelpTreeFixture() => <dynamic>[
 
 /// The REAL bundled configuration, read OUTSIDE the widget tests' fake
 /// async — an asset load awaited inside testWidgets never completes —
-/// with the buttons replaced by the cards the scenario needs. Encoded
+/// with the buttons replaced by the cards the scenario needs. The same
+/// constraint binds GenieAiConfig.load(): it must never gain an
+/// UNCONDITIONAL bundled-asset read, or a testWidgets body that awaits
+/// it before the mock is installed hangs the suite (bit once, #3373's
+/// review chain). Encoded
 /// ONCE per scenario: the mock serves the same bytes for every request.
 Future<Uint8List> chatbotConfigBytesWithButtons(
   List<Map<String, dynamic>> buttons,

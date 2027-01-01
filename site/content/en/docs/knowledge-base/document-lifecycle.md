@@ -8,6 +8,7 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-18
 pins:
   - "components/document-repository/src/controllers/fileController.js:136: BUNDLE_PROTECTED"
+  - "components/document-repository/src/controllers/fileController.js:306: .valid('Pending', 'Ingesting'"
 ---
 
 Every document in the knowledge base has a lifecycle: it is uploaded, processed,
@@ -39,9 +40,9 @@ Only documents in the **`Ingested`** or **`Ingested with Warnings`** state
 contribute to answers. A document stuck in `Ingesting` or in `Ingestion Error`
 is invisible to retrieval.
 
-The Joi schema that validates these values lives at
-`components/document-repository/src/controllers/fileController.js:96`. The set of
-states is enforced at the API boundary.
+The `updateStatusSchema` Joi object in
+`components/document-repository/src/controllers/fileController.js` validates these
+values. The set of states is enforced at the API boundary.
 
 ## Uploading
 

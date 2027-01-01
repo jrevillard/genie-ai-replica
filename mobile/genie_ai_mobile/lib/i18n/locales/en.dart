@@ -1022,6 +1022,9 @@ const Map<String, dynamic> enLocale = {
   "chatbot": {
     "sourcesBarLabel": "Related sources ({n})",
     "sourceUnavailable": "This source is not available to view.",
+    "okfOriginMissing":
+        "This source document is not in the document repository.",
+    "okfOriginalSource": "Original source",
     "placeholder": "Type your query here...",
     "aiGeneratedNoDocs": "AI-generated — not based on library documents",
     "translationUnavailable":

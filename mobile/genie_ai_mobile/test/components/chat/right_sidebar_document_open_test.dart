@@ -1,0 +1,198 @@
+// #1938 — the sidebar's document rung was DEAD: main.dart passed
+// accessToken '' and the hand-built `?access_token=` URL would 401 anyway
+// (doc-repo reads the Authorization header only). What must hold now:
+//
+// 1. a document row fetches the file through the AUTHENTICATED CLIENT —
+//    the /viewbrowser endpoint, no access_token query parameter;
+// 2. CAP-4 origin rows render under an OKF concept card that names its
+//    sources (the Vue citizen surface's rows, mirrored);
+// 3. tapping a working origin fetches it through the same client;
+// 4. a gone origin answers the honest unavailable notice, never a dead tap.
+//
+// The OS-open verb past the fetch (temp file + OpenFilex on Android/iOS)
+// is platform glue the harness cannot execute — the tests cover the fetch
+// contract and the response ladder; the glue is analyze-verified.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/components/chat/right_sidebar_component.dart';
+import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
+import 'package:genie_ai_mobile/services/i18n_service.dart';
+import 'package:http/http.dart' as http;
+
+import '../../okf/helpers/browser_fakes.dart';
+
+/// Records the requests it is handed and answers a canned PDF body.
+class FakeRepositoryClient extends http.BaseClient {
+  final List<Uri> requested = [];
+  int status = 200;
+  Uint8List body = Uint8List.fromList(utf8.encode('%PDF-1.4 fake'));
+  String contentType = 'application/pdf';
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    requested.add(request.url);
+    return http.StreamedResponse(
+      Stream.value(body),
+      status,
+      headers: {'content-type': contentType},
+    );
+  }
+}
+
+void main() {
+  late FakeConceptBrowserRepository fake;
+  late FakeRepositoryClient client;
+  late ProviderContainer container;
+
+  setUp(() {
+    fake = FakeConceptBrowserRepository();
+    client = FakeRepositoryClient();
+    container = ProviderContainer(
+      overrides: [conceptBrowserRepositoryProvider.overrideWithValue(fake)],
+    );
+    addTearDown(container.dispose);
+  });
+
+  Future<void> pumpSidebar(
+    WidgetTester tester, {
+    List<Map> documents = const [],
+  }) async {
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          home: Scaffold(
+            body: RightSidebarComponent(
+              relatedDocuments: documents,
+              httpClient: client,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+  }
+
+  /// Bounded settle: pump until [done] turns true or [maxPumps] frames —
+  /// pumpAndSettle only drains frames (and never settles past a pending
+  /// fetch future), so the condition, not frame quiescence, ends the wait.
+  Future<void> settleUntil(
+    WidgetTester tester,
+    bool Function() done, {
+    int maxPumps = 30,
+  }) async {
+    for (var i = 0; i < maxPumps; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (done()) return;
+    }
+    fail('settleUntil exhausted $maxPumps pumps');
+  }
+
+  testWidgets('a document row fetches through the authenticated client — '
+      'viewbrowser, no token in the URL', (tester) async {
+    const doc = {
+      'id': 'file-1',
+      'fileName': 'report.pdf',
+      'title': 'The report',
+    };
+    await pumpSidebar(tester, documents: [doc]);
+    expect(find.text('The report'), findsOneWidget);
+
+    await tester.tap(find.text('The report'));
+    await settleUntil(tester, () => client.requested.isNotEmpty);
+
+    expect(client.requested, hasLength(1));
+    final url = client.requested.single;
+    expect(url.path, contains('/api/files/file-1/viewbrowser'));
+    expect(
+      url.queryParameters.containsKey('access_token'),
+      isFalse,
+      reason:
+          'The raw ?access_token= URL param is the bearer-leak the issue '
+          'retires — the token rides the Authorization header.',
+    );
+  });
+
+  testWidgets('CAP-4 origin rows render under an OKF concept card', (
+    tester,
+  ) async {
+    const doc = {
+      'source': 'okf-concept',
+      'repo_id': 'repo-9',
+      'concept_id': 'svc',
+      'document_name': 'Service Directory',
+      'okfSources': [
+        {'kind': 'file', 'file_id': 'f-1', 'file_name': 'source.pdf'},
+        {'resource': 'https://example.test/gone.txt', 'missing': true},
+      ],
+    };
+    await pumpSidebar(tester, documents: [doc]);
+
+    expect(find.text('source.pdf'), findsOneWidget);
+    expect(
+      find.textContaining('example.test'),
+      findsOneWidget,
+      reason: 'the origin label falls back to the resource',
+    );
+    expect(
+      find.text(tr('chatbot.okfOriginMissing')),
+      findsOneWidget,
+      reason: 'a missing origin is named, not clickable',
+    );
+  });
+
+  testWidgets('tapping a working origin fetches it through the client', (
+    tester,
+  ) async {
+    const doc = {
+      'source': 'okf-concept',
+      'repo_id': 'repo-9',
+      'concept_id': 'svc',
+      'document_name': 'Service Directory',
+      'okfSources': [
+        {'kind': 'file', 'file_id': 'f-1', 'file_name': 'source.pdf'},
+      ],
+    };
+    await pumpSidebar(tester, documents: [doc]);
+
+    await tester.tap(find.text('source.pdf'));
+    await settleUntil(tester, () => client.requested.isNotEmpty);
+
+    expect(client.requested, hasLength(1));
+    expect(
+      client.requested.single.path,
+      contains('/api/files/f-1/viewbrowser'),
+    );
+  });
+
+  testWidgets('a gone origin answers the honest unavailable notice', (
+    tester,
+  ) async {
+    client.status = 404;
+    const doc = {
+      'source': 'okf-concept',
+      'repo_id': 'repo-9',
+      'concept_id': 'svc',
+      'document_name': 'Service Directory',
+      'okfSources': [
+        {'kind': 'file', 'file_id': 'f-gone', 'file_name': 'gone.pdf'},
+      ],
+    };
+    await pumpSidebar(tester, documents: [doc]);
+
+    await tester.tap(find.text('gone.pdf'));
+    await settleUntil(
+      tester,
+      () => find.text(tr('chatbot.sourceUnavailable')).evaluate().isNotEmpty,
+    );
+
+    expect(client.requested, hasLength(1));
+    expect(find.text(tr('chatbot.sourceUnavailable')), findsOneWidget);
+  });
+}

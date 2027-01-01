@@ -427,8 +427,6 @@ class _MainScreenState extends State<MainScreen> {
   Widget build(BuildContext context) {
     final double screenWidth = MediaQuery.of(context).size.width;
     final bool isWideScreen = screenWidth > 1200;
-    final String? accessToken =
-        widget.user['accessToken'] ?? widget.user['token'];
 
     final Color binderColor = widget.isDarkMode
         ? ThemeManager().tokens.accent
@@ -448,7 +446,7 @@ class _MainScreenState extends State<MainScreen> {
           ? null
           : RightSidebarComponent(
               relatedDocuments: _currentRelatedDocuments,
-              accessToken: accessToken,
+              httpClient: widget.httpClient,
             ),
       drawerScrimColor: ThemeManager().tokens.scrim,
       drawerEdgeDragWidth: 40,
@@ -517,7 +515,7 @@ class _MainScreenState extends State<MainScreen> {
                           width: 420,
                           child: RightSidebarComponent(
                             relatedDocuments: _currentRelatedDocuments,
-                            accessToken: accessToken,
+                            httpClient: widget.httpClient,
                           ),
                         ),
                     ],

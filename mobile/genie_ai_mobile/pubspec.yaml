@@ -63,6 +63,7 @@ dependencies:
   talker_flutter: ^4.5.0
 
   shared_preferences: ^2.5.5
+  open_filex: ^5.0.0
 
 dev_dependencies:
   flutter_test:

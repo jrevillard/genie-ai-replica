@@ -1023,6 +1023,9 @@ const Map<String, dynamic> esLocale = {
   "chatbot": {
     "sourcesBarLabel": "Fuentes relacionadas ({n})",
     "sourceUnavailable": "Esta fuente no está disponible para ver.",
+    "okfOriginMissing":
+        "Este documento de origen no está en el repositorio de documentos.",
+    "okfOriginalSource": "Fuente original",
     "placeholder": "Escribe tu consulta aquí...",
     "aiGeneratedNoDocs":
         "Generado por IA — no basado en los documentos de la biblioteca",

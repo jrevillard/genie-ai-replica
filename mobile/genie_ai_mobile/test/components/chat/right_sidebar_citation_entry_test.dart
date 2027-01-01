@@ -41,10 +41,7 @@ void main() {
           // (the machine-level flake); the contracts here are tap → route.
           theme: ThemeData(splashFactory: NoSplash.splashFactory),
           home: Scaffold(
-            body: RightSidebarComponent(
-              relatedDocuments: documents,
-              accessToken: null,
-            ),
+            body: RightSidebarComponent(relatedDocuments: documents),
           ),
         ),
       ),

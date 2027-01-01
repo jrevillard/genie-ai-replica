@@ -671,13 +671,15 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
         ),
         maxLines: multiline ? 4 : 1,
         onChanged: (v) {
-          setState(() {
-            _formData[section] ??= {};
-            _formData[section][field] = v.isEmpty ? null : v;
-            debugPrint(
-              '[UI] TextField updated $section.$field = "${v.isEmpty ? "null" : v}"',
-            );
-          });
+          // #2018: NO setState here. The TextFormField owns its displayed
+          // text state — a setState on every keystroke rebuilt the whole
+          // 12-section screen (the rebuild churn the profile screen cannot
+          // be interacted with under). Recording the value is enough.
+          _formData[section] ??= {};
+          _formData[section][field] = v.isEmpty ? null : v;
+          debugPrint(
+            '[UI] TextField updated $section.$field = "${v.isEmpty ? "null" : v}"',
+          );
         },
       ),
     );
@@ -720,11 +722,12 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
             ) // Translate Item
             .toList(),
         onChanged: (v) {
-          setState(() {
-            _formData[section] ??= {};
-            _formData[section][field] = v;
-            debugPrint('[UI] Dropdown updated $section.$field = "$v"');
-          });
+          // #2018: NO setState here — the DropdownButtonFormField displays
+          // its own selection; a full-screen setState per pick is the same
+          // 12-section rebuild churn the text fields shed.
+          _formData[section] ??= {};
+          _formData[section][field] = v;
+          debugPrint('[UI] Dropdown updated $section.$field = "$v"');
         },
       ),
     );

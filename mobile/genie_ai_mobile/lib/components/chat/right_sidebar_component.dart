@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:openapi/api.dart' as openapi;
 import 'package:genie_ai_mobile/utils/theme_manager.dart';
@@ -18,7 +18,6 @@ import 'package:genie_ai_mobile/design_system/components/ds_card.dart';
 import 'package:genie_ai_mobile/okf/okf_citation_open.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
 import 'package:genie_ai_mobile/utils/okf_citation.dart';
-import 'package:genie_ai_mobile/config/keycloak_config.dart';
 import 'package:genie_ai_mobile/providers/api_providers.dart';
 
 // --- CONDITIONAL IMPORT ---
@@ -27,12 +26,17 @@ import 'package:genie_ai_mobile/components/chat/stub_file_utils.dart'
 
 class RightSidebarComponent extends ConsumerStatefulWidget {
   final List<dynamic> relatedDocuments;
-  final String? accessToken;
+
+  /// The authenticated HTTP client (#1938): the AuthInterceptor injects
+  /// the Authorization header (and refreshes + retries on a 401), so the
+  /// document rung never carries a token in a URL. Null = the doc rung
+  /// answers the auth notice — the fetch would not be authenticated.
+  final http.Client? httpClient;
 
   const RightSidebarComponent({
     super.key,
     required this.relatedDocuments,
-    this.accessToken,
+    this.httpClient,
   });
 
   @override
@@ -318,7 +322,11 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
     return allLabels.join(", ");
   }
 
-  // RESTORED: Original File Opening Logic
+  // The ONE opening ladder (#1938): the OKF action lives in the shared
+  // opener, the external-URL rung keeps its `<HOST>` guard, and the
+  // doc-repository rung fetches through the AUTHENTICATED client — no
+  // `?access_token=` in a URL (doc-repo reads the Authorization header
+  // only; a URL-carried bearer leaks into history and process lists).
   Future<void> _openDocument(Map<String, dynamic> doc) async {
     // CAP-3 (chat-source resolution): the OKF action lives in the ONE
     // shared opener (`openOkfCitation` — browse push + the themed
@@ -370,48 +378,42 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
       return;
     }
 
-    final String? token = widget.accessToken;
-    if (token == null || token.isEmpty) {
+    if (!mounted) return;
+    await openRepositoryFile(
+      context: context,
+      client: widget.httpClient,
+      fileId: fileId,
+      docMetadata: doc,
+      logTag: 'sidebar.docOpen',
+    );
+  }
+
+  /// CAP-4 (W5): an origin document an OKF concept card names — the same
+  /// secondary rows the Vue citizen surface renders. A row without a file
+  /// id is a FACT, not a click (the web twin's missing-note row).
+  Future<void> _openOriginDocument(Map<String, dynamic> origin) async {
+    final String? fileId = origin['file_id']?.toString();
+    if (fileId == null || fileId.isEmpty) {
       final tokens = ThemeManager().tokens;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: tokens.surface,
           content: Text(
-            tr('sidebar.authError'),
+            tr('chatbot.okfOriginMissing'),
             style: TextStyle(color: tokens.fg),
           ),
         ),
       );
       return;
     }
-
-    if (kIsWeb) {
-      await openWebFile(
-        context: context,
-        fileId: fileId,
-        accessToken: token,
-        docMetadata: doc,
-      );
-    } else {
-      final String viewUrl = '${getConfig().backendUrl}/api/files/$fileId/view';
-      final String urlWithToken = '$viewUrl?access_token=$token';
-      final Uri uri = Uri.parse(urlWithToken);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        if (!mounted) return;
-        final tokens = ThemeManager().tokens;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: tokens.surface,
-            content: Text(
-              tr('sidebar.launchError'),
-              style: TextStyle(color: tokens.fg),
-            ),
-          ),
-        );
-      }
-    }
+    if (!mounted) return;
+    await openRepositoryFile(
+      context: context,
+      client: widget.httpClient,
+      fileId: fileId,
+      docMetadata: origin,
+      logTag: 'sidebar.originOpen',
+    );
   }
 
   // ===========================================================================
@@ -718,11 +720,98 @@ class _RightSidebarComponentState extends ConsumerState<RightSidebarComponent> {
               if (id.isNotEmpty) _buildDetailRow(tr('sidebar.id'), id, tokens),
               _buildDetailRow(tr('sidebar.labels'), labels, tokens),
               _buildDetailRow(tr('sidebar.confidence'), confidence, tokens),
+              ..._buildOriginRows(doc, tokens),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// CAP-4 (W5): the origin documents an OKF concept card names — the same
+  /// secondary rows the Vue citizen surface renders under the answer cards
+  /// and this sidebar. A row the store settled as MISSING is a fact, not a
+  /// click: the muted row names it, the working file keeps its tap.
+  List<Widget> _buildOriginRows(Map<String, dynamic> doc, AppTokens tokens) {
+    final dynamic sources = doc['okfSources'];
+    if (!isOkfConceptCitation(doc) || sources is! List || sources.isEmpty) {
+      return const [];
+    }
+    return [
+      for (var i = 0; i < sources.length; i++)
+        if (sources[i] is Map)
+          _buildOriginRow(
+            (sources[i] as Map).cast<String, dynamic>(),
+            i,
+            tokens,
+          ),
+    ];
+  }
+
+  Widget _buildOriginRow(
+    Map<String, dynamic> origin,
+    int index,
+    AppTokens tokens,
+  ) {
+    final String label = _originLabel(origin);
+    final bool missing =
+        origin['missing'] == true ||
+        origin['file_id'] == null ||
+        origin['file_id'].toString().isEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(top: DsSpacing.xs),
+      child: InkWell(
+        onTap: missing ? null : () => _openOriginDocument(origin),
+        borderRadius: BorderRadius.circular(DsRadii.sm),
+        child: Padding(
+          padding: const EdgeInsets.all(DsSpacing.xs),
+          child: Row(
+            children: [
+              Icon(
+                Icons.description,
+                size: 14,
+                color: missing ? tokens.muted : tokens.accent,
+              ),
+              const SizedBox(width: DsSpacing.xs),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: tokens.textXs,
+                    color: missing ? tokens.muted : tokens.fg,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (missing)
+                Text(
+                  tr('chatbot.okfOriginMissing'),
+                  style: TextStyle(
+                    fontSize: tokens.textXs,
+                    fontStyle: FontStyle.italic,
+                    color: tokens.muted,
+                  ),
+                )
+              else
+                Icon(Icons.open_in_new, size: 14, color: tokens.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The web twin's originLabel: the file name, else the resource, else
+  /// the localized "original source" label. Scheme stripped, bounded.
+  String _originLabel(Map origin) {
+    final String name =
+        (origin['file_name'] ?? origin['resource'])?.toString() ?? '';
+    if (name.isNotEmpty) {
+      final String stripped = name.replaceFirst(RegExp(r'^https?://'), '');
+      return stripped.length > 60 ? stripped.substring(0, 60) : stripped;
+    }
+    return tr('chatbot.okfOriginalSource');
   }
 
   Widget _buildDetailRow(String label, String value, AppTokens tokens) {

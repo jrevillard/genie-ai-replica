@@ -276,11 +276,10 @@ describeRender('VictoriaLogs tenant split render gate', () => {
   ])('tenant %s renders combined %s, account %s and project %s', (tenant, combined, account, project) => {
     const text = renderCase('nvidia', 'env', [`victorialogs_tenant_id="${tenant}"`]);
     expect({
-      tenant,
       combined: variable(text, 'VICTORIALOGS_TENANT_ID'),
       account: variable(text, 'VICTORIALOGS_TENANT_ID_ACCOUNT_ID'),
       project: variable(text, 'VICTORIALOGS_TENANT_ID_PROJECT_ID')
-    }).toEqual({ tenant, combined, account, project });
+    }).toEqual({ combined, account, project });
   });
 
   test('the unset tenant keeps the 0:0 default on both rows', () => {

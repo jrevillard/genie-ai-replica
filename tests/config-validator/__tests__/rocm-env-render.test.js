@@ -630,6 +630,35 @@ describeRender('Boolean flag spelling gate (#3362)', () => {
     expect(variable(renderCase('nvidia', 'env', ['email_secure=true']), 'EMAIL_SECURE')).toBe('true');
     expect(variable(renderCase('nvidia', 'env', ['email_secure=false']), 'EMAIL_SECURE')).toBe('false');
   });
+
+  test('a NULL flag reads as off — the rows and the observability block alike', () => {
+    // A YAML null is DEFINED, so a reader that only tests the value's
+    // spelling sees "none" — which is not in any off-list. The rows fall
+    // back on their documented default (0) and so must the block that
+    // guards the Grafana/OTel rows, or the .env carries the block while
+    // ENABLE_OBSERVABILITY says 0.
+    const nulls = renderCase('nvidia', 'env', [
+      'enable_observability=null',
+      'okf_enabled=null',
+      'agent_web_search_enabled=null'
+    ]);
+    expect(variable(nulls, 'ENABLE_OBSERVABILITY')).toBe('0');
+    expect(variable(nulls, 'OKF_ENABLED')).toBe('0');
+    expect(variable(nulls, 'AGENT_WEB_SEARCH_ENABLED')).toBe('0');
+    expect(variable(nulls, 'PII_SERVICE_ENABLED')).toBe('0');
+    expect(variable(nulls, 'GRAFANA_ADMIN_USER')).toBeNull();
+  });
+
+  test('the observability block follows its flag: on renders it, off does not', () => {
+    // The block is a second reader of the same flag (the Grafana and OTel
+    // rows). It must render exactly when the flag row says 1.
+    const on = renderCase('nvidia', 'env', ['enable_observability=true']);
+    const off = renderCase('nvidia', 'env', ['enable_observability=false']);
+    expect(variable(on, 'ENABLE_OBSERVABILITY')).toBe('1');
+    expect(variable(on, 'GRAFANA_ADMIN_USER')).toBe('admin');
+    expect(variable(off, 'ENABLE_OBSERVABILITY')).toBe('0');
+    expect(variable(off, 'GRAFANA_ADMIN_USER')).toBeNull();
+  });
 });
 
 describeRender('Empty-string group-var fallback gate — observability block (#3359)', () => {

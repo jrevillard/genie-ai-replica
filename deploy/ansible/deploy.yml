@@ -29,16 +29,17 @@
         msg: "Deploying to {{ inventory_hostname }} (groups: {{ group_names | join(', ') }})"
 
 # The profile/flag gates of this playbook read their flag through ONE
-# spelling — `| string | trim` before every comparison — and this play
-# refuses a value that spelling cannot interpret BEFORE any gate runs.
-# An operator who writes the value UNQUOTED in group_vars
-# (okf_enabled: 1) hands the gate an INTEGER, and Jinja does not
-# coerce an int to a string for equality (`1 == '1'` is False): a bare
-# comparison against the string literal then takes the wrong branch
-# SILENTLY — the observability profile is dropped, the opea profile comes ON
-# when it should be off, or an unservable-search-mode refusal never fires. A
-# value no gate can read must stop the deployment, not park a tier in
-# silence.
+# spelling per family — a SWITCH reads `| string | trim | lower` and tests
+# membership in the off-list (['', 'false', '0']); a COUNT reads
+# `| string | trim` and tests `!= '0'` — and this play refuses a value
+# that spelling cannot interpret BEFORE any gate runs. An operator who
+# writes the value UNQUOTED in group_vars (okf_enabled: true) hands the
+# gate a BOOLEAN, and Jinja renders it as the capitalized string "True":
+# a comparison against the string literal '1' then takes the wrong branch
+# SILENTLY — the observability profile is dropped, the opea profile comes
+# ON when it should be off, or an unservable-search-mode refusal never
+# fires. A value no gate can read must stop the deployment, not park a
+# tier in silence.
 - name: GENIE.AI - Validate the deployment profile flags
   hosts: all
   gather_facts: false

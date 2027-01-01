@@ -763,7 +763,7 @@ PYEOF
     fi
     [ "$verdict" = "-" ] || judged=$((judged + 1))
   done < "$TMP/env-row-cases.psv"
-  echo "  $flag: $rendered row renders and $judged validation-table verdicts asserted"
+  echo "  $flag -> $variable: $rendered row renders and $judged validation-table verdicts asserted"
 }
 
 # The accepted spellings, the boolean ones FIRST: they are the ones the old
@@ -857,6 +857,26 @@ CASES
 
 check_env_row agent_web_search_enabled AGENT_WEB_SEARCH_ENABLED \
   "the compose replica count reads the canonical spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+# The DERIVED row: the pii-service runs when EITHER consumer needs it, so
+# the derivation must read the SAME canonical spelling the rows it derives
+# from emit — a flag and its derivation that disagree park the sidecar
+# while the tier is up (#3362). The helper binds ONE flag (the other
+# consumer stays off), which is exactly the agreement to pin.
+check_env_row okf_enabled PII_SERVICE_ENABLED \
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
 an unquoted boolean true|true|1|accept
 a quoted true|"true"|1|accept
 an unquoted integer 1|1|1|accept

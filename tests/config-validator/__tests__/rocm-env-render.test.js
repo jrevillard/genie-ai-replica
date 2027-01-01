@@ -304,6 +304,22 @@ describeRender('VictoriaLogs scrape-host render gate', () => {
   });
 });
 
+describeRender('VictoriaLogs URL render gate', () => {
+  // The URL row follows the VL family's empty-string rule
+  // (default(..., true), #3356): an operator who clears victorialogs_url
+  // ("") gets the in-stack Service URL back, not an empty env var. It is
+  // the one VL-family row that was missing the flag.
+  test.each([
+    [undefined, 'http://victorialogs:9428'],
+    ['http://logs.example.internal:9428', 'http://logs.example.internal:9428'],
+    ['', 'http://victorialogs:9428']
+  ])('victorialogs_url %s renders VICTORIALOGS_URL %s', (url, rendered) => {
+    const sets = url === undefined ? [] : [`victorialogs_url="${url}"`];
+    const text = renderCase('nvidia', 'env', sets);
+    expect(variable(text, 'VICTORIALOGS_URL')).toBe(rendered);
+  });
+});
+
 /**
  * The proxy_pass target of one nginx location block in a rendered
  * gpu-proxy.conf.

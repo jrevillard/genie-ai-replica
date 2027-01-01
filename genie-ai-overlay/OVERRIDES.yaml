@@ -173,6 +173,13 @@ overrides:
     added_in: v1.5
     last_validated: v1.5
     test: contracts/test_contract_http_budget.py::test_the_vendored_graph_transformer_reads_vllm_timeout, contracts/test_contract_http_budget.py::test_the_vendored_chatopenai_carries_no_explicit_retry_ladder, contracts/test_contract_http_budget.py::test_the_composed_graph_call_retry_ladder_is_the_sdk_default
+  - override: comps.dataprep.integrations.arangodb.initialize_client
+    disposition: still-needed
+    owner: genie-ai
+    justification: "The vendored parent selects its database by mutating module-level ARANGO_DB_NAME (default _system) at import time; GENIE overrides the selection with the ARANGO_DB env convention (dataprep and retriever target the same database for RAG retrieval) and connects with the deployment's scoped service user instead of the parent's root bootstrap. The scoped-user credential model constrains the connection setup (recorded 2027-01-01, #3367): python-arango >= 8 (the #3155 lock regen) pings a connection's own database when verify is set, and the ping endpoint /_db/_system/_api/database/current needs _system read a scoped user does not have — so the _system handle carries no verify and the database existence check uses databases_accessible_to_user (GET /_api/database/user) rather than has_database (GET /_api/database, _system read). A dead server still surfaces: the has_database replacement (the user-scoped listing) and the following create_database/has_database work all exercise the connection at boot. Closing this entry needs a patch to the vendored parent's selection mechanism."
+    added_in: v1.5
+    last_validated: v1.5
+    test: tests/test_dataprep.py::TestInitializeClient
   - override: build-patches.comps_dataprep_utils_logging_patch
     disposition: still-needed
     owner: genie-ai

@@ -2809,6 +2809,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             return False
         return not self._FILE_ID_SHAPE_RE.match(value)
 
+    # OVERRIDE comps.dataprep.integrations.arangodb.initialize_client | disposition: still-needed | reason: the parent's DB selection reads module-level ARANGO_DB_NAME (default _system); GENIE overrides it with the ARANGO_DB env convention (dataprep and retriever target the same database) and connects with the deployment's scoped service user, whose credential model differs from the parent's root bootstrap — see this method's body for the python-arango >= 8 scoped-user constraints (no verify on the _system handle, user-scoped database listing) | test: tests/test_dataprep.py::TestInitializeClient  # noqa: E501
     def _initialize_client(self):
         """Override the OPEA parent's DB selection with the GENIE convention.
 
@@ -2844,9 +2845,19 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 password=os.getenv("ARANGO_PASSWORD", "test"),
             )
 
-            if not sys_db.has_database(db_name):
+            # databases_accessible_to_user (GET /_api/database/user) works for
+            # any authenticated user; has_database (GET /_api/database) needs
+            # _system read, which a scoped service user does not have.
+            # A scoped deployment whose target database does not exist yet
+            # still fails here — create_database is a root-only call — by
+            # design: provision the database before first boot.
+            if db_name not in sys_db.databases_accessible_to_user():
                 sys_db.create_database(db_name)
 
+            # verify is safe on THIS handle: python-arango >= 8 pings the
+            # connection's own database, and the service user has read access
+            # to its target database (and only there — never point ARANGO_DB
+            # at _system with a scoped user).
             self.db = self.client.db(
                 name=db_name,
                 username=os.getenv("ARANGO_USERNAME", os.getenv("ARANGO_USER", "root")),

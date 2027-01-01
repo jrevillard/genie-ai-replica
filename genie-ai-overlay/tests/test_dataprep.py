@@ -5436,7 +5436,7 @@ class TestInitializeClient:
         client_kwargs_capture = {}
         fake_client = MagicMock()
         fake_db = MagicMock()
-        fake_db.has_database.return_value = False
+        fake_db.databases_accessible_to_user.return_value = []
         fake_client.db.return_value = fake_db
 
         def _fake_client_factory(**kw):
@@ -5524,22 +5524,22 @@ class TestInitializeClient:
         assert client_kwargs["hosts"] == "http://arango-vector-db:8529"
 
     def test_creates_database_when_missing(self, monkeypatch):
-        """Target DB missing → create_database called on the _system handle."""
+        """Target DB missing from the user's accessible list → create_database."""
         monkeypatch.setenv("ARANGO_DB", "genie-ai")
         dp = create_dataprep()
         patcher, _, fake_db, _ = self._mock_arango()
         with patcher:
-            fake_db.has_database.return_value = False
+            fake_db.databases_accessible_to_user.return_value = []
             dp._initialize_client()
             fake_db.create_database.assert_called_once_with("genie-ai")
 
     def test_skips_create_database_when_present(self, monkeypatch):
-        """Target DB exists → no create_database."""
+        """Target DB in the user's accessible list → no create_database."""
         monkeypatch.setenv("ARANGO_DB", "genie-ai")
         dp = create_dataprep()
         patcher, _, fake_db, _ = self._mock_arango()
         with patcher:
-            fake_db.has_database.return_value = True
+            fake_db.databases_accessible_to_user.return_value = ["genie-ai"]
             dp._initialize_client()
             fake_db.create_database.assert_not_called()
 

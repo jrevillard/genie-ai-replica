@@ -173,17 +173,18 @@ for (const p of md) {
     exit 1
   fi
 
-  # #1299: the dart generator's api_doc template emits usage examples that
-  # call a model constructor with NO arguments —
-  #   final eventRequest = EventRequest(); // EventRequest |
-  # — even when the model declares required named fields
-  # (`EventRequest({required this.eventType, ...})`). Copying the example
-  # verbatim fails to compile ("The named parameter 'eventType' is
-  # required"). Rewrite the example into a compilable constructor call by
-  # synthesizing a placeholder per required field, walking the lib/model
-  # sources for the required-field maps (nested models recurse; enums are
-  # instantiated through their static `values`).
-  patch_required_ctor_examples() {
+# patch_required_ctor_examples <output-dir> — #1299: the dart generator's
+# api_doc template emits usage examples that call a model constructor with
+# NO arguments —
+#   final eventRequest = EventRequest(); // EventRequest |
+# — even when the model declares required named fields
+# (`EventRequest({required this.eventType, ...})`). Copying the example
+# verbatim fails to compile ("The named parameter 'eventType' is
+# required"). Rewrite the example into a compilable constructor call by
+# synthesizing a placeholder per required field, walking the lib/model
+# sources for the required-field maps (nested models recurse; enums are
+# instantiated through their static `values`).
+patch_required_ctor_examples() {
     node -e "
 const fs = require('fs');
 const path = require('path');
@@ -202,15 +203,16 @@ for (const f of fs.readdirSync(modelDir)) {
   positions.forEach((pos, i) => {
     const end = i + 1 < positions.length ? positions[i + 1].start : src.length;
     const body = src.slice(pos.start, end);
-    const names = [...body.matchAll(/required this\.(\w+),/g)].map((mm) => mm[1]);
-    // The scan regex requires the trailing comma dartfmt emits today; a
-    // generator that dropped it would silently narrow every synthesized
-    // example (the defect this patch exists for, regenerated) — and would
-    // drop EVERY marker at once, so the guard must run BEFORE the
+    // ONE scan: the trailing comma dartfmt emits today separates the
+    // captured (strict) markers from the loose count. A generator that
+    // dropped the comma would silently narrow every synthesized example
+    // (the defect this patch exists for, regenerated) — and would drop
+    // EVERY marker at once, so the guard runs BEFORE the
     // no-required-fields early return: strict=0 with loose>0 is a shape
     // change, strict=0 with loose=0 is a class without required fields.
-    // Detect the drift: every required marker must have been captured.
-    const loose = [...body.matchAll(/required this\.(\w+)/g)].map((mm) => mm[1]);
+    const all = [...body.matchAll(/required this\.(\w+),?/g)];
+    const names = all.filter((mm) => mm[0].endsWith(',')).map((mm) => mm[1]);
+    const loose = all.map((mm) => mm[1]);
     if (loose.length !== names.length) {
       console.error('ERROR: model ' + pos.name + ' has ' + loose.length + ' required markers but only ' + names.length + ' matched the trailing-comma shape — the generator emission changed; inspect lib/model and update patch_required_ctor_examples.');
       process.exit(1);
@@ -268,12 +270,8 @@ for (const p of md) {
   const fixed = src.replace(
     /final (\\w+) = (\\w+)\\(\\); \\/\\/ \\2 \\| ?/g,
     (mm, varName, modelClass) => {
-      const fields = requiredOf[modelClass];
-      if (!fields) return mm; // no required fields — the no-arg example is valid
-      const args = fields
-        .map((fd) => fd.name + ': ' + placeholderFor(fd.name, fd.type, 0))
-        .join(', ');
-      return 'final ' + varName + ' = ' + modelClass + '(' + args + ', ); // ' + modelClass + ' | ';
+      if (!requiredOf[modelClass]) return mm; // no required fields — the no-arg example is valid
+      return 'final ' + varName + ' = ' + placeholderFor(modelClass, modelClass, 0) + '; // ' + modelClass + ' | ';
     }
   );
   if (fixed !== src) {
@@ -312,6 +310,7 @@ if [ "${1:-}" = "--check" ]; then
   assert_dart_output_layout "$CHECK_DIR"
   patch_client "$CHECK_DIR"
   patch_markdown "$CHECK_DIR"
+  patch_required_ctor_examples "$CHECK_DIR"
   if diff -r "${DIFF_EXCLUDES[@]}" "$CHECK_DIR" "$OUTPUT_DIR" > /dev/null; then
     echo "==> Client is up to date with the backend spec"
     exit 0
@@ -335,6 +334,9 @@ patch_client "$OUTPUT_DIR"
 
 echo "==> Patching the dart generator's auth snippets (upstream bug)..."
 patch_markdown "$OUTPUT_DIR"
+
+echo "==> Patching the dart generator's required-constructor doc examples (upstream bug)..."
+patch_required_ctor_examples "$OUTPUT_DIR"
 
 echo "==> Done. Client generated in $OUTPUT_DIR"
 echo "    Endpoints: $(grep -c "^  Future<Response>" "$OUTPUT_DIR"/lib/api/*.dart 2>/dev/null || echo '?')"

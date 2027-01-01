@@ -57,14 +57,21 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 EXPECTED_EXPRESSIONS=21
 EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "rocm_pooling": 2}'
 
-# The flags whose domain ACCEPTS the boolean spelling — BOTH polarities of
-# it — the switches. The probe derives the set from the deployment's own
-# patterns, so a pattern that stopped accepting the boolean spelling (a
-# dropped `(?i)`) would drop its flag OUT of the boolean probe: the third
-# spelling would no longer be probed for that flag, and the script would
-# stay green while the play refused the operator's YAML boolean. The set is
-# PINNED for the same reason EXPECTED_EXPRESSIONS is: a flag that leaves
-# the boolean probe is a reviewed decision, not a derivation.
+# The flags whose domain ACCEPTS the boolean spelling — every one of its
+# four forms: the capitalised form a YAML boolean takes and the lowercase
+# form a quoted one takes, in both polarities. The probe derives the set
+# from the deployment's own patterns, so a pattern that stopped accepting
+# them (a dropped `(?i)`, a narrowed pattern) would drop its flag OUT of
+# the boolean probe: the third spelling would no longer be probed for that
+# flag, and the script would stay green while the play refused the
+# operator's YAML boolean. The set is PINNED for the same reason
+# EXPECTED_EXPRESSIONS is: a flag that leaves the boolean probe is a
+# reviewed decision, not a derivation.
+#
+# The pin is TWO-SIDED: a pinned flag must keep accepting every boolean
+# spelling (the removal direction), and no other flag may accept even one
+# of them (the addition direction — a COUNT whose domain accepts a boolean
+# reads "false" as not-zero, i.e. ON).
 EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "rocm_pooling"]'
 
 # The flag -> variable rows this script renders, and how many cases each
@@ -478,9 +485,10 @@ if switches != expected_switches or switches_any != expected_switches:
             "a YAML boolean takes and the lowercase form a quoted one takes, in "
             "both polarities) — the deployment refuses at least one spelling "
             "the operator can write (the quoted lowercase form and/or the "
-            "operator's YAML boolean) while this gate would stay green: restore "
-            "the domain's acceptance, or, if the flag is no longer a boolean "
-            "switch, remove it from EXPECTED_SWITCHES as a reviewed decision"
+            "operator's YAML boolean), and this census alone would not notice: "
+            "restore the domain's acceptance of every spelling, or, if the "
+            "flag's domain accepts NO boolean spelling any more, remove it "
+            "from EXPECTED_SWITCHES as a reviewed decision"
             % ", ".join(removed))
     if added:
         problems.append(

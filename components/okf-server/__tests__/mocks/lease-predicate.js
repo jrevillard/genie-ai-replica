@@ -91,6 +91,49 @@ function skipQuoted(text, from) {
 }
 
 /**
+ * The TYPED SPANS of a text: ONE scan marking each maximal run as CODE
+ * (AQL to read), a STRING literal, a REGEX literal or a BACKTICK-quoted
+ * identifier. Inside a literal or a name, a character is text — not an
+ * operator, a parenthesis, a clause keyword or a run of whitespace.
+ *
+ * Every clause scanner of this file reads this one scan instead of carrying
+ * its own quote/regex state machine: the walkers resolve bracket depth over
+ * the code spans, the readers match their keywords and fields at
+ * code-span positions, and the rewriters rebuild the text with the code
+ * spans rewritten and the other spans verbatim. The per-scanner depth
+ * counters and accumulation stay with the consumers. (The name and payload
+ * readers — canonicalLiteral, nameEndAt, scannedCollection,
+ * canonicalValue, payloadEntryValue — stay off this scan and read a
+ * literal WHOLE instead of span by span: the rest call skipQuoted
+ * directly, and canonicalLiteral inlines the same walk.)
+ *
+ * @param {string} text the text to scan
+ * @returns {Array<{type: string, start: number, end: number}>} the spans
+ *   in order; `type` is one of 'code', 'string', 'regex', 'backtick';
+ *   `end` is exclusive, and a span that never closed runs to the text's
+ *   end
+ */
+function typedSpans(text) {
+  const spans = [];
+  let i = 0;
+  let codeStart = 0;
+  while (i < text.length) {
+    const skipped = skipQuoted(text, i);
+    if (skipped < 0) {
+      i += 1;
+      continue;
+    }
+    if (i > codeStart) spans.push({ type: 'code', start: codeStart, end: i });
+    const ch = text[i];
+    spans.push({ type: ch === '`' ? 'backtick' : ch === '/' ? 'regex' : 'string', start: i, end: skipped });
+    i = skipped;
+    codeStart = i;
+  }
+  if (text.length > codeStart) spans.push({ type: 'code', start: codeStart, end: text.length });
+  return spans;
+}
+
+/**
  * The text with every regular-expression metacharacter escaped: the value
  * interpolated into a pattern matches itself only. ONE spelling of the
  * escape, so a metacharacter added to one caller cannot go stale in another.
@@ -158,51 +201,71 @@ function opensOwnScope(text, opener, from) {
  * @returns {boolean} true when a ternary operator stands at the top level
  */
 function statesTernary(text) {
-  let quote = null;
-  let regex = false;
+  // ONE machine answers both questions: the parts exist exactly when a
+  // ternary operator stands at the top level (a statement the server has
+  // validated never leaves the pairing unterminated).
+  return ternaryParts(text) !== null;
+}
+
+/**
+ * The three operands a top-level ternary states: the condition, the true
+ * branch and the false branch, or null when the text states no ternary.
+ *
+ * The ternary is the lowest-precedence operator and the branches bind
+ * tighter than it, so a further `?` after the first one is a branch's own
+ * ternary: the `:` paired with the first `?` is the one where the nesting
+ * it opens closes (`a ? b ? c : d : e` reads `a ? (b ? c : d) : e`). The
+ * operands are returned untrimmed.
+ *
+ * @param {string} text the expression
+ * @returns {string[]|null} `[condition, true branch, false branch]`, or null
+ */
+function ternaryParts(text) {
   let depth = 0;
-  let question = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
+  let questionAt = -1;
+  let nesting = 0;
+  for (const span of typedSpans(text)) {
+    if (span.type !== 'code') continue;
+    for (let i = span.start; i < span.end; i += 1) {
+      const ch = text[i];
+      if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+      else if (ch === ')' || ch === ']' || ch === '}') {
+        if (depth > 0) depth -= 1;
+      } else if (depth === 0 && ch === '?') {
+        if (questionAt < 0) questionAt = i;
+        else nesting += 1;
+      } else if (depth === 0 && ch === ':' && questionAt >= 0) {
+        if (nesting === 0) return [text.slice(0, questionAt), text.slice(questionAt + 1, i), text.slice(i + 1)];
+        nesting -= 1;
       }
-      if (ch === quote) quote = null;
-      continue;
     }
-    if (regex) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === '/') regex = false;
-      continue;
-    }
-    if (ch === '/' && opensRegex(text, i)) {
-      regex = true;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      continue;
-    }
-    if (ch === '(' || ch === '[' || ch === '{') {
-      depth += 1;
-      continue;
-    }
-    if (ch === ')' || ch === ']' || ch === '}') {
-      if (depth > 0) depth -= 1;
-      continue;
-    }
-    if (ch === '?' && depth === 0) {
-      question = true;
-      continue;
-    }
-    if (ch === ':' && depth === 0 && question) return true;
   }
-  return false;
+  return null;
+}
+
+/**
+ * The canonical form of a TERNARY: its condition and branches each read
+ * through the boolean canonical form — the parentheses they carry are read
+ * as the structure they express, and the ones that carry no meaning are
+ * dropped.
+ *
+ * The ternary binds looser than the boolean operators, so an operand holds
+ * whatever the operators state and its own parentheses are redundant
+ * wherever the boolean form drops them: `(d.a && d.b) ? d.c : d.d` and
+ * `d.a && d.b ? d.c : d.d` state one form. The parentheses around a
+ * NESTED ternary operand are kept — they are what separates
+ * `(x ? y : z) ? b : c` from `x ? y : z ? b : c`.
+ *
+ * @param {string} text the ternary expression
+ * @returns {string|null} its canonical form, or null when the text states
+ *   no ternary
+ */
+function canonicalTernary(text) {
+  const parts = ternaryParts(text);
+  if (!parts) return null;
+  const [condition, truthy, falsy] = parts.map((part) => canonicalPredicate(part));
+  // The shorthand spelling (`a ?: b`) states no true branch: it is kept.
+  return truthy ? `${condition} ? ${truthy} : ${falsy}` : `${condition} ?: ${falsy}`;
 }
 
 /**
@@ -239,11 +302,13 @@ function canonicalConjuncts(text) {
   for (const part of splitClauses(text, '&&')) {
     const body = groupBody(part);
     const term = body === null ? part : body;
-    if (statesTernary(term)) {
-      // A ternary is kept as the expression it spells, but its literals are
-      // still read by VALUE: the canonical form rewrites quoted runs only,
-      // so the condition and the branches are not reordered.
-      conjuncts.push(`(${canonicalLiteral(term.trim())})`);
+    // A ternary is kept as ONE conjunct: the canonical form reads its
+    // operands through the boolean form (the parentheses that carry no
+    // meaning are dropped), but the condition and the branches are never
+    // reordered across the ternary.
+    const ternary = canonicalTernary(term);
+    if (ternary !== null) {
+      conjuncts.push(`(${ternary})`);
       continue;
     }
     if (body === null) {
@@ -396,40 +461,16 @@ function groupBody(text) {
  * @returns {string|null} the enclosed text, or null
  */
 function enclosed(text) {
-  let quote = null;
-  let regex = false;
   let depth = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
+  for (const span of typedSpans(text)) {
+    if (span.type !== 'code') continue;
+    for (let i = span.start; i < span.end; i += 1) {
+      if (text[i] === '(') depth += 1;
+      if (text[i] === ')') {
+        depth -= 1;
+        if (depth !== 0) continue;
+        return i === text.length - 1 ? text.slice(1, -1) : null;
       }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === '/') regex = false;
-      continue;
-    }
-    if (ch === '/' && opensRegex(text, i)) {
-      regex = true;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      continue;
-    }
-    if (ch === '(') depth += 1;
-    if (ch === ')') {
-      depth -= 1;
-      if (depth !== 0) continue;
-      return i === text.length - 1 ? text.slice(1, -1) : null;
     }
   }
   return null;
@@ -473,50 +514,24 @@ function splitClauses(text, operator) {
   if (statesTernary(text)) return [text];
   const parts = [];
   let current = '';
-  let quote = null;
-  let regex = false;
   let depth = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quote) {
-      current += ch;
-      if (ch === '\\' && i + 1 < text.length) {
-        i += 1;
-        current += text[i];
+  for (const span of typedSpans(text)) {
+    if (span.type !== 'code') {
+      current += text.slice(span.start, span.end);
+      continue;
+    }
+    for (let i = span.start; i < span.end; i += 1) {
+      const ch = text[i];
+      if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+      if ((ch === ')' || ch === ']' || ch === '}') && depth > 0) depth -= 1;
+      if (depth === 0 && text.startsWith(operator, i)) {
+        parts.push(current);
+        current = '';
+        i += operator.length - 1;
         continue;
       }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
       current += ch;
-      if (ch === '\\' && i + 1 < text.length) {
-        i += 1;
-        current += text[i];
-        continue;
-      }
-      if (ch === '/') regex = false;
-      continue;
     }
-    if (ch === '/' && opensRegex(text, i)) {
-      regex = true;
-      current += ch;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-    if ((ch === ')' || ch === ']' || ch === '}') && depth > 0) depth -= 1;
-    if (depth === 0 && text.startsWith(operator, i)) {
-      parts.push(current);
-      current = '';
-      i += operator.length - 1;
-      continue;
-    }
-    current += ch;
   }
   parts.push(current);
   return parts;
@@ -605,60 +620,37 @@ function clauseKeywordAt(text, i) {
 function filterClauses(text) {
   const flat = normaliseSpaces(text);
   const clauses = [];
-  let quote = null;
-  let regex = false;
   let start = -1;
   let depth = 0;
-  for (let i = 0; i < flat.length; i += 1) {
-    const ch = flat[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
+  for (const span of typedSpans(flat)) {
+    if (span.type !== 'code') continue;
+    for (let i = span.start; i < span.end; i += 1) {
+      const ch = flat[i];
+      if (ch === '(' || ch === '[' || ch === '{') {
+        depth += 1;
         continue;
       }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
-      if (ch === '\\') {
-        i += 1;
+      if (ch === ')' || ch === ']' || ch === '}') {
+        if (depth > 0) depth -= 1;
         continue;
       }
-      if (ch === '/') regex = false;
-      continue;
-    }
-    if (ch === '/' && opensRegex(flat, i)) {
-      regex = true;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      continue;
-    }
-    if (ch === '(' || ch === '[' || ch === '{') {
-      depth += 1;
-      continue;
-    }
-    if (ch === ')' || ch === ']' || ch === '}') {
-      if (depth > 0) depth -= 1;
-      continue;
-    }
-    const keyword = depth === 0 ? clauseKeywordAt(flat, i) : null;
-    if (keyword === 'FILTER') {
-      if (start >= 0) clauses.push(flat.slice(start, i).trim());
-      start = i;
-      i += 'FILTER'.length - 1;
-      continue;
-    }
-    if (keyword) {
-      // The clause ENDS here on any other clause keyword — and the scan
-      // continues: a LET between two FILTER clauses states the same
-      // predicate, so the FILTER after it is a clause of its own.
-      if (start >= 0) {
-        clauses.push(flat.slice(start, i).trim());
-        start = -1;
+      const keyword = depth === 0 ? clauseKeywordAt(flat, i) : null;
+      if (keyword === 'FILTER') {
+        if (start >= 0) clauses.push(flat.slice(start, i).trim());
+        start = i;
+        i += 'FILTER'.length - 1;
+        continue;
       }
-      continue;
+      if (keyword) {
+        // The clause ENDS here on any other clause keyword — and the scan
+        // continues: a LET between two FILTER clauses states the same
+        // predicate, so the FILTER after it is a clause of its own.
+        if (start >= 0) {
+          clauses.push(flat.slice(start, i).trim());
+          start = -1;
+        }
+        continue;
+      }
     }
   }
   if (start >= 0) clauses.push(flat.slice(start).trim());
@@ -754,52 +746,23 @@ function runningLeaseLocator(leaseField) {
 function normaliseSpaces(text) {
   const source = String(text);
   let out = '';
-  let quote = null;
-  let regex = false;
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    if (quote) {
-      out += ch;
-      if (ch === '\\' && i + 1 < source.length) {
-        out += source[i + 1];
-        i += 2;
+  for (const span of typedSpans(source)) {
+    if (span.type !== 'code') {
+      out += source.slice(span.start, span.end);
+      continue;
+    }
+    let i = span.start;
+    while (i < span.end) {
+      if (!/\s/.test(source[i])) {
+        out += source[i];
+        i += 1;
         continue;
       }
-      if (ch === quote) quote = null;
-      i += 1;
-      continue;
-    }
-    if (regex) {
-      out += ch;
-      if (ch === '\\' && i + 1 < source.length) {
-        out += source[i + 1];
-        i += 2;
-        continue;
-      }
-      if (ch === '/') regex = false;
-      i += 1;
-      continue;
-    }
-    if (ch === '/' && opensRegex(source, i)) {
-      regex = true;
-      out += ch;
-      i += 1;
-      continue;
-    }
-    if (isQuote(ch)) {
-      out += ch;
-      quote = ch;
-      i += 1;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      while (i < source.length && /\s/.test(source[i])) i += 1;
+      // A run of whitespace collapses to one space — except at the text's
+      // end, where there is nothing left to separate.
+      while (i < span.end && /\s/.test(source[i])) i += 1;
       if (i < source.length) out += ' ';
-      continue;
     }
-    out += ch;
-    i += 1;
   }
   return out;
 }
@@ -933,68 +896,46 @@ function leaseClauses(text, field) {
  * @returns {boolean} true when the clause names the field at its own scope
  */
 function namesField(clause, field) {
-  let quote = null;
-  let regex = false;
-  let backtick = false;
-  let backtickStart = -1;
   const scopes = [];
   const inOwnScope = () => !scopes.some(Boolean);
-  for (let i = 0; i < clause.length; i += 1) {
-    const ch = clause[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
+  // A field that names its own variable is QUALIFIED: its `.`-boundary rule
+  // differs from a bare (attribute-relative) name's. Fixed for the call.
+  const qualified = field.includes('.');
+  for (const span of typedSpans(clause)) {
+    if (span.type === 'backtick') {
+      // A backtick-quoted identifier IS a name (a string literal is a
+      // VALUE): it is compared as the identifier it spells — ` d.liveness `
+      // (with spaces) is another name, not a spelling of `d.liveness`. The
+      // span is trusted as the scan produced it: a name whose content ends
+      // with an escaped backslash closes on the last character, and only a
+      // statement the server did not validate can leave a span unterminated.
+      if (clause.slice(span.start + 1, span.end - 1) === field && inOwnScope()) return true;
+      continue;
+    }
+    if (span.type !== 'code') continue;
+    for (let i = span.start; i < span.end; i += 1) {
+      const ch = clause[i];
+      if (ch === '(' || ch === '[' || ch === '{') {
+        scopes.push(opensOwnScope(clause, ch, i + 1));
         continue;
       }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
-      if (ch === '\\') {
-        i += 1;
+      if (ch === ')' || ch === ']' || ch === '}') {
+        if (scopes.length) scopes.pop();
         continue;
       }
-      if (ch === '/') regex = false;
-      continue;
+      if (!clause.startsWith(field, i)) continue;
+      const before = i === 0 ? '' : clause[i - 1];
+      const after = clause[i + field.length] || '';
+      // A `.` before the match makes it another qualifier's attribute: a
+      // field that names its own variable (`d.liveness`) is not the
+      // `d.liveness` attribute of another path (`x.d.liveness` reads `x`,
+      // not the variable `d`). A bare field is attribute-relative — the
+      // `.` is its qualifier, and any variable's attribute of that name
+      // names it.
+      if (inOwnScope() && !/[A-Za-z0-9_]/.test(before) && !(before === '.' && qualified) && !/[A-Za-z0-9_]/.test(after))
+        return true;
+      i += field.length - 1;
     }
-    if (backtick) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === '`') {
-        backtick = false;
-        if (clause.slice(backtickStart, i).trim() === field && inOwnScope()) return true;
-      }
-      continue;
-    }
-    if (ch === '`') {
-      backtick = true;
-      backtickStart = i + 1;
-      continue;
-    }
-    if (ch === '/' && opensRegex(clause, i)) {
-      regex = true;
-      continue;
-    }
-    // A string literal is a VALUE; a backtick-quoted identifier IS a name.
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      continue;
-    }
-    if (ch === '(' || ch === '[' || ch === '{') {
-      scopes.push(opensOwnScope(clause, ch, i + 1));
-      continue;
-    }
-    if (ch === ')' || ch === ']' || ch === '}') {
-      if (scopes.length) scopes.pop();
-      continue;
-    }
-    if (!clause.startsWith(field, i)) continue;
-    const before = i === 0 ? '' : clause[i - 1];
-    const after = clause[i + field.length] || '';
-    if (inOwnScope() && !/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
-    i += field.length - 1;
   }
   return false;
 }
@@ -1044,29 +985,11 @@ function leasePredicate(text, field) {
  */
 function statementUpdate(text) {
   const flat = normaliseSpaces(text);
-  let quote = null;
-  let regex = false;
-  for (let i = 0; i < flat.length; i += 1) {
-    const ch = flat[i];
-    if (quote) {
-      if (ch === '\\') i += 1;
-      else if (ch === quote) quote = null;
-      continue;
+  for (const span of typedSpans(flat)) {
+    if (span.type !== 'code') continue;
+    for (let i = span.start; i < span.end; i += 1) {
+      if (clauseKeywordAt(flat, i) === 'UPDATE') return flat.slice(i);
     }
-    if (regex) {
-      if (ch === '\\') i += 1;
-      else if (ch === '/') regex = false;
-      continue;
-    }
-    if (ch === '/' && opensRegex(flat, i)) {
-      regex = true;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      continue;
-    }
-    if (clauseKeywordAt(flat, i) === 'UPDATE') return flat.slice(i);
   }
   return '';
 }
@@ -1164,48 +1087,38 @@ function updatedCollection(text) {
   // The collection is the one that follows the UPDATE payload: a quoted
   // literal may carry an ' IN ' of its own, and a clause after the
   // statement may carry another.
-  let quote = null;
   let depth = 0;
-  for (let i = 0; i < update.length; i += 1) {
-    const ch = update[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
+  for (const span of typedSpans(update)) {
+    if (span.type !== 'code') continue;
+    for (let i = span.start; i < span.end; i += 1) {
+      const ch = update[i];
+      if (ch === '{' || ch === '[') {
+        depth += 1;
         continue;
       }
-      if (ch === quote) quote = null;
-      continue;
+      if (ch === '}' || ch === ']') {
+        depth -= 1;
+        continue;
+      }
+      // IN is read here and nowhere else: it is not a clause TERMINATOR, so it
+      // stays out of CLAUSE_KEYWORDS (a FILTER that states `d.a IN [1, 2]` must
+      // keep its clause whole). The word is read with the same rule, both sides.
+      const inKeyword =
+        update[i] === ' ' &&
+        update.slice(i + 1, i + 3).toUpperCase() === 'IN' &&
+        !/[A-Za-z0-9_]/.test(update[i + 3] || '');
+      if (depth !== 0 || !inKeyword) continue;
+      const rest = update.slice(i + ' IN '.length);
+      // The name ends at the next CLAUSE keyword — read through the table the
+      // whole file reads (#2804): the private ` (RETURN|LET|FILTER|WITH) `
+      // regex omitted OPTIONS (and SORT/LIMIT/COLLECT/WINDOW), so the name
+      // read as `c OPTIONS { ... }` and failed the identifier test — a false
+      // red, the check silently skipped.
+      const name = rest.slice(0, nameEndAt(rest)).trim();
+      // A dynamic collection (@@bind) is a NAME too: it states which
+      // collection the statement updates as literally as a static one.
+      return /^(?:@@)?[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
     }
-    if (isQuote(ch)) {
-      quote = ch;
-      continue;
-    }
-    if (ch === '{' || ch === '[') {
-      depth += 1;
-      continue;
-    }
-    if (ch === '}' || ch === ']') {
-      depth -= 1;
-      continue;
-    }
-    // IN is read here and nowhere else: it is not a clause TERMINATOR, so it
-    // stays out of CLAUSE_KEYWORDS (a FILTER that states `d.a IN [1, 2]` must
-    // keep its clause whole). The word is read with the same rule, both sides.
-    const inKeyword =
-      update[i] === ' ' &&
-      update.slice(i + 1, i + 3).toUpperCase() === 'IN' &&
-      !/[A-Za-z0-9_]/.test(update[i + 3] || '');
-    if (depth !== 0 || !inKeyword) continue;
-    const rest = update.slice(i + ' IN '.length);
-    // The name ends at the next CLAUSE keyword — read through the table the
-    // whole file reads (#2804): the private ` (RETURN|LET|FILTER|WITH) `
-    // regex omitted OPTIONS (and SORT/LIMIT/COLLECT/WINDOW), so the name
-    // read as `c OPTIONS { ... }` and failed the identifier test — a false
-    // red, the check silently skipped.
-    const name = rest.slice(0, nameEndAt(rest)).trim();
-    // A dynamic collection (@@bind) is a NAME too: it states which
-    // collection the statement updates as literally as a static one.
-    return /^(?:@@)?[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
   }
   return null;
 }
@@ -1224,57 +1137,35 @@ function updatedCollection(text) {
  */
 function normaliseOperators(text) {
   let out = '';
-  let quote = null;
-  let regex = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quote) {
-      out += ch;
-      if (ch === '\\' && i + 1 < text.length) {
-        i += 1;
-        out += text[i];
-        continue;
+  for (const span of typedSpans(text)) {
+    if (span.type !== 'code') {
+      out += text.slice(span.start, span.end);
+      continue;
+    }
+    let i = span.start;
+    while (i < span.end) {
+      const ch = text[i];
+      // The keywords are case-insensitive like the rest of AQL, and each must
+      // be a whole word: `d.ANDroid` and `d.ORder` are fields.
+      const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)\b/i.exec(text.slice(i)) : null;
+      if (keyword) {
+        // A KEY of an object literal is a name, not the operator:
+        // `{ and : 1 }` after `{`/`(`/`,`, or before `:`/`=`.
+        const before = text.slice(0, i).replace(/\s+$/, '').slice(-1);
+        const after = text.slice(i + keyword[0].length).replace(/^\s+/, '')[0] || '';
+        // A VALUE is not the operator either (#2804): `{ a: and }` compares
+        // or writes the word — rewriting it would corrupt the value.
+        if (!/[{(,]/.test(before) && !/[=<>:]/.test(before) && !/[:=]/.test(after)) {
+          out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
+          // A while loop has no increment of its own: the whole match is
+          // consumed here.
+          i += keyword[0].length;
+          continue;
+        }
       }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
       out += ch;
-      if (ch === '\\' && i + 1 < text.length) {
-        i += 1;
-        out += text[i];
-        continue;
-      }
-      if (ch === '/') regex = false;
-      continue;
+      i += 1;
     }
-    if (ch === '/' && opensRegex(text, i)) {
-      regex = true;
-      out += ch;
-      continue;
-    }
-    if (isQuote(ch)) {
-      out += ch;
-      quote = ch;
-      continue;
-    }
-    // The keywords are case-insensitive like the rest of AQL, and each must
-    // be a whole word: `d.ANDroid` and `d.ORder` are fields.
-    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)\b/i.exec(text.slice(i)) : null;
-    if (keyword) {
-      // A KEY of an object literal is a name, not the operator:
-      // `{ and : 1 }` after `{`/`(`/`,`, or before `:`/`=`.
-      const before = text.slice(0, i).replace(/\s+$/, '').slice(-1);
-      const after = text.slice(i + keyword[0].length).replace(/^\s+/, '')[0] || '';
-      // A VALUE is not the operator either (#2804): `{ a: and }` compares
-      // or writes the word — rewriting it would corrupt the value.
-      if (!/[{(,]/.test(before) && !/[=<>:]/.test(before) && !/[:=]/.test(after)) {
-        out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
-        i += keyword[0].length - 1;
-        continue;
-      }
-    }
-    out += ch;
   }
   return out;
 }

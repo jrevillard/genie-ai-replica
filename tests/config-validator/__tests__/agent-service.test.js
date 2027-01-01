@@ -553,8 +553,8 @@ describe('the web-search egress is deployed behind the pii service', () => {
   test('the ansible deployment renders the knobs, derives the flag and seeds the settings file', () => {
     const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
     expect(envJ2).toMatch(/AGENT_SEARXNG_URL=\{\{ agent_searxng_url \| default\(''\) \}\}/);
-    // The ONE PII_SERVICE_URL render is the okf-server's line 294, UNCHANGED —
-    // the agent container drinks it through compose interpolation. The row
+    // The ONE PII_SERVICE_URL render is the okf-server's line 358 — the
+    // agent container drinks it through compose interpolation. The row
     // carries the empty-string flag (#3359), so a pii_service_url group var
     // at "" renders the working endpoint, not the EMPTY value that (with
     // jinja's default firing on undefined only) used to flip this line.

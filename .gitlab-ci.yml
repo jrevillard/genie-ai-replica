@@ -4702,7 +4702,7 @@ docs:validate:
     # shlex splitting decides what find receives). Mutation-proven red on
     # the paren-glue bug this closes.
     - bash tests/ansible-non-root/check-command-render.sh
-    # The profile/flag gates (#2463): a quoted and an unquoted value must
+    # The profile/flag gates (#2463): a quoted, an unquoted and a boolean value must
     # gate IDENTICALLY (an unquoted YAML integer is not the string the
     # gate compares against), and a value the gates cannot interpret must
     # stop the deployment instead of taking a wrong branch in silence.

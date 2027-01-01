@@ -12,7 +12,7 @@
 # probe/heal command class: it EXTRACTS the gate expressions from deploy.yml
 # and env.j2 (never copies them — a copy would drift exactly the way the
 # original bug did), renders them through a real ansible run, and asserts
-# that a quoted value and an unquoted value gate IDENTICALLY. It also
+# that a quoted, an unquoted and a boolean value gate IDENTICALLY. It also
 # renders the compose-profile list and runs the validation play that refuses
 # a value the gates cannot interpret.
 #
@@ -427,7 +427,12 @@ with open(os.path.join(tmp, "probe.yml"), "w") as fh:
 # validation play refuses it there — so the count flags keep their integer
 # spelling in that case.
 domains = json.load(open(os.path.join(tmp, "domains.json")))
-switches = set(f for f in flags if re.match(domains[f]["pattern"], "true"))
+# A switch is a flag whose domain pattern accepts the BOOLEAN spelling. The
+# validation play stringifies the value before matching it, and a YAML
+# boolean stringifies to "True" — so the pattern is tested against THAT
+# form: a case-sensitive pattern would refuse the boolean at deploy time,
+# and the probe must not go on exercising a refused spelling.
+switches = set(f for f in flags if re.match(domains[f]["pattern"], "True"))
 for spelling in ("quoted", "unquoted", "boolean"):
     def value(flag, on):
         if spelling == "quoted":
@@ -440,6 +445,16 @@ for spelling in ("quoted", "unquoted", "boolean"):
         cases.append({f: value(f, on_all) for f in flags})
     for flag in flags:
         cases.append({f: value(f, f == flag) for f in flags})
+    if spelling == "boolean":
+        # The third spelling must be REAL: a boolean for the switches, an
+        # integer for the counts. Neutralising the boolean branch would
+        # turn this matrix into a copy of the quoted one — the script would
+        # stay green while claiming a third spelling it no longer probes.
+        for case in cases:
+            for f in flags:
+                if isinstance(case[f], bool) != (f in switches):
+                    sys.exit("the boolean case matrix binds %r for %s — the third "
+                             "spelling is a copy of another" % (case[f], f))
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
@@ -491,7 +506,10 @@ for name, other in spellings.items():
         if a == b:
             continue
         print("  case %d:" % (index + 1), file=sys.stderr)
-        for line, (x, y) in enumerate(zip(a.splitlines(), b.splitlines()), 1):
+        a_lines, b_lines = a.splitlines(), b.splitlines()
+        if len(a_lines) != len(b_lines):
+            print("    expression count differs: %d vs %d" % (len(a_lines), len(b_lines)), file=sys.stderr)
+        for line, (x, y) in enumerate(zip(a_lines, b_lines), 1):
             if x != y:
                 print("    expression %d: quoted %r vs %s %r" % (line, x, name, y), file=sys.stderr)
     sys.exit(1)
@@ -965,8 +983,8 @@ if verdicts != expected:
              "explicitly, never by reading its type or trusting `| default('')`." % (verdicts, expected))
 PYEOF
 
-echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
-echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
+echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted, the unquoted and the boolean spelling (every flag alone and in bulk);"
+echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (every spelling);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
 echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings;"

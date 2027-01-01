@@ -65,6 +65,7 @@ fetchRepositoryFile({
     _notice(context, tr('auth.sessionExpired'));
     return null;
   } catch (e) {
+    // ignore: use_build_context_synchronously
     await _failOpen(context, logTag, 'fetch_failed', e);
     return null;
   }
@@ -103,6 +104,7 @@ fetchRepositoryFile({
     file = File('${tmp.path}/${_uniqueTempName(fileId, fileName)}');
     sink = file.openWrite();
   } catch (e) {
+    // ignore: use_build_context_synchronously
     await _failOpen(context, logTag, 'temp_open_failed', e);
     return null;
   }
@@ -116,6 +118,7 @@ fetchRepositoryFile({
       await sink.close();
     } catch (_) {}
     await _deleteQuietly(file);
+    // ignore: use_build_context_synchronously
     await _failOpen(context, logTag, 'stream_failed', e);
     return null;
   }
@@ -166,6 +169,7 @@ Future<void> openRepositoryFile({
       // when the route pops, on any pop path.
       await pushed.whenComplete(() => _deleteQuietly(fetched.file));
     } catch (e) {
+      // ignore: use_build_context_synchronously
       await _failOpen(context, logTag, 'markdown_render_failed', e);
     }
     return;
@@ -181,6 +185,7 @@ Future<void> openRepositoryFile({
       _notice(context, tr('sidebar.documentOpenError'));
     }
   } catch (e) {
+    // ignore: use_build_context_synchronously
     await _failOpen(context, logTag, 'open_failed', e);
   }
 }
@@ -309,6 +314,10 @@ Future<void> _deleteQuietly(File file) async {
 /// The shared open-failure epilogue: log the rung, guard the surface,
 /// answer the honest themed notice. False = the surface died mid-open;
 /// the caller still returns either way.
+///
+/// The call sites carry `// ignore: use_build_context_synchronously`:
+/// the helper guards `context.mounted` internally, which the analyzer
+/// cannot see across the await.
 Future<bool> _failOpen(
   BuildContext context,
   String logTag,

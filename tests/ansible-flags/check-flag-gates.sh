@@ -851,6 +851,8 @@ an unquoted boolean false|false|0|accept
 a quoted false|"false"|0|accept
 an unquoted integer 0|0|0|accept
 a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
 # An unset flag keeps the deployment's own default (0).
 an unset flag|unset|0|-
 # The table refuses what the row is never asked to render.
@@ -868,6 +870,8 @@ an unquoted boolean false|false|0|accept
 a quoted false|"false"|0|accept
 an unquoted integer 0|0|0|accept
 a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
 an unset flag|unset|0|-
 an unreadable word|"yes"|-|refuse
 an empty string|""|0|refuse
@@ -883,6 +887,8 @@ an unquoted boolean false|false|0|accept
 a quoted false|"false"|0|accept
 an unquoted integer 0|0|0|accept
 a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
 an unset flag|unset|0|-
 an unreadable word|"yes"|-|refuse
 an empty string|""|0|refuse
@@ -903,6 +909,31 @@ an unquoted boolean false|false|0|accept
 a quoted false|"false"|0|accept
 an unquoted integer 0|0|0|accept
 a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+# The SAME derivation, read from its OTHER leg: the helper binds one flag
+# at a time, so the coupling above pins the okf leg's spelling and this
+# one pins the agent leg's. A derivation that reads one leg canonically
+# and the other raw parks the sidecar while the tier is up — and the raw
+# leg is the one a mutation hides, because the other leg's cases still
+# pass.
+check_env_row agent_web_search_enabled PII_SERVICE_ENABLED \
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
 an unset flag|unset|0|-
 an unreadable word|"yes"|-|refuse
 an empty string|""|0|refuse

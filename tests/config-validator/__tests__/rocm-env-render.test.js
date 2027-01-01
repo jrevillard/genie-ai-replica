@@ -624,9 +624,9 @@ describeRender('Boolean flag spelling gate (#3362)', () => {
     expect(variable(web, 'AGENT_WEB_SEARCH_ENABLED')).toBe(variable(web, 'PII_SERVICE_ENABLED'));
   });
 
-  test('email_secure renders the canonical lowercase boolean', () => {
+  test('email_secure renders the lowercase spelling the realm reads', () => {
     // The Keycloak realm's `ssl:` and the compose SMTP pin read a lowercase
-    // boolean; "True" is a spelling neither compares against.
+    // spelling; "True" is a spelling neither compares against.
     expect(variable(renderCase('nvidia', 'env', ['email_secure=true']), 'EMAIL_SECURE')).toBe('true');
     expect(variable(renderCase('nvidia', 'env', ['email_secure=false']), 'EMAIL_SECURE')).toBe('false');
   });

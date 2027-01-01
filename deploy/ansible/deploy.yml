@@ -32,14 +32,13 @@
 # spelling per family — a SWITCH reads `| string | trim | lower` and tests
 # membership in the off-list (['', 'false', '0']); a COUNT reads
 # `| string | trim` and tests `!= '0'` — and this play refuses a value
-# that spelling cannot interpret BEFORE any gate runs. An operator who
-# writes the value UNQUOTED in group_vars (okf_enabled: true) hands the
-# gate a BOOLEAN, and Jinja renders it as the capitalized string "True":
-# a comparison against the string literal '1' then takes the wrong branch
-# SILENTLY — the observability profile is dropped, the opea profile comes
-# ON when it should be off, or an unservable-search-mode refusal never
-# fires. A value no gate can read must stop the deployment, not park a
-# tier in silence.
+# that spelling cannot interpret BEFORE any gate runs. A value the
+# spelling cannot read must stop the deployment, not park a tier in
+# silence: `okf_enabled: yes` is in no off-list, so the switch reads it as
+# ON — the tier up where the operator meant it off — and nothing says so.
+# The switch gates and the .env rows they gate read the SAME spelling
+# (1 / 0), so the deployment and the file it renders cannot disagree
+# about what the flag said.
 - name: GENIE.AI - Validate the deployment profile flags
   hosts: all
   gather_facts: false
@@ -49,10 +48,10 @@
   tags: always
   vars:
     # flag -> the value spellings its gate can interpret.
-    # A switch (gated `== '1'`): 0 or 1 — the compose side reads the
-    # same variable as a replica count, so a value above 1 would say
-    # "on" there and "off" here.
-    # A count (gated `!= '0'`): a non-negative integer — the replica
+    # A switch (gated by off-list membership): 0 or 1 — the compose side
+    # reads the same variable as a replica count, so a value above 1 is
+    # refused here rather than read "on" here and "2" there.
+    # A count (gated against '0'): a non-negative integer — the replica
     # count the compose side reads.
     profile_flag_domains:
       agent_web_search_enabled:

@@ -308,7 +308,7 @@ describeRender('VictoriaLogs URL render gate', () => {
   // The URL row follows the VL value rows' empty-string rule
   // (default(..., true), #3356): an operator who clears victorialogs_url
   // ("") gets the in-stack Service URL back, not an empty env var. The
-  // retention/timeout rows keep the bare default (#3357).
+  // retention/timeout rows carry the same rule (#3357).
   test.each([
     [undefined, 'http://victorialogs:9428'],
     ['http://logs.example.internal:9428', 'http://logs.example.internal:9428'],
@@ -317,6 +317,46 @@ describeRender('VictoriaLogs URL render gate', () => {
     const sets = url === undefined ? [] : [`victorialogs_url="${url}"`];
     const text = renderCase('nvidia', 'env', sets);
     expect(variable(text, 'VICTORIALOGS_URL')).toBe(rendered);
+  });
+});
+
+describeRender('Observability retention render gate', () => {
+  // The three retention rows follow the VL value rows' empty-string rule
+  // (default(..., true), #3357): an operator who clears one ("") gets the
+  // documented 30d default back, not an empty env var feeding the storage
+  // container's --retentionPeriod flag. The rows live inside the
+  // enable_observability conditional, so the render turns it on.
+  test.each([
+    ['victoriametrics_retention', 'VICTORIAMETRICS_RETENTION', undefined, '30d'],
+    ['victoriametrics_retention', 'VICTORIAMETRICS_RETENTION', '45d', '45d'],
+    ['victoriametrics_retention', 'VICTORIAMETRICS_RETENTION', '', '30d'],
+    ['victorialogs_retention', 'VICTORIALOGS_RETENTION', undefined, '30d'],
+    ['victorialogs_retention', 'VICTORIALOGS_RETENTION', '45d', '45d'],
+    ['victorialogs_retention', 'VICTORIALOGS_RETENTION', '', '30d'],
+    ['victoriatraces_retention', 'VICTORIATRACES_RETENTION', undefined, '30d'],
+    ['victoriatraces_retention', 'VICTORIATRACES_RETENTION', '45d', '45d'],
+    ['victoriatraces_retention', 'VICTORIATRACES_RETENTION', '', '30d']
+  ])('%s %s renders %s', (key, row, value, rendered) => {
+    const sets = value === undefined ? [] : [`${key}="${value}"`];
+    const text = renderCase('nvidia', 'env', ['enable_observability=1', ...sets]);
+    expect(variable(text, row)).toBe(rendered);
+  });
+});
+
+describeRender('VL query timeout render gate', () => {
+  // The timeout row follows the retention rows' empty-string rule
+  // (default(..., true), #3357): an operator who clears vl_query_timeout_ms
+  // ("") gets the documented 30000 ms default back, not an empty env var
+  // handed to the backend's VL query client. Unconditional row — no
+  // observability flag needed.
+  test.each([
+    [undefined, '30000'],
+    ['60000', '60000'],
+    ['', '30000']
+  ])('vl_query_timeout_ms %s renders VL_QUERY_TIMEOUT_MS %s', (value, rendered) => {
+    const sets = value === undefined ? [] : [`vl_query_timeout_ms="${value}"`];
+    const text = renderCase('nvidia', 'env', sets);
+    expect(variable(text, 'VL_QUERY_TIMEOUT_MS')).toBe(rendered);
   });
 });
 

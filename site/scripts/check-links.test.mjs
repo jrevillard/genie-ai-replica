@@ -579,8 +579,10 @@ test('rejects a blob link whose label cites a different line than its #L anchor'
 });
 
 test('accepts a blob link whose label agrees with its #L anchor', () => {
+  // The second link's query string sits between the path and the anchor: the
+  // scan reads the anchor past it (the disagree variant below proves it).
   const root = sourcePage(
-    '[`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434)\n'
+    '[`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434) and [`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js?ref_type=heads#L434)\n'
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
@@ -632,14 +634,6 @@ test('checks the agreement after a query string in the blob link', () => {
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /label cites 434 but the #L anchor targets 430/);
-});
-
-test('accepts an agreeing label after a query string in the blob link', () => {
-  const root = sourcePage(
-    '[`main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js?ref_type=heads#L434)\n'
-  );
-  const r = run(root, { repoRoot: root });
-  assert.equal(r.code, 0, r.out);
 });
 
 test('ignores a disagreeing label on a fork whose blob URL names another repository', () => {

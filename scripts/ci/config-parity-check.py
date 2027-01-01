@@ -354,8 +354,12 @@ def chart_rendered(docs):
         rows = out.setdefault(component, {})
         mounts = envfrom.setdefault(component, set())
         pod_spec = template.get("spec", {})
-        containers = list(pod_spec.get("containers") or []) + list(
-            pod_spec.get("initContainers") or []
+        # Init containers FIRST, main containers last: a name both carry is
+        # recorded with the MAIN container's value, which is the one the
+        # application actually sees (an init sidecar that shadows a main
+        # row must not silently replace it in the judged set).
+        containers = list(pod_spec.get("initContainers") or []) + list(
+            pod_spec.get("containers") or []
         )
         for container in containers:
             for entry in container.get("env") or []:

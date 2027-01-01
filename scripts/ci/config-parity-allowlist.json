@@ -361,8 +361,8 @@
         "PORT": "the okf-server's listen port, wired to the chart Service's targetPort; Compose leaves PORT to the code default",
         "DOCUMENT_REPOSITORY_URL": "in-cluster Service DNS instead of the code default Compose runs",
         "OKF_RAGAS_SERVE_URL": "the agent-service runs URL the RAGAS suite serves against; Compose takes the same code default",
-        "CHATQNA_ENFORCE_ABSTENTION": "dead on this service: the legacy chat's abstention switch — okf-server never read it (the reader is agent-service's own row, which Compose sets and the gate judges); the row should be removed from the okf-server template",
-        "CHATQNA_SYSTEM_PROMPT": "dead on this service: the legacy chat's prompt override — okf-server never read it (the reader is agent-service's own row, which Compose sets and the gate judges); the row should be removed from the okf-server template"
+        "CHATQNA_ENFORCE_ABSTENTION": "dead on this service: the legacy chat's abstention switch — okf-server never read it (agent-service's config.py reads the name, but neither surface sets it there — the code default applies); the row should be removed from the okf-server template",
+        "CHATQNA_SYSTEM_PROMPT": "dead on this service: the legacy chat's prompt override — okf-server never read it (agent-service's config.py reads the name, but neither surface sets it there — the code default applies); the row should be removed from the okf-server template"
       },
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database — the same adaptation the backend, dataprep and retriever entries carry",

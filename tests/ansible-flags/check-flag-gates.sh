@@ -509,6 +509,16 @@ for spelling in ("quoted", "unquoted", "boolean"):
         cases.append({f: value(f, on_all) for f in flags})
     for flag in flags:
         cases.append({f: value(f, f == flag) for f in flags})
+    if spelling == "quoted":
+        # The FIRST spelling must be REAL: the quoted matrix binds STRINGS —
+        # the spelling the deployment's own group_vars ship. Binding the
+        # integers would turn this matrix into a copy of the unquoted one,
+        # and the probe would stop exercising the string spelling.
+        for case in cases:
+            for f in flags:
+                if not isinstance(case[f], str):
+                    sys.exit("the quoted case matrix binds %r for %s — the "
+                             "spelling is a copy of another" % (case[f], f))
     if spelling == "unquoted":
         # The second spelling must be REAL: the unquoted matrix binds
         # INTEGERS. Binding the quoted STRINGS would turn this matrix into a
@@ -519,8 +529,8 @@ for spelling in ("quoted", "unquoted", "boolean"):
         for case in cases:
             for f in flags:
                 if isinstance(case[f], bool) or not isinstance(case[f], int):
-                    sys.exit("the unquoted case matrix binds %r for %s — the second "
-                             "spelling is a copy of the quoted one" % (case[f], f))
+                    sys.exit("the unquoted case matrix binds %r for %s — the "
+                             "spelling is a copy of another" % (case[f], f))
     if spelling == "boolean":
         # The third spelling must be REAL: a boolean for the switches, an
         # integer for the counts. Neutralising the boolean branch would

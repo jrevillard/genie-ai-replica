@@ -6695,7 +6695,7 @@ chart:parity:
     # parity-invisible since #3142 dropped the Compose row it paired
     # with, is gone from the render. Re-measured on the chart:parity
     # render: 344 compared, 0 gaps.
-    # 344 → 342 (#3345, #3347): the document-repository's dead VictoriaLogs
+    # 344 → 342 (#3345 / #3347): the document-repository's dead VictoriaLogs
     # delivery is gone from BOTH surfaces (Compose dropped the block, the
     # chart dropped the mirrored values rows) — two compared-equal pairs
     # (VICTORIALOGS_TENANT_ID, VL_QUERY_TIMEOUT_MS) left the compared set,

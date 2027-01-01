@@ -371,6 +371,18 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
     apt-get upgrade -y --with-new-pkgs --fix-missing -o Acquire::Retries=5 && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
+# Step L2: Pre-install the spaCy model unstructured's tokenizer needs at first
+# use. The runtime installer (unstructured/nlp/tokenize.py _install_spacy_model)
+# moves the model into site-packages — fine when the image ran as root, fatal
+# since the no-root image (#1227): every .md ingest died 500 with
+# "Permission denied: /usr/local/lib/python3.11/site-packages/en_core_web_sm"
+# (found live in the #3367 drain validation, 2027-01-01). The wheel matches the
+# pinned spaCy 3.8.x line; --no-deps keeps pip from touching the pinned spaCy.
+# (`spacy download` refuses this shortcut — it gates the model version against
+# the installed spaCy and errors out; pip the wheel directly.)
+RUN pip install --no-deps \
+      https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+
 # Step L: Run the new GENIE-AI entry point from its new location
 USER user
 CMD ["python", "comps/dataprep/src/genieai_dataprep_microservice.py"]

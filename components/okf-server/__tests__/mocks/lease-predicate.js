@@ -206,6 +206,97 @@ function statesTernary(text) {
 }
 
 /**
+ * The three operands a top-level ternary states: the condition, the true
+ * branch and the false branch, or null when the text states no ternary.
+ *
+ * The ternary is the lowest-precedence operator and the branches bind
+ * tighter than it, so a further `?` after the first one is a branch's own
+ * ternary: the `:` paired with the first `?` is the one where the nesting
+ * it opens closes (`a ? b ? c : d : e` reads `a ? (b ? c : d) : e`). The
+ * operands are returned untrimmed.
+ *
+ * @param {string} text the expression
+ * @returns {string[]|null} `[condition, true branch, false branch]`, or null
+ */
+function ternaryParts(text) {
+  let quote = null;
+  let regex = false;
+  let depth = 0;
+  let questionAt = -1;
+  let nesting = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (depth > 0) continue;
+    if (ch === '?') {
+      if (questionAt < 0) questionAt = i;
+      else nesting += 1;
+      continue;
+    }
+    if (ch === ':' && questionAt >= 0) {
+      if (nesting === 0) return [text.slice(0, questionAt), text.slice(questionAt + 1, i), text.slice(i + 1)];
+      nesting -= 1;
+    }
+  }
+  return null;
+}
+
+/**
+ * The canonical form of a TERNARY: its condition and branches each read
+ * through the boolean canonical form — the parentheses they carry are read
+ * as the structure they express, and the ones that carry no meaning are
+ * dropped.
+ *
+ * The ternary binds looser than the boolean operators, so an operand holds
+ * whatever the operators state and its own parentheses are redundant
+ * wherever the boolean form drops them: `(d.a && d.b) ? d.c : d.d` and
+ * `d.a && d.b ? d.c : d.d` state one form. The parentheses around a
+ * NESTED ternary operand are kept — they are what separates
+ * `(x ? y : z) ? b : c` from `x ? y : z ? b : c`.
+ *
+ * @param {string} text the ternary expression
+ * @returns {string} its canonical form
+ */
+function canonicalTernary(text) {
+  const parts = ternaryParts(text);
+  if (!parts) return canonicalLiteral(text.trim());
+  const [condition, truthy, falsy] = parts.map((part) => canonicalPredicate(part));
+  // The shorthand spelling (`a ?: b`) states no true branch: it is kept.
+  return truthy ? `${condition} ? ${truthy} : ${falsy}` : `${condition} ?: ${falsy}`;
+}
+
+/**
  * The canonical form of a boolean expression: the OR of its ANDs, each AND
  * the sorted conjuncts it holds.
  *
@@ -240,10 +331,11 @@ function canonicalConjuncts(text) {
     const body = groupBody(part);
     const term = body === null ? part : body;
     if (statesTernary(term)) {
-      // A ternary is kept as the expression it spells, but its literals are
-      // still read by VALUE: the canonical form rewrites quoted runs only,
-      // so the condition and the branches are not reordered.
-      conjuncts.push(`(${canonicalLiteral(term.trim())})`);
+      // A ternary is kept as ONE conjunct: the canonical form reads its
+      // operands through the boolean form (the parentheses that carry no
+      // meaning are dropped), but the condition and the branches are never
+      // reordered across the ternary.
+      conjuncts.push(`(${canonicalTernary(term)})`);
       continue;
     }
     if (body === null) {
@@ -964,7 +1056,10 @@ function namesField(clause, field) {
       }
       if (ch === '`') {
         backtick = false;
-        if (clause.slice(backtickStart, i).trim() === field && inOwnScope()) return true;
+        // The quoted name is LITERAL: it is compared as the identifier it
+        // spells — ` d.liveness ` (with spaces) is another name, not a
+        // spelling of `d.liveness`.
+        if (clause.slice(backtickStart, i) === field && inOwnScope()) return true;
       }
       continue;
     }
@@ -993,7 +1088,14 @@ function namesField(clause, field) {
     if (!clause.startsWith(field, i)) continue;
     const before = i === 0 ? '' : clause[i - 1];
     const after = clause[i + field.length] || '';
-    if (inOwnScope() && !/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
+    // A `.` before the match makes it another qualifier's attribute: a field
+    // that names its own variable (`d.liveness`) is not the `d.liveness`
+    // attribute of another path (`x.d.liveness` reads `x`, not the variable
+    // `d`). A bare field is attribute-relative — the `.` is its qualifier,
+    // and any variable's attribute of that name names it.
+    const qualified = field.includes('.');
+    if (inOwnScope() && !/[A-Za-z0-9_]/.test(before) && !(before === '.' && qualified) && !/[A-Za-z0-9_]/.test(after))
+      return true;
     i += field.length - 1;
   }
   return false;

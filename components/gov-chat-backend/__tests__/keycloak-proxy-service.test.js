@@ -120,9 +120,9 @@ function mockProvisionChain(key) {
 
 function setupDbForResolve(result = { sub: 'uuid-12345', issSub: 'https://kc.example#sub-1' }) {
   // deleteUser makes THREE queries (UUID resolve + erasure + duplicate-removal)
-  // on TWO getConnection calls — queue the first two explicitly and let the
-  // cursor-shaped fallback serve the rest, so no queued value leaks in from
-  // another test.
+  // on TWO getConnection calls — queue the RESOLVE query explicitly (the only
+  // one whose rows the code consumes) and let the cursor-shaped fallback serve
+  // the rest, so no queued value leaks in from another test.
   const db = { query: jest.fn().mockResolvedValueOnce(mockCursor(result)).mockResolvedValue(mockEmptyCursor()) };
   dbService.getConnection.mockResolvedValueOnce(Promise.resolve(db)).mockResolvedValueOnce(Promise.resolve(db));
   return db;

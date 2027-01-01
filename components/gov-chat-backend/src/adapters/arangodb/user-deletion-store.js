@@ -17,7 +17,8 @@ const { ERASURE_PRESERVED_FIELDS } = require('../../domain/user/jit-fields');
 function createUserDeletionStore({ getDb }) {
   return {
     // The single definition of the filter that recognizes an erased subject:
-    // iss_sub is nulled by the erasure, the document stays flagged deleted and
+    // the erasure DROPS iss_sub (structural REPLACE, #1469 — and AQL == null
+    // matches an absent attribute), the document stays flagged deleted and
     // carries the digest of the identity it belonged to.
     async findErasedTombstone(erasedKey) {
       const cursor = await getDb().query(aql`
@@ -30,7 +31,7 @@ function createUserDeletionStore({ getDb }) {
       return (await cursor.next()) ?? null;
     },
 
-    // An in-place soft-delete keeps iss_sub; the nulled iss_sub of an erasure
+    // An in-place soft-delete keeps iss_sub; the absent iss_sub of an erasure
     // is what this filter excludes, so the two states never mix.
     async isSoftDeleted(userKey) {
       const cursor = await getDb().query(aql`
@@ -89,7 +90,12 @@ function createUserDeletionStore({ getDb }) {
     //
     // ONE atomic statement (review round 1 of !1886): the digest comparison
     // and the REMOVE run server-side at the query's own snapshot, and no
-    // candidate identity ever leaves the database process. The snapshot
+    // candidate identity ever leaves the database process. The cost is a
+    // FULL-COLLECTION SCAN per call (no index serves SHA256(u.iss_sub), so
+    // the idx_users_iss_sub_unique lookup the iss_sub filter used is gone) —
+    // deliberate: digest targeting is what makes the removal safe, deletes
+    // are rare admin operations, and the scan never leaves the database
+    // process. The snapshot
     // narrows the race window to a single query but does not close it (no
     // locks are taken without OPTIONS { exclusive }): a tombstone a
     // concurrent erasure commits after the statement's snapshot can still be

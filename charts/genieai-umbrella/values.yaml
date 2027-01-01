@@ -1924,7 +1924,7 @@ opea:
     keycloakSslSkipVerify: "0"            # KEYCLOAK_SSL_SKIP_VERIFY (env string: "0"/"1")
     logLevel: "info"                      # LOG_LEVEL
     # Boolean knobs the template exports as env strings (typed by the
-    # bools gate — see the chatqna note).
+    # bools gate — scripts/ci/values-schema-bools-check.py).
     contextualRetrievalEnabled: true
     contextualLabelRaw: true
     # `env` carries the variables the chart must configure the way Compose

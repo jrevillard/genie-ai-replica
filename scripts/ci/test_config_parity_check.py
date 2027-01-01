@@ -21,6 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 SCRIPT = Path(__file__).with_name("config-parity-check.py")
@@ -33,12 +34,12 @@ VALUES_KEY = "web-comp"
 COMPOSE_NAME = "web"
 
 
-def _workload(env_rows, kind="Deployment", init_rows=None):
+def _workload(env_rows, init_rows=None):
     spec = {"containers": [{"name": "c", "env": env_rows}]}
     if init_rows is not None:
         spec["initContainers"] = [{"name": "wait", "env": init_rows}]
     return {
-        "kind": kind,
+        "kind": "Deployment",
         "metadata": {"name": f"genieai-umbrella-{COMPONENT}"},
         "spec": {
             "template": {
@@ -72,8 +73,13 @@ def _write_fixtures(
     declared_rows=None,
     allowlist_extra=None,
     init_rows=None,
+    render_docs=None,
 ):
-    """The four input files, from plain (name, value) pairs."""
+    """The four input files, from plain (name, value) pairs.
+
+    `render_docs` replaces the whole render (an empty list is an empty
+    render) for the tests that need a shape the default single workload
+    does not express."""
     compose = {
         "services": {
             COMPOSE_NAME: {"environment": [f"{k}={v}" for k, v in compose_rows]}
@@ -93,17 +99,15 @@ def _write_fixtures(
     allowlist_path = tmp_path / "allowlist.json"
     allowlist_path.write_text(json.dumps(allowlist))
 
+    if render_docs is None:
+        render_docs = [
+            _workload(
+                _env_rows(rendered_rows),
+                init_rows=_env_rows(init_rows) if init_rows is not None else None,
+            )
+        ]
     render_path = tmp_path / "rendered.yaml"
-    render_path.write_text(
-        yaml.safe_dump_all(
-            [
-                _workload(
-                    _env_rows(rendered_rows),
-                    init_rows=_env_rows(init_rows) if init_rows is not None else None,
-                )
-            ]
-        )
-    )
+    render_path.write_text(yaml.safe_dump_all(render_docs))
     return compose_path, values_path, allowlist_path, render_path
 
 
@@ -148,23 +152,47 @@ def test_compose_row_absent_from_chart_is_a_gap(tmp_path):
     assert "absent from the chart" in result.stdout
 
 
-def test_chart_only_row_without_entry_is_a_gap(tmp_path):
+@pytest.mark.parametrize(
+    "row,secret_carried",
+    [
+        (("CHART_ONLY_ROW", "x"), False),
+        (("SECRET_ROW", None), True),
+    ],
+    ids=["literal-row", "secret-carried-row"],
+)
+def test_chart_only_row_without_entry_is_a_gap(tmp_path, row, secret_carried):
     """The reverse walk: a rendered row with no Compose counterpart and no
-    filed chartOnly reason is a gap — the VICTORIALOGS_URL class."""
-    result = _run(tmp_path, BASE_COMPOSE, BASE_RENDER + [("CHART_ONLY_ROW", "x")])
+    filed chartOnly reason is a gap — the VICTORIALOGS_URL class. A
+    Secret-carried row (valueFrom) is judged the same way, with the
+    message saying the value lives in a Secret. The gap counts as
+    compared (the mirrored 'absent from the chart' rule): two forward
+    rows plus this one."""
+    result = _run(tmp_path, BASE_COMPOSE, BASE_RENDER + [row])
     assert result.returncode == 1
-    assert "CHART_ONLY_ROW" in result.stdout
+    assert row[0] in result.stdout
     assert "chart renders it" in result.stdout
+    if secret_carried:
+        assert "(secret)" in result.stdout
+    assert "3 variables compared" in result.stdout
 
 
-def test_chart_only_row_filed_is_green(tmp_path):
+@pytest.mark.parametrize(
+    "row",
+    [("CHART_ONLY_ROW", "x"), ("SECRET_ROW", None)],
+    ids=["literal-row", "secret-carried-row"],
+)
+def test_chart_only_row_filed_is_green(tmp_path, row):
+    """Filed under chartOnly, the same row sits outside the compared
+    count (the two forward rows are all the run judged) and the run is
+    green."""
     result = _run(
         tmp_path,
         BASE_COMPOSE,
-        BASE_RENDER + [("CHART_ONLY_ROW", "x")],
-        allowlist_extra={"chartOnly": {"CHART_ONLY_ROW": "the Kubernetes wiring"}},
+        BASE_RENDER + [row],
+        allowlist_extra={"chartOnly": {row[0]: "the Kubernetes wiring"}},
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "2 variables compared" in result.stdout
 
 
 def test_chart_only_entry_with_compose_counterpart_is_stale(tmp_path):
@@ -203,25 +231,6 @@ def test_chart_only_entry_satisfied_by_a_declared_row(tmp_path):
         BASE_RENDER,
         declared_rows=[("VALUES_ONLY_ROW", "7")],
         allowlist_extra={"chartOnly": {"VALUES_ONLY_ROW": "the Kubernetes wiring"}},
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_secret_carried_chart_only_row_is_a_gap(tmp_path):
-    """A chart-only row carried from a Secret is still a chart-only row:
-    unfiled it is a gap, and the message says the value is a secret."""
-    result = _run(tmp_path, BASE_COMPOSE, BASE_RENDER + [("SECRET_ROW", None)])
-    assert result.returncode == 1
-    assert "SECRET_ROW" in result.stdout
-    assert "(secret)" in result.stdout
-
-
-def test_secret_carried_chart_only_row_filed_is_green(tmp_path):
-    result = _run(
-        tmp_path,
-        BASE_COMPOSE,
-        BASE_RENDER + [("SECRET_ROW", None)],
-        allowlist_extra={"chartOnly": {"SECRET_ROW": "the chart's Secret delivery"}},
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -270,48 +279,6 @@ def test_same_name_on_both_container_classes_records_main(tmp_path):
 def test_unrendered_component_skips_the_reverse_walk(tmp_path):
     """A pair whose chart component rendered nothing (a tier that is off)
     is reported unjudged, not gapped row by row."""
-    paths = _write_fixtures(tmp_path, BASE_COMPOSE, BASE_RENDER)
-    empty_render = tmp_path / "empty.yaml"
-    empty_render.write_text(yaml.safe_dump_all([]))
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPT),
-            str(empty_render),
-            "--compose",
-            str(paths[0]),
-            "--values",
-            str(paths[1]),
-            "--allowlist",
-            str(paths[2]),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    result = _run(tmp_path, BASE_COMPOSE, BASE_RENDER, render_docs=[])
     assert result.returncode == 0, result.stdout + result.stderr
     assert "not rendered in this chart render" in result.stdout
-
-
-def test_reverse_gap_counts_as_compared(tmp_path):
-    """A chart-only gap counts as compared (the mirrored 'absent from the
-    chart' rule): filed, the row sits outside the count; unfiled, the gap
-    the reverse walk raises is one more variable the run judged."""
-    filed = _run(
-        tmp_path,
-        BASE_COMPOSE,
-        BASE_RENDER + [("CHART_ONLY_ROW", "x")],
-        allowlist_extra={"chartOnly": {"CHART_ONLY_ROW": "the Kubernetes wiring"}},
-    )
-    assert filed.returncode == 0, filed.stdout
-    assert "2 variables compared" in filed.stdout
-
-    unfiled = _run(
-        tmp_path,
-        BASE_COMPOSE,
-        BASE_RENDER + [("CHART_ONLY_ROW", "x")],
-        allowlist_extra={},
-    )
-    assert unfiled.returncode == 1
-    assert "3 variables compared" in unfiled.stdout

@@ -753,11 +753,9 @@ def main(argv):
 
         # The reverse walk: every env row the chart renders into this
         # component's pods must have a Compose counterpart or a filed
-        # chartOnly reason. A chart-only row is the same "configured on one
-        # surface only" drift the forward walk exists for, mirrored — the
-        # forward walk never judges it, which is how a dead template row
-        # shipped green (!1856's VICTORIALOGS_URL). Declared-only rows are
-        # not walked: nothing renders them, and the chart has none today.
+        # chartOnly reason — the !1856 direction, told in the module
+        # docstring. Declared-only rows are not walked: nothing renders
+        # them, and the chart has none today.
         for name, value in sorted(rendered_rows.items()):
             if name in compose_names or name in chart_only:
                 continue

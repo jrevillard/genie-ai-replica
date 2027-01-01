@@ -488,6 +488,28 @@ describeRender('Zero-valued group vars stay zero (#3359)', () => {
     const text = renderCase('nvidia', 'env', sets);
     expect(variable(text, row)).toBe('0');
   });
+  // An explicitly CLEARED var (YAML null — `pii_retries:` with nothing
+  // after it) falls back like an empty string: `default(_, true)` handled
+  // null and the guard must not lose that.
+  test.each([
+    ['okf_authz_rate_limit_max', 'OKF_AUTHZ_RATE_LIMIT_MAX', '20000'],
+    ['okf_kick_429_cooldown_ms', 'OKF_KICK_429_COOLDOWN_MS', '15000'],
+    ['pii_retries', 'PII_RETRIES', '2'],
+    ['ragas_llm_max_retries', 'RAGAS_LLM_MAX_RETRIES', '5'],
+    ['retriever_route_head_margin', 'RETRIEVER_ROUTE_HEAD_MARGIN', '0.01']
+  ])('%s=null renders %s=%s', (key, row, rendered) => {
+    const text = renderCase('nvidia', 'env', [`${key}=null`]);
+    expect(variable(text, row)).toBe(rendered);
+  });
+  test('an observability-block row cleared to null falls back too', () => {
+    const text = renderCase('nvidia', 'env', [
+      'enable_observability=1',
+      'otel_traces_sampler_rate=null',
+      'kong_tracing_sampling_rate=null'
+    ]);
+    expect(variable(text, 'OTEL_TRACES_SAMPLER_RATE')).toBe('100.0');
+    expect(variable(text, 'KONG_TRACING_SAMPLING_RATE')).toBe('1.0');
+  });
 });
 
 describeRender('Empty-string group-var fallback gate — composed values (#3359)', () => {

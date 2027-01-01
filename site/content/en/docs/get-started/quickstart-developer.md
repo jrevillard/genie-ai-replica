@@ -6,6 +6,10 @@ mode: tutorial
 persona: developer
 owner: "docs-stewards"
 last_reviewed: 2026-09-29
+pins:
+  - "components/gov-chat-backend/src/host/main.js:191: const ROUTE_CONFIGS = ["
+  - "components/gov-chat-backend/src/host/main.js:603: const routeModules = {"
+  - "components/gov-chat-backend/src/host/main.js:638: if (config.file === 'admin-routes') {"
 ---
 
 ## Goal

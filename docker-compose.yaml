@@ -2434,12 +2434,6 @@ services:
       - CLAMSCAN_LOCAL_FALLBACK=${CLAMSCAN_LOCAL_FALLBACK:-}
       - CLAMSCAN_ACTIVE=${CLAMSCAN_ACTIVE:-}
       - VIRUS_SCANNING=${VIRUS_SCANNING:-}
-      - VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}
-      # Mirrors the backend block — same operator-override path for
-      # VICTORIALOGS_URL + VICTORIALOGS_TENANT_ID so a staging-VL override
-      # applies to both services that read from the MELT seam.
-      - VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}
-      - VICTORIALOGS_TENANT_ID=${VICTORIALOGS_TENANT_ID:-0:0}
       # OKF publish bundle-ingest body cap (base64-in-JSON, 10× the app's 10mb
       # JSON cap — see upload.bundleMaxBodyMb in src/config/appConfig.js)
       - OKF_BUNDLE_MAX_MB=${OKF_BUNDLE_MAX_MB:-100}
@@ -2447,11 +2441,11 @@ services:
       # Default: 1 (strict, for production). Set to 0 in .env for dev with self-signed certs.
       - NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}
       # OpenTelemetry — SDK is no-op when ENABLE_OBSERVABILITY != 1. Both
-      # flags must mirror the backend block; the doc-repo Winston VL
-      # transport depends on the OTel LoggerProvider being initialised or
-      # it pushes to a null sink. The Collector's fluentd receiver still
-      # ships the doc-repo stdout regardless (resource processor on the
-      # Collector side stamps service.name from container attributes).
+      # flags must mirror the backend block. The SDK carries no logs:
+      # doc-repo's winston output reaches VL via the stack-wide fluentd
+      # path the x-logging anchor documents, stamped service.name by the
+      # Collector's stamp_service_name_from_container processor —
+      # configs/otel/otel-collector-config.yaml:305.
       - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
       # OTel Resource `service.name` is HARDCODED in tracing.js to match
@@ -3548,8 +3542,8 @@ services:
     # Rely on restart policy + health_check extension (port 13133) for programmatic probes.
     environment:
       - OTEL_TRACES_SAMPLER_RATE=${OTEL_TRACES_SAMPLER_RATE:-100.0}
-      # Mirror backend + doc-repo escape hatch on the writer half so a
-      # staging-VL override applies to the OTel collector too. The
+      # Mirror backend escape hatch on the writer half so a staging-VL
+      # override applies to the OTel collector too. The
       # collector does not split `VICTORIALOGS_TENANT_ID` (format
       # `account:project`) for the AccountID/ProjectID HTTP headers —
       # pre-split values are sourced from the .env file (Compose

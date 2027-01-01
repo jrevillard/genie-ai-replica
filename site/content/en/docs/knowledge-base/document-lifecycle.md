@@ -6,6 +6,8 @@ mode: reference
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
+pins:
+  - "components/document-repository/src/controllers/fileController.js:96: BUNDLE_PROTECTED"
 ---
 
 Every document in the knowledge base has a lifecycle: it is uploaded, processed,

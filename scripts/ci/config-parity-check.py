@@ -28,7 +28,12 @@ For every service pair (a Compose service and the chart component that runs
 the same application), every variable Compose sets must be configured by the
 chart — rendered, or declared in the chart's values. A variable the chart
 never mentions is a knob an operator can turn on one surface and not the
-other.
+other. The walk runs in BOTH directions: every env row the chart renders
+into the paired pod must have a Compose counterpart too (or a filed
+`chartOnly` reason) — a row configured on the chart surface only is the
+same drift mirrored, and it used to ship green: the forward-only walk
+never judged it (!1856's VICTORIALOGS_URL row is how the gate learned
+this direction).
 
 The VALUES, on the other hand, are allowed to differ for one class of
 variable only: the WIRING — the addresses and topology each surface
@@ -46,13 +51,22 @@ must carry the same effective value on both surfaces. That is the parity
 that matters: the same deployment, configured the same way, wherever it
 runs.
 
-Three categories in the allowlist, per service:
+Categories in the allowlist, per service:
 
   * `mayDiffer`  — the variable names an address, a topology fact, or a
                    deliberate policy difference. The chart must set it; its
                    value is the Kubernetes one.
   * `composeOnly` — the variable only makes sense on the Compose surface
                    (Docker GPU passthrough). The chart must not need it.
+  * `chartOnly`  — the mirror of `composeOnly`: the chart renders the row
+                   and Compose never sets it — a Kubernetes-surface wiring
+                   fact (the pod's listen port, an in-cluster address, a
+                   Secret-carried value, the convergence Job's plumbing).
+                   Each entry carries the reason, and its two claims are
+                   asserted: Compose must not set the name, and the chart
+                   must still carry the row (rendered or declared) — an
+                   entry that outlives either fact is a suppression nobody
+                   checks.
   * `notRead`    — the variable is read by no code in the repository. It
                    is configuration theatre on both surfaces.
   * `codeDefault` — Compose leaves the variable empty and the code's own
@@ -140,21 +154,9 @@ SOURCE_ROOTS = (
     os.path.join(REPO_ROOT, "genie-ai-overlay"),
 )
 SOURCE_SKIP_DIRS = {
-    "node_modules",
-    ".git",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".pytest_cache",
-    "dist",
-    "build",
-    "coverage",
-    "tests",
-    "test",
-    "__tests__",
-    ".cache",
-    "migrations_backup",
-    "contracts",
+    "node_modules", ".git", ".venv", "venv", "__pycache__", ".pytest_cache",
+    "dist", "build", "coverage", "tests", "test", "__tests__", ".cache",
+    "migrations_backup", "contracts",
 }
 # `.sh` because the frontend and backend entrypoints write the runtime
 # configuration the browser reads (`window.APP_CONFIG`), so they are a
@@ -199,7 +201,6 @@ def verify_not_read(names):
             if name in text:
                 hits[name].append(path)
     return {name: paths for name, paths in hits.items() if paths}
-
 
 # Marker for a variable the chart carries from a Secret: the chart asks the
 # operator for it, and its value cannot be compared with Compose's.
@@ -309,9 +310,7 @@ def compose_vars(service):
         # variable, which Compose resolves to the empty string. f-string
         # interpolation turned it into the literal text "None", and the
         # gate then compared that text against the chart's value.
-        environment = [
-            f"{k}=" if v is None else f"{k}={v}" for k, v in environment.items()
-        ]
+        environment = [f"{k}=" if v is None else f"{k}={v}" for k, v in environment.items()]
     out = {}
     for entry in environment:
         text = str(entry)
@@ -329,7 +328,12 @@ def chart_rendered(docs):
     Deployments and Jobs both carry a pod template with the same shape, so
     both are read: a service the chart runs as a hook Job (the database
     migrations, the Keycloak convergence) is configured just as much as
-    one it runs as a Deployment.
+    one it runs as a Deployment. The INIT containers are read with the
+    main ones: an env row on a wait-for-dependency sidecar is configuration
+    the chart delivers into the pod just as much as a main-container row,
+    and the reverse walk's claim ("every row the chart renders into the
+    pod") covers them — the wait-for-arango sidecar's credential rows are
+    the live example.
 
     A variable carried by a Secret has no literal value: its value lives in
     a Secret the operator provides, and the rendered row only proves the
@@ -349,7 +353,15 @@ def chart_rendered(docs):
             continue
         rows = out.setdefault(component, {})
         mounts = envfrom.setdefault(component, set())
-        for container in template.get("spec", {}).get("containers", []):
+        pod_spec = template.get("spec", {})
+        # Init containers FIRST, main containers last: a name both carry is
+        # recorded with the MAIN container's value, which is the one the
+        # application actually sees (an init sidecar that shadows a main
+        # row must not silently replace it in the judged set).
+        containers = list(pod_spec.get("initContainers") or []) + list(
+            pod_spec.get("containers") or []
+        )
+        for container in containers:
             for entry in container.get("env") or []:
                 if "name" in entry:
                     value = entry.get("value")
@@ -428,9 +440,7 @@ def chart_declared(values):
         for name, block in (values.get(section) or {}).items():
             if not isinstance(block, dict):
                 continue
-            _index_env_rows(
-                out, VALUES_KEY_TO_COMPONENT.get(name, name), block.get("env")
-            )
+            _index_env_rows(out, VALUES_KEY_TO_COMPONENT.get(name, name), block.get("env"))
     for path, component in TIER_ENV_SURFACES.items():
         block = values
         for key in path:
@@ -532,13 +542,7 @@ def main(argv):
             # only there is discoverable and must not fail this check.
             # (Chart.lock is also .json; its URLs cannot collide with a
             # variable name in practice.)
-            if path.is_file() and path.suffix in (
-                ".yaml",
-                ".yml",
-                ".md",
-                ".tpl",
-                ".json",
-            ):
+            if path.is_file() and path.suffix in (".yaml", ".yml", ".md", ".tpl", ".json"):
                 try:
                     chart_doc_text += path.read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -582,9 +586,16 @@ def main(argv):
         code_default = pair.get("codeDefault") or {}
         secret_provided = pair.get("secretProvided") or {}
         not_applicable = pair.get("notApplicable") or {}
+        chart_only = pair.get("chartOnly") or {}
 
-        for name, (value, required) in sorted(compose_vars(service).items()):
-            if name in compose_only or name in not_read or name in not_applicable:
+        compose_environment = compose_vars(service)
+        compose_names = set(compose_environment)
+        for name, (value, required) in sorted(compose_environment.items()):
+            if (
+                name in compose_only
+                or name in not_read
+                or name in not_applicable
+            ):
                 continue
             if name in code_default:
                 # Unset on purpose is only sound if the operator who wants
@@ -594,10 +605,7 @@ def main(argv):
                 # `EX-PORT`/`EMAIL_PORT`/prose `passports` in the corpus,
                 # which is precisely the not-findable-knob failure this
                 # check exists to catch.
-                if not re.search(
-                    rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])",
-                    chart_doc_text,
-                ):
+                if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", chart_doc_text):
                     gaps.append(
                         f"{component}.{name}: filed codeDefault, but the chart never mentions "
                         "the name (values.yaml / README / templates) — document the knob, "
@@ -632,11 +640,7 @@ def main(argv):
                 # a refactor that removes the Secret mount leaves the
                 # variable undelivered while the gate stays green.
                 spec = secret_provided[name]
-                if (
-                    not isinstance(spec, dict)
-                    or "via" not in spec
-                    or "secret" not in spec
-                ):
+                if not isinstance(spec, dict) or "via" not in spec or "secret" not in spec:
                     gaps.append(
                         f"{component}.{name}: secretProvided entry must be an object "
                         "with 'why', 'secret' and 'via' (envFrom | secretKeyRef) — "
@@ -668,9 +672,7 @@ def main(argv):
                     if required
                     else "absent from the chart"
                 )
-                gaps.append(
-                    f"{component}.{name}: {reason} (Compose resolves to {value!r})"
-                )
+                gaps.append(f"{component}.{name}: {reason} (Compose resolves to {value!r})")
                 continue
             if name in may_differ:
                 # The chart must set it; the value is the Kubernetes one.
@@ -731,6 +733,40 @@ def main(argv):
                     "the difference is the Kubernetes adaptation"
                 )
 
+        # The chart-only claims first, so an entry whose claim reversed is
+        # reported even though the sweep below would never reach it (the
+        # compose-set branch skips the name; a dropped row is invisible to
+        # a walk over the render). A suppression that outlives its claim is
+        # the suppression nobody checks.
+        for name in sorted(chart_only):
+            if name in compose_names:
+                gaps.append(
+                    f"{component}.{name}: filed chartOnly, but Compose sets it — "
+                    "the claim reversed; remove the entry"
+                )
+            elif name not in rendered_rows and name not in declared_rows:
+                gaps.append(
+                    f"{component}.{name}: filed chartOnly, but the chart no longer "
+                    "carries the row (nothing rendered, nothing declared) — "
+                    "remove the entry"
+                )
+
+        # The reverse walk: every env row the chart renders into this
+        # component's pods must have a Compose counterpart or a filed
+        # chartOnly reason — the !1856 direction, told in the module
+        # docstring. Declared-only rows are not walked: nothing renders
+        # them, and the chart has none today.
+        for name, value in sorted(rendered_rows.items()):
+            if name in compose_names or name in chart_only:
+                continue
+            checked += 1
+            gaps.append(
+                f"{component}.{name}: the chart renders it "
+                f"({_scalar_text(value)!r}), Compose never sets it — "
+                "declare it under chartOnly with the reason, or set it on "
+                "Compose"
+            )
+
     # The `notRead` claims, checked against the source they describe. They
     # remove variables from the compared set, and a claim nobody verifies is
     # a way to make this gate green. Every name must be absent from shipped
@@ -764,7 +800,7 @@ def main(argv):
     # report green while comparing nothing for it.
     unpaired = allowlist.get("unpaired") or {}
     paired_compose = {pair.get("compose") for pair in services.values()}
-    for compose_name in sorted(compose.get("services") or {}):
+    for compose_name in sorted((compose.get("services") or {})):
         if compose_name in paired_compose:
             continue
         if compose_name not in unpaired:
@@ -780,20 +816,16 @@ def main(argv):
     # walked. The component identity is the pod LABEL the chart renders
     # (a values key can differ: the redis service's values key is
     # `redisCache`, its pod label `redis-cache`).
-    # The same expression the comparison loop uses: a pair without an
+        # The same expression the comparison loop uses: a pair without an
     # explicit `chart` key resolves to the compose component name, and
     # reading it as None made the "other direction" loop report the
     # pair's OWN chart component as unpaired.
-    paired_chart = {
-        pair.get("chart", component) for component, pair in services.items()
-    }
+    paired_chart = {pair.get("chart", component) for component, pair in services.items()}
     for chart_component in sorted(rendered.keys()):
         if chart_component in paired_chart:
             continue
         if chart_component in unpaired:
-            print(
-                f"  not compared: {chart_component} (chart) — {unpaired[chart_component]}"
-            )
+            print(f"  not compared: {chart_component} (chart) — {unpaired[chart_component]}")
             continue
         gaps.append(
             f"chart component {chart_component!r}: no Compose counterpart declared — pair it "
@@ -821,7 +853,7 @@ def main(argv):
             f"in {allowlist_path}."
         )
         return 1
-    print("every variable Compose sets is configured the same way by the chart")
+    print("every variable either surface sets is configured the same way by the other")
     return 0
 
 

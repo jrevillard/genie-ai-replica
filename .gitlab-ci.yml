@@ -270,6 +270,39 @@ workflow:
   # be thrown away (the default on_success would).
   when: always
 
+# Shared retry policies, consumed via YAML aliases (the same idiom as
+# .npm_download_cache above). GitLab 19.1 reclassified some failure reasons
+# (docs.gitlab.com/ci/yaml/#retrywhen): runner_external_dependency_failure and
+# runner_interrupted split out of runner_system_failure;
+# runner_configuration_error split out of script_failure. The old reasons stay
+# listed: 19.1+ still emits them for the failures that did not move.
+#
+# Scoping: the chart jobs' lists carried script_failure AND
+# runner_system_failure pre-19.1, so .chart_retry takes all three splits
+# (exact restoration). The e2e bases never carried script_failure, so
+# .e2e_retry deliberately skips runner_configuration_error — retrying
+# deterministic configuration errors would be new behavior, not restoration.
+.e2e_retry: &e2e_retry
+  max: 2
+  when:
+    - runner_system_failure
+    - runner_external_dependency_failure
+    - runner_interrupted
+    - unknown_failure
+
+.chart_retry: &chart_retry
+  max: 1
+  when:
+    - runner_system_failure
+    - runner_external_dependency_failure
+    - runner_interrupted
+    - stuck_pending_with_matching_runners
+    - stuck_pending_no_matching_runners
+    - no_updates_running
+    - no_updates_canceling
+    - script_failure
+    - runner_configuration_error
+
 .node_base:
   # node:22-alpine: Node 20 reached EOL (2026-04-30) and a stale cached
   # node:20 image older than 20.19 ran every node job below ESLint 10's
@@ -374,11 +407,7 @@ workflow:
   allow_failure: false
   # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   timeout: 30m
-  retry:
-    max: 2
-    when:
-      - runner_system_failure
-      - unknown_failure
+  retry: *e2e_retry
   before_script:
     # bash: check-runtime.sh is a bash script — docker:24 ships only sh
     # (verified: `command -v bash` empty in the image); without this the
@@ -543,11 +572,7 @@ workflow:
   allow_failure: false
   # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   timeout: 30m
-  retry:
-    max: 2
-    when:
-      - runner_system_failure
-      - unknown_failure
+  retry: *e2e_retry
   variables:
     PLAYWRIGHT_BROWSERS_PATH: "$CI_PROJECT_DIR/.cache/ms-playwright"
   cache:
@@ -5566,6 +5591,7 @@ chart:lint:
     # more than the chart changes:
     # the rules fire on any change under charts/**, scripts/**,
     # configs/keycloak/**, configs/grafana/**, configs/agent/**,
+    # configs/otel/**,
     # components/agent-service/agent/kernel_contracts.py or .gitlab-ci.yml,
     # so a one-line edit to a script pays the whole history too, and the
     # gate then answers "no chart commits in this change — nothing to
@@ -5590,6 +5616,29 @@ chart:lint:
     # test_the_release_line_lists_cannot_drift fails when the two copies
     # drift.
     CHART_RELEASE_LINE_PATTERNS: "*/prd release/*"
+    # The render paths the two SCHEMA gates read: kubeconform's manifest
+    # schema and strict-yaml's duplicate-key check. ONE list, so a render
+    # added for one is added for the other — the two gates judge the same
+    # manifests and a path one of them silently drops leaves that gate
+    # reading nothing.
+    #
+    # Whitespace-separated and referenced UNQUOTED, so the shell
+    # word-splits it into one argument per path (the file's own idiom —
+    # CONTRACT_ENV above). The list holds the RENDERS only: strict-yaml
+    # also reads values.yaml, which it names on its own command line
+    # (kubeconform must not be handed it — it is not a manifest).
+    #
+    # The agent tier's gate below keeps its OWN list — the comment there
+    # says why.
+    CHART_SCHEMA_RENDER_PATHS: "/tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml"
+    # The four IMAGE-TAG renders (the block below): ONE variable, the
+    # same drift-proofing the schema list has. Its readers: the image-tag
+    # gate (the tag-composition rules), the two SCHEMA gates beside their
+    # list above — a duplicated mapping key or a field the API server
+    # rejects must not be invisible just because only a tag render
+    # carries it — and the agent tier's gate, which appends it to its OWN
+    # list (that list's scope rule stays its own — see there).
+    CHART_TAG_RENDER_PATHS: "/tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -5862,6 +5911,20 @@ chart:lint:
       assert '/app/dist/config' not in dump, 'the DEFAULT render mounts over the baked config'
       print('frontend branding: the default render carries no branding plumbing')
       PY
+    # The collector exporters' retry-cap gate (#3360): every exporter
+    # block with retry_on_failure enabled must carry the pinned
+    # max_elapsed_time 300s (!1862) on BOTH lanes — the compose config
+    # AND the rendered collector CRs above — with deliberate exceptions
+    # on an explicit allowlist (today: the agent's otlphttp/gateway,
+    # #3358). !1862 closed the lone forever-retry outlier by hand;
+    # without this gate a future exporter added without a cap re-opens
+    # the wedge silently. The gate's body lives in
+    # scripts/ci/exporter-retry-cap-check.py; its branches run in the
+    # pytest sibling, the way arango-credential-check.py's do: a gate
+    # that stops catching a forever-retry exporter is a silently
+    # weaker audit.
+    - python3 scripts/ci/exporter-retry-cap-check.py configs/otel/otel-collector-config.yaml /tmp/rendered-full.yaml
+    - python3 -m pytest scripts/ci/test_exporter_retry_cap_check.py -q
     # Production topology render. The GPU node host is the SAME in every
     # CI render (https://gpu.ci-render.local:444 — see
     # charts/ci/README.md): this job's prod render and chart:crd-validate's
@@ -6030,18 +6093,18 @@ chart:lint:
       --set imageTag=main --set opea.imageTagSuffix=-slim
       --set agent.runtime.id=pydantic-ai --set agent.runtime.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
-    - python3 scripts/ci/image-tag-check.py /tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml
+    - python3 scripts/ci/image-tag-check.py $CHART_TAG_RENDER_PATHS
     - >-
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version $(cat charts/ci/kube-version) $CHART_SCHEMA_RENDER_PATHS $CHART_TAG_RENDER_PATHS
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-opea-only.yaml /tmp/rendered-identity-assets.yaml /tmp/rendered-branding.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml $CHART_SCHEMA_RENDER_PATHS $CHART_TAG_RENDER_PATHS
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -6073,10 +6136,21 @@ chart:lint:
     # is no half-activated posture left to prevent, and no other gate
     # reads one). The check reads every render it is given and asserts the
     # tier's workload + the backend's agent-service routing are present.
-    # Every render of this job carries the tier (it is the default
+    # Every UMBRELLA render of this job carries the tier (it is the default
     # answering path), and the surfaces where the tier's shape differs most
     # are the ones the in-cluster renders exercise — the agent's model-peer
-    # rules only appear there. The gate reads all of them.
+    # rules only appear there.
+    #
+    # ITS OWN LIST, not the schema gates' shared one above: the SCOPE
+    # differs, not the spelling. This gate may only be given a render that
+    # CARRIES the tier — the identity-assets render is a DIFFERENT chart
+    # (one ConfigMap) and carries no tier at all, so the gate refuses it
+    # and it can never be in this list. The four image-tag renders DO
+    # carry the tier and ride this list through $CHART_TAG_RENDER_PATHS
+    # (its readers are enumerated at its definition). The branded render
+    # is read by the schema gates only: the
+    # branding knob touches the frontend, so the tier shape it carries is
+    # the base render's — nothing new for this gate to judge.
     - >-
       python3 scripts/ci/chart-agent-tier-check.py
       /tmp/rendered.yaml
@@ -6087,10 +6161,7 @@ chart:lint:
       /tmp/rendered-incluster-granite3.yaml
       /tmp/rendered-okf-incluster.yaml
       /tmp/rendered-opea-only.yaml
-      /tmp/rendered-tag-global.yaml
-      /tmp/rendered-tag-variant.yaml
-      /tmp/rendered-tag-pinned.yaml
-      /tmp/rendered-tag-mutable.yaml
+      $CHART_TAG_RENDER_PATHS
     # The schema types every boolean leaf of values.yaml so a wrongly-typed
     # knob fails with the operator's path instead of "wrong type for value;
     # expected bool". This check keeps the two lists from drifting.
@@ -6209,6 +6280,11 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        # The collector exporters' retry-cap gate (#3360) reads the
+        # compose collector config: a change to it must rerun the gate
+        # that holds it to the pinned cap, or the drift it exists to
+        # catch lands unnoticed.
+        - configs/otel/**/*
         # The tool-catalog pin reads the kind vocabulary from the loader's
         # own type: a ToolKind change must rerun the gate that holds the
         # catalog to it, or the drift it exists to catch ships silently.
@@ -6221,6 +6297,9 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        # The retry-cap gate's compose input (see the MR-event rule
+        # above) — the two lists must judge the same surface.
+        - configs/otel/**/*
         - configs/agent/**/*
         - components/agent-service/agent/kernel_contracts.py
         - .gitlab-ci.yml
@@ -6244,9 +6323,7 @@ chart:contract:
   # capacity, not daemon mutual exclusion: crd-validate drives its own
   # in-container daemon while this job drives the runner's shared one.
   resource_group: chart-dind
-  retry:
-    max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+  retry: *chart_retry
   interruptible: true
   before_script:
     # python3 + py3-yaml: the config-extraction step below parses the
@@ -6462,9 +6539,7 @@ chart:parity:
   # machine and fails on another.
   image: dtzar/helm-kubectl:4.3.0
   stage: test
-  retry:
-    max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+  retry: *chart_retry
   interruptible: true
   before_script:
     # The image carries helm, kubectl, curl and bash; only python3 +
@@ -6643,7 +6718,25 @@ chart:parity:
     # parity-invisible since #3142 dropped the Compose row it paired
     # with, is gone from the render. Re-measured on the chart:parity
     # render: 344 compared, 0 gaps.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=344
+    # 344 → 342 (#3345 / #3347): the document-repository's dead VictoriaLogs
+    # delivery is gone from BOTH surfaces (Compose dropped the block, the
+    # chart dropped the mirrored values rows) — two compared-equal pairs
+    # (VICTORIALOGS_TENANT_ID, VL_QUERY_TIMEOUT_MS) left the compared set,
+    # and the allowlist's doc-repo mayDiffer row for VICTORIALOGS_URL went
+    # stale with the same delivery. Re-measured on the chart:parity
+    # render: 342 compared, 0 gaps.
+    # 342 → 342 (#3352): the gate walks the chart side too — every
+    # rendered env row (main AND init containers) with no Compose
+    # counterpart is a gap unless filed chartOnly. The twenty-six
+    # chart-only rows the first reverse pass found (the PORT wiring, the
+    # in-cluster addresses, the Secret-carried rows, the convergence
+    # Job's plumbing, plus five DEAD rows on their service — dataprep's
+    # GUARDRAIL_URL, VLLM_MAX_MODEL_LEN and GPU_NODE_HOST, okf-server's
+    # CHATQNA_ENFORCE_ABSTENTION and CHATQNA_SYSTEM_PROMPT — filed with
+    # the removal named as the remedy, tracked in #3355) all landed in
+    # the new category, so the compared count is unchanged. Re-measured
+    # on the chart:parity render: 342 compared, 0 gaps.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=342
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the
@@ -6657,6 +6750,12 @@ chart:parity:
     # branch used to name a knob for the operator to set, and a name the
     # chart no longer accepts turns the advice into a dead end.
     - python3 -m pytest scripts/ci/test_agent_knob_parity.py -q
+    # ... and so is the parity gate's own judging, both directions: the
+    # forward walk (every Compose row must exist on the chart) and the
+    # reverse walk (#3352 — every chart-rendered row must have a Compose
+    # counterpart or a filed chartOnly reason; the forward-only walk
+    # shipped a dead chart row green in !1856).
+    - python3 -m pytest scripts/ci/test_config_parity_check.py -q
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts
@@ -6697,9 +6796,7 @@ chart:crd-validate:
   allow_failure: false
   variables:
     KUBECONFIG: /tmp/kubeconfig
-  retry:
-    max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+  retry: *chart_retry
   interruptible: true
   before_script:
     - apk add --no-cache bash curl python3 py3-yaml
@@ -6713,7 +6810,7 @@ chart:crd-validate:
     # changes no job's verdict — it removes the question.
     - curl -fsSL https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz | tar -xz -C /tmp
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
-    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.33.0/bin/linux/amd64/kubectl
+    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v$(cat charts/ci/kube-version)/bin/linux/amd64/kubectl
     - install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
     - curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
     - install -m 0755 /tmp/kind /usr/local/bin/kind
@@ -6751,7 +6848,7 @@ chart:crd-validate:
     # from another project, or from a concurrent manual install run on
     # the other port, is never in the blast radius either.
     - kind delete cluster --name genieai-crd 2>/dev/null || true
-    - kind create cluster --name genieai-crd --config /tmp/kind-config.yaml --image kindest/node:v1.33.0 --wait 5m
+    - kind create cluster --name genieai-crd --config /tmp/kind-config.yaml --image kindest/node:v$(cat charts/ci/kube-version) --wait 5m
     - kind get kubeconfig --name genieai-crd > "$KUBECONFIG"
     - export KUBECONFIG
     # The CRDs only — the operators never need to be Ready, and waiting on
@@ -6831,9 +6928,7 @@ chart:install:
   # socket (promote:* pattern). The image is only used as the docker CLI.
   variables:
     KUBECONFIG: /tmp/kubeconfig
-  retry:
-    max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+  retry: *chart_retry
   interruptible: true
   before_script:
     # python3 + py3-yaml: the operator Secrets below are DERIVED from the
@@ -6851,7 +6946,7 @@ chart:install:
     # this job is where a divergence would surface.
     - curl -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz | tar -xz -C /tmp
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
-    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.33.0/bin/linux/amd64/kubectl
+    - curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v$(cat charts/ci/kube-version)/bin/linux/amd64/kubectl
     - install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
     - curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
     - install -m 0755 /tmp/kind /usr/local/bin/kind
@@ -6913,7 +7008,7 @@ chart:install:
     # Purged only once the daemon address is known to be usable (see the
     # note in chart:crd-validate).
     - kind delete cluster --name genieai-install 2>/dev/null || true
-    - kind create cluster --name genieai-install --config /tmp/kind-config.yaml --image kindest/node:v1.33.0 --wait 5m
+    - kind create cluster --name genieai-install --config /tmp/kind-config.yaml --image kindest/node:v$(cat charts/ci/kube-version) --wait 5m
     # KUBECONFIG first, THEN anything that speaks to the cluster: the
     # variable points at a file nothing creates until this step, and
     # kubectl with a KUBECONFIG naming a missing file falls back to
@@ -7765,6 +7860,54 @@ config:docs-links:
         - "api-gateway-solution/**/*"
         - "configs/**/*"
         - "deploy/**/*"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
+# Parse every mermaid block of the documentation site with the real mermaid
+# parser (#3331). Docsy renders ```mermaid fences client-side and nothing in
+# the Hugo build parses a block: an unparsable block renders as an empty
+# diagram area in the reader's browser with no error anywhere, and a
+# ```mermaid fence swallowed by an open code block renders NO diagram at
+# all. check-links.mjs is deliberately Node-builtins-only with no npm
+# install (#1671), so the parser check is its OWN job: the pinned
+# mermaid + jsdom install lives here and the builtins-only contract of
+# config:docs-links stays intact. mermaid itself is required — the
+# standalone @mermaid-js/parser does not cover flowchart/graph, the diagram
+# family every current block uses.
+config:docs-mermaid:
+  extends: .node_base
+  stage: config
+  cache:
+    # Same shape as .npm_download_cache (content-derived key, when: always)
+    # but a SEPARATE key: a lockfile bump on either side must not
+    # invalidate the other side's store, and this job's archive stays
+    # small — a shared tarball would be stale, never wrong, so this is
+    # churn isolation, not a correctness fence.
+    - key:
+        files:
+          - site/scripts/package-lock.json
+        prefix: docs-mermaid-npm
+      paths:
+        - .npm/
+      when: always
+  script:
+    # The manifest + lockfile live in site/scripts/ (site/package.json is
+    # reserved for Docsy's first-build pipeline and stays gitignored): the
+    # two top-level pins AND every transitive dependency install exactly
+    # as locked. npm_config_cache (set by .node_base) already points the
+    # store at $CI_PROJECT_DIR/.npm/ — the path the cache block declares,
+    # which the template's git clean preserves (-e .npm).
+    - cd ${CI_PROJECT_DIR}/site/scripts
+    - npm ci
+    - node --test check-mermaid.test.mjs
+    - node check-mermaid.mjs
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "site/content/**/*"
+        - "site/scripts/**/*"
+        - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success

@@ -109,7 +109,23 @@ const GPU_RANGES = {
 };
 
 /**
- * Parse a GPU profile file (env.t4 or env.rtx6000).
+ * Strict numeric parse for a profile value: the WHOLE trimmed string must
+ * be a number. `parseFloat` alone reads '0.28abc' as 0.28 and yields NaN
+ * for anything non-numeric-leading - and NaN makes every comparison false,
+ * so a malformed pin would pass in silence.
+ *
+ * @param {string} value - the raw profile value
+ * @returns {number|null} the parsed number, or null when not strictly numeric
+ */
+function parseStrictNumber(value) {
+  const trimmed = value.trim();
+  return /^-?\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : null;
+}
+
+/**
+ * Parse a GPU profile file (env.t4, env.rtx6000 or env.strixhalo;
+ * an unrecognized suffix throws at parse time, so a new profile fails
+ * the gate loudly instead of printing 'Unknown:' in every message).
  *
  * @param {string} profilePath - Path to the GPU profile file
  * @returns {{ variables: Array<{ name: string, value: string }>, profileName: string }}
@@ -127,10 +143,16 @@ function parseGpuProfile(profilePath) {
   const profileName = profilePath.endsWith('env.t4')
     ? 'T4 (16GB VRAM)'
     : profilePath.endsWith('env.rtx6000')
-      ? 'RTX6000 ADA (24GB VRAM)'
+      ? 'RTX6000 ADA (48GB VRAM)'
       : profilePath.endsWith('env.strixhalo')
         ? 'STRIX HALO (iGPU unified memory)'
-        : 'Unknown';
+        : null;
+
+  if (profileName === null) {
+    throw new Error(
+      `Unrecognized GPU profile suffix: ${profilePath} (expected a path ending in env.t4, env.rtx6000 or env.strixhalo)`
+    );
+  }
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -147,13 +169,15 @@ function parseGpuProfile(profilePath) {
 
 /**
  * Validate GPU profile values fall within valid ranges.
+ * The human-readable profile name is DERIVED from the profile path
+ * (parseGpuProfile), never caller-supplied: a hand-passed label can
+ * drift from the derivation and print a stale figure in gate output (#3334).
  *
  * @param {string} profilePath - Path to the GPU profile file
- * @param {string} profileName - Human-readable profile name
  * @returns {{ errors: string[], warnings: string[], variables: Array }}
  */
-function validateHardwareProfile(profilePath, profileName) {
-  const { variables } = parseGpuProfile(profilePath);
+function validateHardwareProfile(profilePath) {
+  const { variables, profileName } = parseGpuProfile(profilePath);
   const errors = [];
   const warnings = [];
 
@@ -165,14 +189,29 @@ function validateHardwareProfile(profilePath, profileName) {
     }
 
     if (range.type === 'enum') {
-      if (!range.values.includes(v.value)) {
+      // Trim like the numeric branch below: padding around an enum value is
+      // tolerated the same way, and the error still quotes the raw value.
+      if (!range.values.includes(v.value.trim())) {
         errors.push(`${profileName}: ${v.name}='${v.value}' not in valid values: [${range.values.join(', ')}]`);
       }
     } else if (range.type === 'float' || range.type === 'int') {
-      const numVal = parseFloat(v.value);
-      if (isNaN(numVal)) {
+      // The whole value must be a number of the declared type.
+      // `parseFloat` alone would accept '0.28abc' (it reads 0.28) and
+      // '49152.5' for an int knob (it reads 49152.5) - both reach vLLM as a
+      // malformed flag. An int knob also rejects an integral fractional
+      // spelling like '2048.0': vLLM's argparse type=int rejects it the
+      // same way (a plain Number() would fold 2048.0 to an integer).
+      const trimmed = v.value.trim();
+      const numVal = parseStrictNumber(trimmed);
+      if (numVal === null) {
         errors.push(`${profileName}: ${v.name}='${v.value}' is not a valid number`);
-      } else if (numVal < range.min || numVal > range.max) {
+        continue;
+      }
+      if (range.type === 'int' && (!/^-?\d+$/.test(trimmed) || !Number.isInteger(numVal))) {
+        errors.push(`${profileName}: ${v.name}='${v.value}' is not an integer`);
+        continue;
+      }
+      if (numVal < range.min || numVal > range.max) {
         errors.push(`${profileName}: ${v.name}=${numVal} out of range [${range.min}, ${range.max}]`);
       }
     }
@@ -183,7 +222,7 @@ function validateHardwareProfile(profilePath, profileName) {
 
 /**
  * Validate T4 uses conservative settings vs RTX6000 aggressive.
- * T4 has 16GB VRAM, RTX6000 has 24GB — so T4 should have lower values.
+ * T4 has 16GB VRAM, RTX6000 has 48GB — so T4 should have lower values.
  *
  * @param {{ variables: Array }} t4 - Parsed T4 profile
  * @param {{ variables: Array }} rtx - Parsed RTX6000 profile
@@ -191,22 +230,34 @@ function validateHardwareProfile(profilePath, profileName) {
  */
 function validateProfileConsistency(t4, rtx) {
   const warnings = [];
-  const t4Map = new Map(t4.variables.map((v) => [v.name, parseFloat(v.value)]));
-  const rtxMap = new Map(rtx.variables.map((v) => [v.name, parseFloat(v.value)]));
+  const t4Map = new Map(t4.variables.map((v) => [v.name, v.value]));
+  const rtxMap = new Map(rtx.variables.map((v) => [v.name, v.value]));
+
+  // Values are read with the range gate's strict parse: parseFloat alone
+  // yields NaN for a malformed pin, and NaN makes both `>` and `<` false,
+  // so every comparison would pass in silence. The surface stays
+  // warnings-only.
+  const compareConservative = (name) => {
+    const t4Raw = t4Map.get(name);
+    const rtxRaw = rtxMap.get(name);
+    if (t4Raw === undefined || rtxRaw === undefined) return;
+
+    const t4Val = parseStrictNumber(t4Raw);
+    const rtxVal = parseStrictNumber(rtxRaw);
+    if (t4Val === null || rtxVal === null) {
+      warnings.push(`${name} value is not a valid number (T4='${t4Raw}', RTX6000='${rtxRaw}') - comparison skipped`);
+      return;
+    }
+    if (t4Val > rtxVal) {
+      warnings.push(`T4 ${name} should be <= RTX6000 (conservative vs aggressive)`);
+    }
+  };
 
   // GPU utilization: T4 should be <= RTX6000
-  if (t4Map.has('VLLM_GPU_UTILIZATION') && rtxMap.has('VLLM_GPU_UTILIZATION')) {
-    if (t4Map.get('VLLM_GPU_UTILIZATION') > rtxMap.get('VLLM_GPU_UTILIZATION')) {
-      warnings.push('T4 VLLM_GPU_UTILIZATION should be <= RTX6000 (conservative vs aggressive)');
-    }
-  }
+  compareConservative('VLLM_GPU_UTILIZATION');
 
   // Max model len: T4 should be <= RTX6000
-  if (t4Map.has('VLLM_MAX_MODEL_LEN') && rtxMap.has('VLLM_MAX_MODEL_LEN')) {
-    if (t4Map.get('VLLM_MAX_MODEL_LEN') > rtxMap.get('VLLM_MAX_MODEL_LEN')) {
-      warnings.push('T4 VLLM_MAX_MODEL_LEN should be <= RTX6000 (conservative vs aggressive)');
-    }
-  }
+  compareConservative('VLLM_MAX_MODEL_LEN');
 
   return { warnings };
 }

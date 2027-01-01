@@ -8,6 +8,12 @@ mode: explanation
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-20
+pins:
+  - "docker-compose.yaml:3142: DATAPREP_CHUNK_SIZE: ${DATAPREP_CHUNK_SIZE:-500}"
+  - "docker-compose.yaml:3149: DATAPREP_CHUNK_SIZE_MD"
+  - "docker-compose.yaml:3173: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
+  - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001: CONTEXTUAL_STRATEGY = os.getenv"
+  - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3223: async def _load_and_chunk"
 ---
 
 Ingestion is **step 0 of the RAG pipeline**. It runs before the embedding model
@@ -58,7 +64,7 @@ trace), see [Operations → Distributed tracing]({{< relref "/docs/operate/traci
 The chunker is
 [`RecursiveCharacterTextSplitter`](https://python.langchain.com/docs/modules/data_connection/document_transformers/recursive_text_splitter)
 from `langchain_text_splitters` (the `_load_and_chunk` method at
-`genieai_dataprep_arangodb.py:438`). It splits text recursively on a list of
+`genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3223`). It splits text recursively on a list of
 separators (paragraph, sentence, word — falling back gracefully) so a chunk
 rarely cuts a sentence in half. The chunker honours two knobs, both sourced
 from `DocPath` and ultimately from the per-format env vars:
@@ -108,7 +114,7 @@ falls back to the global `DATAPREP_CHUNK_SIZE` (default `500`).
 | Markdown | `DATAPREP_CHUNK_SIZE_MD` | `500` | Plain text + headings; 500 works for most guides |
 | Fallback | `DATAPREP_CHUNK_SIZE` | `500` | Any other extension |
 
-The compose runtime defaults are set in `docker-compose.yaml:1221`; the
+The compose runtime defaults are set in `docker-compose.yaml:3142-3149`; the
 `env` template and `install-guide.md` document the same values. The canonical
 installation reference (per-format table + type) is
 [Install guide → Dataprep]({{< relref "/docs/deploy/install-guide" >}}#dataprep).
@@ -188,10 +194,10 @@ generation makes per document.
 
 `per_chunk` — on **every** surface, so there is nothing to reconcile:
 
-- **Code default** (`genieai_dataprep_arangodb.py:729`):
+- **Code default** (`genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001`):
   `CONTEXTUAL_STRATEGY = os.getenv("CONTEXTUAL_STRATEGY", "per_chunk")`.
 - **`env` template comment**: documents `per_chunk` as the expected default.
-- **docker-compose runtime default** (`docker-compose.yaml:2269`):
+- **docker-compose runtime default** (`docker-compose.yaml:3173`):
   `CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}`. This is what the
   **deployed service actually sees** if you do not override the env var.
 
@@ -305,9 +311,9 @@ same values as commented-out examples.
 
 **You have a very small corpus and can afford to be slow.**
 
-- Switch `CONTEXTUAL_STRATEGY=per_chunk` (overriding the compose default of
-  `doc_level`). You get the most precise retrievals at the cost of one
-  context-generation call per chunk.
+- Keep `CONTEXTUAL_STRATEGY=per_chunk` (the default; restore it if you
+  set `doc_level` for speed). You get the most precise retrievals at
+  the cost of one context-generation call per chunk.
 
 ## Verification
 

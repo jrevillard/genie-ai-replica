@@ -2,6 +2,16 @@
 {{- $obsLogs := $obs.logs | default dict -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $obsTraces := $obs.traces | default dict -}}
+{{- /* VictoriaLogs tenancy: the otlphttp/victorialogs exporter sends the
+       AccountID/ProjectID HTTP headers on every write, split from
+       observability.logs.tenantId by genieai-umbrella.vlTenantParts
+       (_lib/_observability.tpl — ONE derivation for the exporter, the
+       Grafana datasource and the backend/doc-repo reader env rows; the
+       edge semantics, the 32-bit guards and the Compose/Ansible lane
+       pointers are documented there). Included at FILE scope: Helm
+       template variables are block-scoped, and the exporter reads the
+       split inside the `$obsLogs.enabled` block further down. */}}
+{{- $vlTenant := include "genieai-umbrella.vlTenantParts" . | fromJson -}}
 {{- if or $obsLogs.enabled $obsMetrics.enabled $obsTraces.enabled }}
 {{- /*
   OTel Collector gateway — deployment mode. Receives OTLP from
@@ -121,6 +131,12 @@ spec:
         # Base URL only — the exporter appends /v1/logs. VictoriaLogs
         # serves OTLP ingestion under /insert/opentelemetry/v1/logs.
         endpoint: http://vlsingle-victorialogs.{{ .Values.namespace }}.svc.cluster.local:9428/insert/opentelemetry
+        # VictoriaLogs tenancy: the AccountID/ProjectID headers come from
+        # the shared split ($vlTenant, file scope above — _lib/_observability.tpl
+        # owns the edge semantics and the guards).
+        headers:
+          AccountID: {{ $vlTenant.account | quote }}
+          ProjectID: {{ $vlTenant.project | quote }}
         sending_queue:
           enabled: true
           num_consumers: 10
@@ -129,6 +145,7 @@ spec:
           enabled: true
           initial_interval: 5s
           max_interval: 30s
+          max_elapsed_time: 300s
 {{- end }}
 {{- if $obsMetrics.enabled }}
       prometheusremotewrite/victoriametrics:

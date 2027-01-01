@@ -10,6 +10,13 @@ mode: how-to
 persona: developer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
+pins:
+  - "components/shared/lib/package.json:14: winston-transport"
+  - "components/gov-chat-backend/src/host/main.js:191: const ROUTE_CONFIGS = ["
+  - "components/gov-chat-backend/src/host/main.js:603: const routeModules = {"
+  - "components/gov-chat-backend/src/host/main.js:701: async function initializeServices() {"
+  - "components/gov-chat-backend/src/host/main.js:794: const serviceModules = {"
+  - "components/gov-chat-backend/src/host/main.js:833: const serviceMap = {"
 ---
 
 This guide gets you from a fresh clone to a working local stack across every
@@ -90,7 +97,7 @@ The model tier (`vllm`, `tei`, `tei_reranker`) and the ingestion service
 GPU-specific env files:
 
 - `env.t4` — NVIDIA T4 (16 GB VRAM).
-- `env.rtx6000` — RTX 6000 ADA (24 GB VRAM).
+- `env.rtx6000` — RTX 6000 ADA (48 GB VRAM).
 
 ```bash
 docker compose --env-file .env --env-file env.t4 --profile opea --profile gpu-models up -d

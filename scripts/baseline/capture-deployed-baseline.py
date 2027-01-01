@@ -115,7 +115,6 @@ MODEL_ROLES = (
 DERIVED_VARIABLES = {
     ("dataprep", "VLLM_ENDPOINT"): [("derived", "gpu.endpoint.llm")],
     ("dataprep", "TEI_EMBEDDING_ENDPOINT"): [("derived", "gpu.endpoint.embedding")],
-    ("dataprep", "GPU_NODE_HOST"): [("derived", "gpu.hostname")],
     # The backend names its translation endpoint explicitly when the
     # operator does; otherwise it falls back to the GPU's translation
     # endpoint, exactly as the template does.

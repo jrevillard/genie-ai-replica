@@ -18,21 +18,37 @@ ct lint --config charts/ci/ct.yaml \
   --charts charts/genieai-umbrella
 ```
 
-Pinned K8s version: **1.33.0** — the kind node image (`kindest/node:v1.33.0`)
-the cluster is created from, and `kube-version`, the file every render
-names. There is no ct config key and no ct CLI flag for the node image
-(verified against chart-testing v3.15.0 source).
+Pinned K8s version: **1.33.0** — `kube-version`, the file every render
+names. The chart:crd-validate and chart:install clusters boot a kind
+node image carrying the version as its tag (`kindest/node:v<version>`,
+derived by those jobs from `kube-version`); `ct install` creates its
+own cluster on kind's DEFAULT node image. There is no ct config key
+and no ct CLI flag for the node image (verified against chart-testing
+v3.15.0 source).
 
 `kube-version` holds the version the chart is RENDERED against, and it
 is one value for every surface: the pipeline's renders, the CI jobs'
 renders, the gate scripts' own renders (`scripts/ci/*.py`), the render
-guards and `scripts/local-test.sh`. Without an explicit `--kube-version`,
-helm compares the chart's `kubeVersion` constraint against the
-Kubernetes version COMPILED INTO the helm binary — so the same chart
-renders on one machine and fails on another, and a helm release that
-ships a newer k8s breaks every render in the pipeline for a reason that
-has nothing to do with the chart. The file holds the range's LOW bound
-(the CI validates against it; the laptop cluster runs the high bound).
+guards, `scripts/local-test.sh`, `charts/Makefile`, the kubeconform
+gate's schema version and the kind node image the chart:crd-validate and
+chart:install clusters boot from. Without an explicit `--kube-version`, helm
+compares the chart's `kubeVersion` constraint against the Kubernetes
+version COMPILED INTO the helm binary — so the same chart renders on
+one machine and fails on another, and a helm release that ships a newer
+k8s breaks every render in the pipeline for a reason that has nothing
+to do with the chart. The file holds the range's LOW bound (the CI
+validates against it; the laptop cluster runs the high bound).
+
+The kubeconform gate names the same file for its schema version
+(`-kubernetes-version`), so the schema set it selects is the one for the
+version the render's capabilities carry. The pin must name a version the
+schema store has PUBLISHED — per PATCH, not per minor: the store
+(`yannh/kubernetes-json-schema`) publishes one `v<version>-standalone`
+directory per version, and a version it has not published makes the gate
+skip every resource instead of failing (the gate runs with
+`-ignore-missing-schemas`) — a green gate that checked nothing. The
+summary the gate prints carries the tell:
+`Valid: 0, Invalid: 0, Errors: 0, Skipped: N`.
 
 ## The GPU node host every CI render names
 

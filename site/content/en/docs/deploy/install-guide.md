@@ -9,6 +9,9 @@ mode: how-to
 persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-11-17
+pins:
+  - "docker-compose.yaml:372: KONG_ADMIN_LISTEN"
+  - "docker-compose.yaml:2716: --gpu_memory_utilization"
 ---
 
 This is the canonical end-to-end install procedure for GENIE.AI. **Choose
@@ -30,7 +33,7 @@ Helm chart is the migration target and is validated on a laptop
 minikube cluster. A Kubernetes deployment is configured entirely through
 chart values and Secrets — **there is no `.env` file** on that path.
 
-GPU profiles (T4 16 GB / RTX 6000 24 GB / A40 48 GB / H100) layer on top of
+GPU profiles (T4 16 GB / RTX 6000 Ada 48 GB / A40 48 GB / H100) layer on top of
 any of the above via the `env.t4` / `env.rtx6000` overrides — see
 [GPU Deployment](/docs/deploy/gpu/). An **AMD ROCm** host (Strix Halo /
 gfx1151 iGPU) is covered by the same GPU-tier services through the
@@ -108,7 +111,7 @@ The solution will not run reliably without the resources below.
 | Tier | CPU | RAM | GPU | Use case |
 |---|---|---|---|---|
 | Small | 8 vCPU | 16 GB | T4 16 GB (or none for CPU-only) | Dev, MVP, small knowledge base (< 1k chunks) |
-| Medium | 16 vCPU | 32 GB | RTX 6000 24 GB | Production single-node |
+| Medium | 16 vCPU | 32 GB | RTX 6000 Ada 48 GB | Production single-node |
 | Large | 32 vCPU | 64 GB | A40 48 GB / H100 | Multi-node production with high concurrency |
 
 For the GPU-specific layer, see [GPU Deployment](/docs/deploy/gpu/).
@@ -314,7 +317,7 @@ defaults.
 | `KONG_ADMIN_ACCESS_LOG` | string | no | `/dev/stdout` | Kong admin access log path |
 | `KONG_PROXY_ERROR_LOG` | string | no | `/dev/stderr` | Kong proxy error log path |
 | `KONG_ADMIN_ERROR_LOG` | string | no | `/dev/stderr` | Kong admin error log path |
-| `KONG_ADMIN_LISTEN` | string | no | `0.0.0.0:8001, 0.0.0.0:8444 ssl` | Kong admin API listen address (see `docker-compose.yaml:229`) |
+| `KONG_ADMIN_LISTEN` | string | no | `0.0.0.0:8001, 0.0.0.0:8444 ssl` | Kong admin API listen address (see `docker-compose.yaml:372`) |
 | `KONG_DNS_RESOLVER` | string | no | `127.0.0.11` | DNS resolver (Docker internal) |
 | `KONG_DNS_ORDER` | string | no | `LAST,A,AAAA,CNAME` | DNS resolution order |
 | `KONG_TRUSTED_IPS` | string | no | `172.16.0.0/12` | Trusted proxies for `X-Forwarded-*` headers |
@@ -415,7 +418,7 @@ defaults.
 | `RERANKING_THRESHOLD` | number | no | `0.75` | Score threshold for the `threshold` / `slice_threshold` strategies only (the other strategies never read it) |
 | `RERANKER_SCORE_CALIBRATION` | enum | no | `none` | Score calibration mode |
 | `RERANKER_SCORE_TEMPERATURE` | number | no | `1.0` | Score temperature for calibration |
-| `VLLM_LLM_MODEL_ID` | string | no | _(unset — discovered)_ | Model the vLLM container serves. The answering path and ingest discover it automatically — set only to pin a name. |
+| `VLLM_LLM_MODEL_ID` | string | no | `ibm-granite/granite-4.1-8b` (the vLLM container's own default — the `env` template leaves it unset) | Model the vLLM container serves. The answering path and ingest discover it from the endpoint when the variable is unset — set it only to pin another name. |
 | `VLLM_TRANSLATION_MODEL_ID` | string | no | `google/gemma-3-4b-it` | Translation LLM model |
 | `VLLM_TRANSLATION_ENDPOINT` | string | no | `http://vllm-translation-guardrail:9031` | Translation endpoint |
 | `TRANSLATION_SERVICE_HOST_IP` | string | no | `vllm-translation-guardrail` | Translation service hostname (backend) |
@@ -791,7 +794,7 @@ Common first-deploy failures (deployer-oriented, not environment-specific):
 | Replicas stay at `0/N` after `docker stack deploy` | OPEA/AI services gated by `DEPLOY_OPEA=0` (compose default in older configs); or `replicas: 0` for the GPU services when `GPU_MODEL_REPLICAS=0` | Set `DEPLOY_OPEA=1` (default); with remote GPU, keep `GPU_MODEL_REPLICAS=0` and set `GPU_NODE_HOST` so dataprep and the answering path reach vLLM/TEI over the network |
 | `curl https://localhost/api/health` returns 502 / 404 | NGINX hasn't rendered `default.conf.template`, or Kong upstream lacks the `/api` route | `docker service logs genieai_nginx --tail 50` — should show `Rendering nginx config from template...` followed by `Validating nginx configuration...` and `Starting nginx...`. Then `docker service logs genieai_kong-config --tail 50` — should show `Configuration restored successfully` |
 | `curl https://localhost/` redirects to Keycloak but login fails with `invalid redirect_uri` | `NGINX_PUBLIC_DOMAIN` mismatches the URL used to reach the server, or `NGINX_HTTPS_PORT` is unset on a non-standard port | Set `NGINX_PUBLIC_DOMAIN` and (if not 443) `NGINX_HTTPS_PORT` in `.env`, then redeploy. Keycloak valid redirect URIs derive from these |
-| vLLM OOMKilled on first boot | `VLLM_GPU_UTILIZATION` too high or model too large for the GPU | Lower `VLLM_GPU_UTILIZATION` (compose default `0.55` — see `docker-compose.yaml:800`; `env.t4=0.4`, `env.rtx6000=0.6`); see [GPU Deployment](/docs/deploy/gpu/) for per-GPU settings. Use `env.t4` (T4 16 GB) or `env.rtx6000` (24 GB) as starting points |
+| vLLM OOMKilled on first boot | `VLLM_GPU_UTILIZATION` too high or model too large for the GPU | Lower `VLLM_GPU_UTILIZATION` (compose default `0.55` — see `docker-compose.yaml:2716`; `env.t4=0.4`, `env.rtx6000=0.55`); see [GPU Deployment](/docs/deploy/gpu/) for per-GPU settings. Use `env.t4` (T4 16 GB) or `env.rtx6000` (RTX 6000 Ada 48 GB) as starting points |
 | Stack deploys cleanly but services crash at startup with `Missing *PASSWORD` / `Missing *SECRET` errors | All `*_PASSWORD` / `*_SECRET` values must be set before first deploy. `docker compose config` does NOT enforce required vars (it silently substitutes empty strings) — failures surface only at container startup | Generate strong values: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` and assign to each `PASSWORD`/`SECRET` listed in Step 6a. The required secrets are: `POSTGRES_PASSWORD`, `KONG_DB_PASSWORD`, `ARANGO_PASSWORD`, `TRANSLATION_CACHE_PASSWORD`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_PROXY_CLIENT_SECRET`, `KC_DATAPREP_CLIENT_SECRET`, `EMAIL_PASSWORD`, `GENIE_ADMIN_PASSWORD` (and `HUGGING_FACE_HUB_TOKEN` / `VLLM_API_KEY` when using GPU) |
 | Step 6c vars show "(unset)" but compose substitutes a default anyway | Many `VUE_*`, `CSP_*`, `CORS_*` vars fall back to compose-level defaults (e.g. `'self' http://localhost:3000 …`) — leave them unset for local dev, override in `.env` for production | Override in `.env`; see `env` Section 5 (frontend) and Section 6 (backend) for the full list |
 

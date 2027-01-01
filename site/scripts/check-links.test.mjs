@@ -140,6 +140,75 @@ test('ignores links inside fenced code blocks', () => {
   assert.equal(r.code, 0, r.out);
 });
 
+test('models a 4-space indented code block as code, not a fence (CommonMark)', () => {
+  // Per CommonMark a fence (and an ATX heading) is only recognized when
+  // indented 0-3 spaces at the top level; at 4+ spaces the line opens an
+  // INDENTED CODE BLOCK that goldmark renders as literal text (#3335). The
+  // fixture is that shape: goldmark ends the block at the dedented prose
+  // line, the indented `#` line is code, the heading after is real — so
+  // only the link to the phantom anchor is broken.
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n    ```js\n    # not a heading\n\nProse at column zero ends the indented code block.\n\n## Real heading\n\n[bad](#not-a-heading)\n[good](#real-heading)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /anchor that does not exist/);
+  assert.match(r.out, /#not-a-heading/);
+  assert.doesNotMatch(r.out, /#real-heading/);
+});
+
+test('models a blockquote fence that stays open across a bare fence line (CommonMark)', () => {
+  // A fence opened inside a blockquote is not closed by a bare fence line:
+  // per CommonMark the closing fence must carry the blockquote prefix too
+  // (goldmark verified: the bare line ends the blockquote and the content
+  // below it is fenced either way — `> ## Phantom` renders as raw code, not
+  // a heading). The checker used to close at the bare line and register the
+  // phantom heading, which made the link below resolve (#3338).  Goldmark
+  // never renders `[bad](#phantom)` at all (it sits in the fence too), so
+  // the broken-anchor report this test demands is fail-safe — a visible
+  // false positive beats the old silent under-scan, and the accepted
+  // divergence is documented in check-links.mjs.
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n> ```js\n> sample\n```\n> ## Phantom\n> ```\n\n[bad](#phantom)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /anchor that does not exist/);
+  assert.match(r.out, /#phantom/);
+});
+
+test('keeps a top-level fence open across a blockquote-prefixed fence line (CommonMark)', () => {
+  // The mirror direction: a `>`-prefixed fence line inside an open top-level
+  // fence is fence content, not a close (goldmark verified), so the prose
+  // below is still fenced and must not be scanned.
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n```\n> [dead](/docs/nowhere/)\n> ```\n[also dead](/docs/nowhere-2/)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
+
+test('does not scan a fence line that stays inside an open fence', () => {
+  // A fence line seen while a fence is open (a nested open attempt, a close
+  // that fails the prefix or info-string test) is literal fence content, not
+  // prose — goldmark renders the info string as part of the code block, never
+  // as a link. The checker used to scan such a line and report the link in
+  // its info-string position (review of this MR).
+  const root = fixture();
+  writeFileSync(
+    join(root, 'docs/operate/page.md'),
+    '---\ntitle: "Page"\n---\n\n# Page\n\n```\n> ```js see [dead](/docs/nowhere/)\n> ```\n[also dead](/docs/nowhere-2/)\n'
+  );
+  const r = run(root);
+  assert.equal(r.code, 0, r.out);
+});
+
 test('accepts a relative Markdown link to a sibling page', () => {
   const root = fixture();
   writeFileSync(join(root, 'docs/operate/other.md'), '---\ntitle: "Other"\n---\n\n# Other\n');
@@ -187,6 +256,7 @@ test('rejects a link to the project on the wrong GitLab host', () => {
 
 test('accepts a link to the project on the self-hosted GitLab', () => {
   const root = fixture();
+  write(root, 'x.js', 'x\n');
   writeFileSync(
     join(root, 'docs/operate/page.md'),
     '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/x.js)\n'
@@ -606,4 +676,197 @@ test('checks a line pin on a path written under another component', () => {
   assert.match(r.out, /does not exist/);
   assert.ok(r.out.includes('components/gov-chat-frontend/src/host/removed.js'), r.out);
   assert.ok(r.out.includes('components/gov-chat-frontend/shared/lib/removed.js'), r.out);
+});
+
+test('rejects a rooted comma multi-pin whose second element is past the end', () => {
+  const root = rootedPage('Pins `docker-compose.yaml:5, 11`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('docker-compose.yaml:5, 11'), r.out);
+});
+
+test('rejects a rooted prose range past the end', () => {
+  const root = rootedPage('Range `env:5-11`.\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('env:5-11'), r.out);
+});
+
+test('rejects a rooted blob link whose #L range is past the end', () => {
+  const link =
+    '[kong](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L5-11)';
+  const root = rootedPage(`${link}\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+  assert.ok(r.out.includes('api-gateway-solution/new-config/kong_config.json#L5-11'), r.out);
+});
+
+// ---------------------------------------------------------------- pin claims
+//
+// A page may state what a line pin's line must hold: a front-matter
+// `pins:` list of rows `"path:line: expected substring"`, the path written
+// from the repository root. The rows make the page's citation claims
+// machine-checkable — the cited line must still exist, be in range and
+// carry the substring — so a line shift in the pinned file fails the
+// checker instead of silently stranding the citation (#3328: every
+// stale-pin issue to date is exactly that class).
+
+function claimPage(front, body = 'Body.\n') {
+  const root = fixture();
+  write(root, 'docker-compose.yaml', 'services:\n  backend:\n    image: genie-ai-backend:latest\n');
+  write(root, 'docs/README.md', 'docs\n');
+  write(root, 'docs/operate/page.md', `---\n${front}\n---\n\n# Page\n\n${body}`);
+  return root;
+}
+
+test('accepts a pin claim whose line carries the expected content', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:3: genie-ai-backend"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('rejects a pin claim whose line does not carry the expected content', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:3: nginx"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.ok(r.out.includes('docker-compose.yaml:3'), r.out);
+  assert.match(r.out, /nginx/);
+});
+
+test('rejects a pin claim whose line is past the end of the file', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:99: services"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /past the end/);
+});
+
+test('rejects a pin claim whose file does not exist', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docs/gone.yaml:1: x"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('docs/gone.yaml'), r.out);
+  // the claims block delegates to checkSourcePath and keeps its wording
+  assert.match(r.out, /docs\/gone\.yaml:1 — does not exist in the repository tree/);
+});
+
+test('rejects a pin claim attached to a directory', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docs:1: x"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /directory/);
+  assert.match(r.out, /attached to a directory/);
+});
+
+test('rejects a pin claim row that is not "path:line: expected substring"', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.match(r.out, /path:line/);
+});
+
+test('attributes pin claim rows to their true line on LF and CRLF front matter', () => {
+  // The report names the page line each failing row sits on. With CRLF
+  // endings a fixed slice past the opening fence keeps a phantom leading
+  // empty line in the front-matter block and lands the attribution one
+  // line too high (#3332) — the exact number is asserted on BOTH endings
+  // so the arithmetic stays pinned.
+  for (const eol of ['\n', '\r\n']) {
+    const root = fixture();
+    write(root, 'docker-compose.yaml', 'services:\n  backend:\n    image: genie-ai-backend:latest\n');
+    write(
+      root,
+      'docs/operate/page.md',
+      `---${eol}title: "Page"${eol}pins:${eol}  - "docker-compose.yaml:99: services"${eol}---${eol}${eol}# Page${eol}`
+    );
+    const r = run(root, { repoRoot: root });
+    assert.equal(r.code, 1, `eol=${JSON.stringify(eol)}: ${r.out}`);
+    // The PIN-CLAIM report names the page line the row sits on: `---` 1,
+    // title 2, `pins:` 3, row 4. The source-path scan names that line too
+    // (a wrong attribution hides the row from pinsRowLines, so the scan
+    // picks it up) — capture the number in the claims section only.
+    const claims = /pin content claim\(?s?\)? failed:[\s\S]*$/.exec(r.out);
+    assert.ok(claims, `no pin-claims section, eol=${JSON.stringify(eol)}: ${r.out}`);
+    const m = /docs\/operate\/page\.md:(\d+)  docker-compose\.yaml:99/.exec(claims[0]);
+    assert.ok(m, `no claim row for the page, eol=${JSON.stringify(eol)}: ${r.out}`);
+    assert.equal(m[1], '4', `eol=${JSON.stringify(eol)}: ${r.out}`);
+  }
+});
+
+test('rejects an anchorless blob link whose file does not exist', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[gone](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/GONE.md)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('docs/GONE.md'), r.out);
+});
+
+test('rejects an anchorless bare-form blob path whose file does not exist', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '`international-telecommunications-union/genie-ai/-/blob/main/docs/GONE.md`\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.ok(r.out.includes('docs/GONE.md'), r.out);
+});
+
+test('accepts an anchorless blob link whose file exists', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[readme](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/README.md)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('reports a pinned blob link once — the pin scan owns it, not the anchorless scan', () => {
+  const root = claimPage(
+    'title: "Page"',
+    '[gone](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/GONE.md#L2)\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.equal(r.out.match(/GONE\.md/g).length, 1, r.out);
+});
+
+test('accepts a bare anchorless blob path followed by sentence punctuation', () => {
+  const root = claimPage(
+    'title: "Page"',
+    'See international-telecommunications-union/genie-ai/-/blob/main/docs/README.md.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('reports a stale pin claim row once — the claims block owns the rows', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:99: services"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.doesNotMatch(r.out, /source path\(s\)/);
+  assert.equal(r.out.match(/docker-compose\.yaml:99/g).length, 1, r.out);
+});
+
+test('prints the front-matter line of a failed pin claim', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:3: nginx"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /docs\/operate\/page\.md:\d+  docker-compose\.yaml:3/);
+});
+
+test('names the block-list form when a pins value is not a list', () => {
+  const root = claimPage('title: "Page"\npins: []');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /block list/);
 });

@@ -14,7 +14,7 @@ last_reviewed: 2026-09-18
 
 For a **demo / pilot** with 100s of documents and a handful of users, no — the
 backend works without OPEA, but the chat will say *"I cannot answer"*
-because the LLM is not running. For **production**, yes — a single 24 GB GPU
+because the LLM is not running. For **production**, yes — a single 48 GB GPU
 (RTX 6000 ADA or A40) is enough for embedding + reranking + a 7B-chat
 LLM. The minimum for a 7B model is 16 GB. See
 [Deployment → GPU profiles](/docs/deploy/gpu/).
@@ -69,7 +69,7 @@ for the canonical reference. For translations, see
 ### 7. What's the cost of running this?
 
 For a single-node Compose setup on commodity hardware (no GPU): **~2 GB RAM
-and 1 CPU per core service**. With OPEA: **add 1× 24 GB GPU and 16 GB host
+and 1 CPU per core service**. With OPEA: **add 1× 48 GB GPU and 16 GB host
 RAM**. The observability stack adds **~1 GB RAM per Victoria* node and
 ~500 MB disk per day** at low traffic.
 

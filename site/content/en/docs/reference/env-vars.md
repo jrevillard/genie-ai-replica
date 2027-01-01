@@ -6,6 +6,27 @@ mode: reference
 persona: mixed
 owner: docs-stewards
 last_reviewed: 2026-12-24
+pins:
+  - "components/shared/lib/melt/victorialogs-client.js:141: VICTORIALOGS_URL"
+  - "components/shared/lib/melt/victorialogs-client.js:144: VICTORIALOGS_TENANT_ID"
+  - "deploy/ansible/templates/env.j2:780: VICTORIALOGS_TENANT_ID={{"
+  - "docker-compose.yaml:1073: VICTORIALOGS_TENANT_ID=${VICTORIALOGS_TENANT_ID:-0:0}"
+  - "deploy/ansible/templates/env.j2:797: VICTORIALOGS_TENANT_ID_ACCOUNT_ID={{"
+  - "deploy/ansible/templates/env.j2:798: VICTORIALOGS_TENANT_ID_PROJECT_ID={{"
+  - "docker-compose.yaml:3558: VICTORIALOGS_TENANT_ID_ACCOUNT_ID=${VICTORIALOGS_TENANT_ID_ACCOUNT_ID:-0}"
+  - "docker-compose.yaml:3559: VICTORIALOGS_TENANT_ID_PROJECT_ID=${VICTORIALOGS_TENANT_ID_PROJECT_ID:-0}"
+  - "deploy/ansible/templates/env.j2:771: VICTORIALOGS_URL={{"
+  - "docker-compose.yaml:1072: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
+  - "docker-compose.yaml:3556: VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}"
+  - "deploy/ansible/templates/env.j2:779: VICTORIALOGS_URL_HOST={{"
+  - "configs/otel/otel-collector-config.yaml:92: VICTORIALOGS_URL_HOST"
+  - "docker-compose.yaml:3557: VICTORIALOGS_URL_HOST=${VICTORIALOGS_URL_HOST:-victorialogs}"
+  - "docker-compose.yaml:327: ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}"
+  - "docker-compose.yaml:1066: VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}"
+  - "docker-compose.yaml:1311: VLLM_MODEL_ID=$"
+  - "docker-compose.yaml:1314: VLLM_LLM_MODEL_ID=$"
+  - "docker-compose.yaml:2731: ibm-granite/granite-4.1-8b"
+  - "docker-compose.yaml:2993: VLLM_MODEL_ID: $"
 ---
 
 ## Purpose
@@ -67,7 +88,7 @@ source first** (the file in the repo), then regenerate.
 | `VLLM_TRANSLATION_MODEL_ID` | `google/gemma-3-4b-it` | translation | e.g. `facebook/m2m100-418M` |
 | `EMBEDDING_MODEL_ID` | `BAAI/bge-large-en-v1.5` | embedding | Any TEI-supported encoder |
 | `RERANKER_MODEL_ID` | `BAAI/bge-reranker-v2-m3` | reranker | Any TEI-supported cross-encoder |
-| `VLLM_LLM_MODEL_ID` | `meta-llama/Meta-Llama-3.1-8B-Instruct` | vllm, okf-server | Must support guided JSON (`response_format={"type":"json_object"}`). The name the vLLM container is started with (`--served-model-name`) — the pin every service reads (`VLLM_MODEL_ID` is filled from it). |
+| `VLLM_LLM_MODEL_ID` | `ibm-granite/granite-4.1-8b` | vllm, okf-server | Must support guided JSON (`response_format={"type":"json_object"}`). The name the vLLM container is started with (`--served-model-name`) — the default is the vLLM container's own (`docker-compose.yaml:2731`). dataprep's `VLLM_MODEL_ID` is filled from it (`docker-compose.yaml:2993`); okf-server receives both spellings raw and empty unless you set them (`docker-compose.yaml:1311`, `docker-compose.yaml:1314`): its tagging leg resolves the served model at runtime against the deployment base (`http://vllm:8000` when `VLLM_ENDPOINT` is unset), while the auxiliary OKF legs are opt-in and stay off until `VLLM_ENDPOINT` is set. |
 | `VLLM_MODEL_ID` | _(empty)_ | dataprep, okf-server | Pin the LLM name and skip discovery. Empty = discover the served model at `/v1/models`; `LLM_MODEL` is no longer read. It is the SPELLING the Python services read — their compose blocks fill it from `VLLM_LLM_MODEL_ID`, the name the vLLM container serves. okf-server receives both spellings RAW (compose and Ansible) and `envPin()` decides (`VLLM_LLM_MODEL_ID` first): the raw spelling is its escape hatch for a deployment whose OKF legs talk to another server (a proxy whose `/v1/models` is not readable), and it wins only while `VLLM_LLM_MODEL_ID` is unset. A pin must name a model the CALLED endpoint serves — a name the endpoint does not serve 404s every call. |
 | `MODEL_LLM_TIMEOUT_SECONDS` | `180` | dataprep, agent-service | vLLM chat completions. Read by the shared `core/model_http_policy.py` and the agent-service's model client. (The legacy retriever's OpenAI-key probe consumer is gone with the legacy family, #3143.) |
 | `MODEL_LLM_MAX_RETRIES` | `2` | dataprep | SDK retries on 408/409/429/5xx and connection errors. `0` is honoured as a real value. Values above 10 are rejected. |
@@ -200,22 +221,25 @@ reader is fail-closed), not a budget.
 
 | Variable | Default | Used by | Notes |
 |---|---|---|---|
-| `ENABLE_OBSERVABILITY` | `0` | root | `0`/`1` (not `true`/`false`) |
+| `ENABLE_OBSERVABILITY` | `0` (Compose defaults it at `docker-compose.yaml:327`) | root | `0`/`1` (not `true`/`false`) |
 | `GRAFANA_ADMIN_USER` | `admin` | grafana | |
 | `GRAFANA_PORT` | `3002` | grafana | Host port; avoids Backend port conflict |
 | `VICTORIAMETRICS_RETENTION` | `30d` | victoriametrics | |
 | `VICTORIALOGS_RETENTION` | `30d` | victorialogs | |
-| `VICTORIALOGS_URL` | _(no in-code default — `VictoriaLogsClient` constructor must receive `baseURL`; Ansible `env.j2:243` sets `http://victorialogs:9428`)_ | backend | VL HTTP base URL. Injected by `env.j2`; bypass only when running outside Ansible and set it explicitly. |
-| `VICTORIALOGS_TENANT_ID` | _(no in-code default — read by `shared/lib/melt/victorialogs-client.js:144`, defaults `AccountID:0, ProjectID:0` when unset)_ | backend | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). Ansible splits `VICTORIALOGS_TENANT_ID` into `VICTORIALOGS_TENANT_ID_ACCOUNT_ID` + `VICTORIALOGS_TENANT_ID_PROJECT_ID` for the underlying VL request. |
+| `VICTORIALOGS_URL` | _(the client falls back to `http://victorialogs:9428` — `components/shared/lib/melt/victorialogs-client.js:141`; Ansible sets the same value at `deploy/ansible/templates/env.j2:771`; Compose sets the same default at `docker-compose.yaml:1072`, `docker-compose.yaml:3556`)_ | backend, otel-collector | VL HTTP base URL. The constructor's `baseURL` option overrides the fallback; set the variable to point the client somewhere else. |
+| `VICTORIALOGS_URL_HOST` | `victorialogs` (Compose passes it to the collector at `docker-compose.yaml:3557`; Ansible sets the same default at `deploy/ansible/templates/env.j2:779`, overridable as `victorialogs_url_host`) | otel-collector | Host name the collector's self-telemetry scrape targets — the scrape config composes `${env:VICTORIALOGS_URL_HOST}:9428` (`configs/otel/otel-collector-config.yaml:92`). Collector-only. Override `victorialogs_url` and `victorialogs_url_host` together when repointing VictoriaLogs: the host of an external/staging URL may be unreachable from (or DNS-different inside) the stack network the scrape runs in. |
+| `VICTORIALOGS_TENANT_ID` | _(the client falls back to `0:0` — `components/shared/lib/melt/victorialogs-client.js:144`; Ansible sets the same value at `deploy/ansible/templates/env.j2:780`; Compose sets the same default at `docker-compose.yaml:1073`)_ | backend | Tenant header for `/select/logsql/*` (`AccountID:ProjectID`). Ansible splits `VICTORIALOGS_TENANT_ID` into `VICTORIALOGS_TENANT_ID_ACCOUNT_ID` + `VICTORIALOGS_TENANT_ID_PROJECT_ID` for the collector's VictoriaLogs write headers; the backend client splits the combined value itself. |
+| `VICTORIALOGS_TENANT_ID_ACCOUNT_ID` | `0` (Ansible derives it from `victorialogs_tenant_id` at `deploy/ansible/templates/env.j2:797`; Compose passes it to the collector at `docker-compose.yaml:3558`) | otel-collector | AccountID HTTP header on the collector's VictoriaLogs writes. The collector does not split `VICTORIALOGS_TENANT_ID` — override the combined variable without the matching split vars and collector writes land on tenant `0:0` while the backend reads the overridden tenant. An EMPTY part of the tenant (`42:`) falls back to `0` on every surface — the Ansible split (`default('0', true)`), the backend client (`part || '0'`, `components/shared/lib/melt/victorialogs-client.js:146`) and Compose (`${VAR:-0}`) — and writer and reader must keep agreeing on that rule. |
+| `VICTORIALOGS_TENANT_ID_PROJECT_ID` | `0` (Ansible derives it at `deploy/ansible/templates/env.j2:798`; Compose passes it to the collector at `docker-compose.yaml:3559`) | otel-collector | ProjectID HTTP header on the collector's VictoriaLogs writes. Same pairing rule as `VICTORIALOGS_TENANT_ID_ACCOUNT_ID`. |
 | `VICTORIATRACES_RETENTION` | `30d` | victoriatraces | |
-| `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`) | backend | Future-proof seam selector for the OTel metrics/logs/traces exporter. Whitelisted by `tests/config-validator/` so a deployer may override the env file; the runtime constant is the actual current value. Today there is only one backend implementation. |
+| `MELT_PROVIDER` | `victorialogs` (hardcoded constant in `components/shared/lib/melt/index.js`; the variable is not read at runtime, so overriding it does nothing) | backend | Future-proof seam selector for the OTel metrics/logs/traces exporter. Today there is only one backend implementation. |
 | `OTEL_TRACES_SAMPLER_RATE` | `100.0` | backend, opea | 0.0–100.0 |
 | `KONG_TRACING_INSTRUMENTATIONS` | `request` | kong | |
 | `KONG_TRACING_SAMPLING_RATE` | `1.0` | kong | 0.0–1.0 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` | backend, opea, kong | Base URL for OTLP |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | _(not set — collector derives `/v1/logs` from `OTEL_EXPORTER_OTLP_ENDPOINT`)_ | backend, opea | Set only when the logs endpoint must override the inferred one (signal-specific URL is used as-is; no path appended). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | _(not set — collector derives `/v1/traces` from `OTEL_EXPORTER_OTLP_ENDPOINT`)_ | backend, opea | Set only when the traces endpoint must override the inferred one. |
-| `VL_QUERY_TIMEOUT_MS` | `30000` | backend | axios timeout for VictoriaLogs `query` / `hits` |
+| `VL_QUERY_TIMEOUT_MS` | `30000` (Compose defaults it at `docker-compose.yaml:1066`) | backend | axios timeout for VictoriaLogs `query` / `hits` |
 
 ## Prompts (override defaults)
 

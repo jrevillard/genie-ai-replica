@@ -89,7 +89,7 @@ file on the proxy host — Kong logs `an upstream response is buffered to a
 temporary file`. Verify the fix landed:
 
 ```bash
-docker exec <kong-container> grep -n 'proxy_buffer' /usr/local/kong/nginx-kong.conf
+docker exec "$(docker ps --filter name=genieai_kong -q | head -1)" grep -n 'proxy_buffer' /usr/local/kong/nginx-kong.conf
 ```
 
 ## The dashboard poll

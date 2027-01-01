@@ -18,10 +18,34 @@ const Ajv = require('ajv');
 
 const CONFIG_DIR = path.join(__dirname, '..', '..', 'public', 'config');
 
+// The mobile app bundles its own copy of the same document under
+// assets/config/ — on the mobile the schema block is inert metadata the
+// app never compiles (#3386), but it is a shipped runtime configuration
+// all the same and is bound by the same agreement: it must satisfy the
+// schema it declares. The quickhelp contract test deliberately does not
+// check that agreement (it pins the id contract instead), so this file
+// is where the document's self-consistency is enforced.
+const MOBILE_CONFIG_PATH = path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  '..',
+  'mobile',
+  'genie_ai_mobile',
+  'assets',
+  'config',
+  'genie-ai-config.json'
+);
+
 const files = fs
   .readdirSync(CONFIG_DIR)
   .filter((name) => /^genie-ai-config.*\.json$/.test(name))
   .sort();
+
+const configs = files
+  .map((name) => ({ name, path: path.join(CONFIG_DIR, name) }))
+  .concat([{ name: 'genie-ai-config.json (mobile bundled copy)', path: MOBILE_CONFIG_PATH }]);
 
 describe('runtime config self-validation', () => {
   it('discovers every runtime config on disk', () => {
@@ -30,8 +54,8 @@ describe('runtime config self-validation', () => {
     expect(files.length).toBeGreaterThanOrEqual(7);
   });
 
-  it.each(files)('%s satisfies the schema it declares', (name) => {
-    const doc = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, name), 'utf8'));
+  it.each(configs)('%s satisfies the schema it declares', (config) => {
+    const doc = JSON.parse(fs.readFileSync(config.path, 'utf8'));
 
     let validate;
     expect(() => {

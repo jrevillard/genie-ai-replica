@@ -2287,21 +2287,18 @@ void main() {
       );
     });
 
-    test('an id-less button is identified by its title', () {
-      // A scoped card can be declared without an id (a hand-edited
-      // deployment configuration): its identity — what the conversation
-      // tag carries — is its title, exactly as the web's serviceKey is.
-      // An EMPTY id is no id (the file's own rule), not a title override.
+    test('an id-less button has no identity — the strict id-only rule', () {
+      // The shipped contract: the id is the button's ONLY identity. The
+      // earlier title fallback (`id || title`, the web's retired
+      // serviceKey rule) made a card's tag change with the interface
+      // language and was rejected on the web; the load gate
+      // (GenieAiConfig.validateQuickHelpButtons) now refuses an id-less
+      // document at load, so a title-only card can never reach this rule
+      // from a configuration — null leaves a hand-built map with no tag.
       const titleOnly = {'resolvedTitle': 'Civil Registry'};
-      expect(quickHelpButtonIdentity(titleOnly), 'Civil Registry');
-      expect(
-        quickHelpButtonIdentity({'id': null, ...titleOnly}),
-        'Civil Registry',
-      );
-      expect(
-        quickHelpButtonIdentity({'id': '', ...titleOnly}),
-        'Civil Registry',
-      );
+      expect(quickHelpButtonIdentity(titleOnly), isNull);
+      expect(quickHelpButtonIdentity({'id': null, ...titleOnly}), isNull);
+      expect(quickHelpButtonIdentity({'id': '', ...titleOnly}), isNull);
     });
 
     test('a button with neither id nor title has no identity', () {
@@ -2310,20 +2307,21 @@ void main() {
       expect(quickHelpButtonIdentity(null), isNull);
     });
 
-    test('a FALSY raw id is no id — the title identifies, as on the web', () {
-      // The web's serviceKey rule (`button.id || title`) tests the RAW
-      // value's JavaScript truthiness BEFORE any stringification. A
-      // stringified-first read turns 0 into '0' — a truthy non-empty
-      // string — and the two platforms would then save DIFFERENT tags
-      // for the same card. A string '0' or a numeric 5 IS a
-      // real id (truthy raw values).
+    test('a FALSY raw id is no id — and no title fallback remains', () {
+      // The presence rule tests the RAW value's JavaScript truthiness
+      // BEFORE any stringification. A stringified-first read turns 0
+      // into '0' — a truthy non-empty string — and would resurrect an id
+      // the configuration never wrote. A string '0' or a numeric 5 IS a
+      // real id (truthy raw values) — the load gate refuses it as
+      // NON-STRING, but this accessor keeps answering for hand-built
+      // maps.
       expect(
         quickHelpButtonIdentity({'id': 0, 'resolvedTitle': 'Card'}),
-        'Card',
+        isNull,
       );
       expect(
         quickHelpButtonIdentity({'id': false, 'resolvedTitle': 'Card'}),
-        'Card',
+        isNull,
       );
       expect(
         quickHelpButtonIdentity({'id': '0', 'resolvedTitle': 'Card'}),
@@ -2361,21 +2359,21 @@ void main() {
       expect(quickHelpButtonIdentity({'id': -5.0, 'resolvedTitle': 'C'}), '-5');
     });
 
-    test('a NON-SCALAR id is no identity — the title carries the card', () {
+    test('a NON-SCALAR id is no identity — the strict rule leaves no tag', () {
       // An array or object id cannot be a portable identity: the web
       // saves the LIVE value (an object), which its own restore can
       // never match again after the JSON round trip, while a Dart
       // stringification would produce a tag ('[]') the mobile alone
       // would restore — the platforms would disagree about the same
-      // saved conversation. Falling to the TITLE converges every save
-      // direction on the sidebar branch, on both platforms.
+      // saved conversation. The strict contract leaves NO fallback:
+      // the card carries no tag.
       expect(
         quickHelpButtonIdentity({'id': [], 'resolvedTitle': 'Card'}),
-        'Card',
+        isNull,
       );
       expect(
         quickHelpButtonIdentity({'id': {}, 'resolvedTitle': 'Card'}),
-        'Card',
+        isNull,
       );
     });
 
@@ -2535,16 +2533,18 @@ void main() {
     });
 
     test('the id is kept RAW — the truthiness read precedes any string', () {
-      // The identity rule (the web's `id || title`) must see the JSON
-      // value the configuration wrote: a parse that stringifies first
-      // turns 0 into '0' and loses the falsiness the rule reads
-      // The end-to-end half proves the REAL pipeline — parse
-      // then identity — carries the title the web carries for this
-      // card, not the stringified '0'.
+      // The presence rule must see the JSON value the configuration
+      // wrote: a parse that stringifies first turns 0 into '0' — a
+      // truthy non-empty string — and would resurrect an id the
+      // configuration never wrote. The end-to-end half proves the REAL
+      // pipeline — parse then identity — answers NO identity for a falsy
+      // id (the load gate refuses the document before the parse could
+      // ever see it; the accessor keeps answering for hand-built maps),
+      // never the stringified '0'.
       final parsed = parseQuickHelpButton({...shippedButton, 'id': 0}, 'en');
 
       expect(parsed['id'], 0);
-      expect(quickHelpButtonIdentity(parsed), 'Just Chat');
+      expect(quickHelpButtonIdentity(parsed), isNull);
     });
 
     test('a falsy value in the active locale falls through to English', () {

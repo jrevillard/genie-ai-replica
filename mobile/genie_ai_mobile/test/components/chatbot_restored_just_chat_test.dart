@@ -28,6 +28,7 @@ void main() {
     // case the reserved rule exists for.
     configBytes = await chatbotConfigBytesWithButtons(const [
       {
+        'id': 'registry-card-id',
         'title': {'en': 'Registry Card'},
         'category': '2',
         'serviceLabels': ['Births'],

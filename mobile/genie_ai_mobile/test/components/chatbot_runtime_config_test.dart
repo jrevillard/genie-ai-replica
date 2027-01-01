@@ -24,6 +24,7 @@ void main() {
   // the harness documents it).
   late Uint8List bundledNoCards;
   late Uint8List bundledOneCard;
+  late Uint8List bundledIdLess;
 
   setUpAll(() async {
     bundledNoCards = await chatbotConfigBytesWithButtons(const []);
@@ -31,6 +32,17 @@ void main() {
       {
         'id': 'bundled-card',
         'title': {'en': 'Bundled Only'},
+        'category': '2',
+        'serviceLabels': ['Births'],
+      },
+    ]);
+    // Built HERE with the other fixtures, not inside a testWidgets body:
+    // an asset read awaited in the fake-async zone before a mock is
+    // installed never completes (the harness documents the constraint
+    // it bit once, #3373's review chain).
+    bundledIdLess = await chatbotConfigBytesWithButtons(const [
+      {
+        'title': {'en': 'Registry Card'},
         'category': '2',
         'serviceLabels': ['Births'],
       },
@@ -139,5 +151,24 @@ void main() {
     await pumpChatBot(tester, mock);
 
     expect(find.text('Bundled Only'), findsOneWidget);
+  });
+
+  testWidgets('a not-adopted bundled fallback is gated (#3383)', (
+    tester,
+  ) async {
+    // The widget's not-adopted fallback reads the bundled asset RAW,
+    // outside the load gate's authority (GenieAiConfig._adopt). The gate
+    // runs on that read too: an id-less bundled button refuses the
+    // fallback the same way the tier ladder refuses a document, and the
+    // cards the gate refused must not render through the side door (the
+    // throw lands in the widget's catch as a failed load). No shipped
+    // bundle carries such an asset — the build-time contract tests —
+    // but the runtime must not disagree with its own gate.
+    GenieAiConfig.fetchRuntimeConfig = () async => null;
+    mockChatbotConfigAsset(tester, bundledIdLess);
+    final mock = QuickHelpTreeMockClient(tree);
+    await pumpChatBot(tester, mock);
+
+    expect(find.text('Registry Card'), findsNothing);
   });
 }

@@ -22,12 +22,12 @@ import 'package:genie_ai_mobile/utils/config_resolver.dart';
 // Config. The CONFIG-side rules live here too, because the widget that
 // shows a button must not be the only place they are read: the section
 // parse (the guarded descent, the hidden filter, the per-entry skip, the
-// button parse, the first-wins dedupe), the button's identity (its id
-// when it declares one, its title when it does not), the
-// title it displays, when the loaded buttons must re-resolve for a new
-// locale, and the grid's layout values. They are the same kind of rule —
-// one copy, read by every path — and they belong to the button, not to the
-// widget that shows it.
+// button parse, the first-wins dedupe), the button's identity (its id —
+// the ONLY identity; the load gate refuses an id-less document, #3383),
+// the title it displays, when the loaded buttons must re-resolve for a
+// new locale, and the grid's layout values. They are the same kind of
+// rule — one copy, read by every path — and they belong to the button,
+// not to the widget that shows it.
 
 /// Whether [id] names a category scope at all. An EMPTY id declares
 /// nothing (it is how a selection is cleared), and 'general' is the
@@ -103,9 +103,11 @@ Map<String, dynamic> parseQuickHelpButton(
   final action = configMapOf(btn['action']);
 
   return {
-    // The id is kept RAW: the presence rule (quickHelpIdOf, the web's
-    // `button.id || title`) reads the value's truthiness, which a
-    // stringified '0' would erase. Every id read goes through
+    // The id is kept RAW: the presence rule (quickHelpIdOf) reads the
+    // value's truthiness, which a stringified '0' would erase. The load
+    // gate (GenieAiConfig.validateQuickHelpButtons) guarantees every
+    // configuration id a non-blank string; the accessor keeps the raw
+    // read for hand-built maps. Every id read goes through
     // quickHelpIdOf, which stringifies in the web's own form.
     'id': btn['id'],
     // The category is an EQUALITY read — but against the form the WEB
@@ -332,20 +334,15 @@ double quickHelpGridAspectRatio(Map<String, dynamic> layout) {
 /// The loaded Quick Help buttons, with a duplicated id keeping only the
 /// FIRST entry.
 ///
-/// The dedupe keys on the ID (quickHelpIdOf) — the same normalized form
-/// the web's raw strict compare produces for every id shape a config can
-/// write unambiguously — not on the identity (quickHelpButtonIdentity):
-/// two cards with one id cannot both be honoured, and the web keeps the
-/// first and drops the duplicate at load, so the mobile must too, or the
-/// same saved conversation would carry a different scope on the two
-/// platforms. Two ids differing only in JSON TYPE (5 vs '5') are where
-/// the web's raw compare and this normalized key part ways — a tracked
-/// divergence of the string-tag contract, not a rule of this file: the
-/// card count diverges, and the first-wins restore index then maps the
-/// shared key to the OTHER card than the web's lookup resolves. A
-/// card with NO id is kept, and two id-less cards sharing a title stay
-/// two cards — they then write the SAME conversation tag, exactly as the
-/// web does.
+/// The load gate (GenieAiConfig.validateQuickHelpButtons, #3383)
+/// refuses an id-less, blank, non-string or duplicated id before the
+/// parse ever runs, so for a gate-passing configuration this dedupe
+/// never fires: the FIRST-wins rule below is the defensive copy of the
+/// contract for the paths that parse without the gate (a hand-built
+/// map). It keys on the ID (quickHelpIdOf) — the same normalized form
+/// the web's raw strict compare produces — not on the identity
+/// (quickHelpButtonIdentity): two cards with one id cannot both be
+/// honoured, and the restore index is first-wins over the same key.
 List<Map<String, dynamic>> dedupeQuickHelpButtons(
   List<Map<String, dynamic>> buttons,
 ) {
@@ -385,35 +382,22 @@ Map<String, dynamic>? quickHelpButtonById(
   return null;
 }
 
-/// The identity a conversation tag carries for [button] — the web's
-/// `serviceKey` rule (`button.id || title`): the id when the
-/// configuration declares one, the button's own title when it does not.
-/// Null when neither exists. Like every rule here, it reads the PARSED
-/// button (the [quickHelpTitleOf] shape the load produces).
-///
-/// The identity must never be the id ALONE: a scoped card can be declared
-/// without an id (a hand-edited deployment configuration — no shipped
-/// configuration carries one), and an id-only identity then leaves the
-/// saved conversation without a Quick Help tag. The restore would answer
-/// every follow-up from the whole corpus while the user believed the
-/// scope survived. Carrying the title — what the web saves — tags the
-/// conversation; the restore resolves buttons by id only, on both
-/// platforms, so the title tag falls to the SIDEBAR branch there: the
-/// hierarchy refuses to name it (a visible refusal, the module's rule)
-/// unless the title happens to be one of its ENGLISH labels, in which case
-/// it replays as that sidebar label — the web's own behaviour for the
-/// same tag.
-///
-/// One collision the title fallback opens and the string-tag contract
-/// cannot close: a falsy-id card whose TITLE equals another card's
-/// non-string id ('5' vs 5) writes a tag the restore index resolves to
-/// the OTHER card, where the web's raw strict lookup refuses it. The
-/// same tracked divergence as the JSON type-mix (the restore speaks
-/// string tags here, raw values on the web) — not a rule this file can
-/// settle.
+/// The identity a conversation tag carries for [button] — the SHIPPED
+/// contract's rule: the id, and nothing else. The id is the button's
+/// ONLY identity (the tag a saved conversation carries and the key the
+/// restore reads); the earlier title fallback (`id || title`, the web's
+/// retired serviceKey rule) made a card's tag change with the interface
+/// language and was rejected on the web (its loader throws on an
+/// id-less configuration at load, and its save writes
+/// `serviceKey: button.id`). The mobile's own load gate
+/// (GenieAiConfig.validateQuickHelpButtons, #3383) refuses an id-less
+/// document at load the same way, so a title-only card can never reach
+/// this rule from a configuration. Null when the button carries no
+/// usable id — a hand-built map's fact, never a configuration's. Like
+/// every rule here, it reads the PARSED button (the shape the load
+/// produces).
 String? quickHelpButtonIdentity(Map<String, dynamic>? button) {
-  if (button == null) return null;
-  return quickHelpIdOf(button) ?? quickHelpTitleOf(button);
+  return quickHelpIdOf(button);
 }
 
 /// Whether a locale-marker state is a DRIFT: the consumer's per-locale
@@ -471,18 +455,14 @@ String? quickHelpTitleOf(Map<String, dynamic>? button) {
 /// The title of the ACTIVE Quick Help scope, re-resolved from the button
 /// list — the mobile twin of the web's quickHelpTitleFor.
 ///
-/// The lookup is ID-keyed (quickHelpButtonById): only an id'd button's
-/// scope follows a locale switch, because a locale switch re-resolves the
-/// buttons and the bar must read the new language's title for the SAME
-/// button. An active identity the lookup cannot match — a TITLE (an
-/// id-less card's identity, see quickHelpButtonIdentity), an id the
-/// config no longer declares, or null/EMPTY (empty declares nothing, the
-/// file's own scope rule, and a sidebar scope has no id at all) —
-/// resolves to null so the caller keeps the title it already has: for a
-/// title identity that is the title it was pressed under. (The web's own
-/// re-title does NOT keep it: its `b.id === item.id` matches an undefined
-/// id against the FIRST id-less button and re-titles from that — a
-/// web-side slip the mobile does not copy.)
+/// The lookup is ID-keyed (quickHelpButtonById): an active identity is
+/// the button's id (quickHelpButtonIdentity, the strict id-only rule),
+/// so a locale switch re-resolves the buttons and the bar reads the new
+/// language's title for the SAME button. An active identity the lookup
+/// cannot match — an id the config no longer declares, or null/EMPTY
+/// (empty declares nothing, the file's own scope rule, and a sidebar
+/// scope has no id at all) — resolves to null so the caller keeps the
+/// title it already has: the title it was pressed under.
 String? activeQuickHelpTitleFor(
   List<Map<String, dynamic>> buttons,
   String? activeQuickHelpIdentity,
@@ -636,13 +616,13 @@ String? quickHelpCategoryOf(Map<String, dynamic> button) =>
     jsFormOf(button['category']);
 
 /// The button's id as the TAG carries it — the string form of the id,
-/// null when the configuration declares NO id. The presence rule is the
-/// web's own (`button.id || title`): the RAW value's JavaScript
-/// truthiness decides, read BEFORE any stringification — a falsy JSON
-/// id (`0`, `false`, a hand-edited configuration; none shipped) is no
-/// id, and its stringified `'0'` must not resurrect it. Every rule
-/// that decides whether an id EXISTS reads this one — the identity,
-/// the dedupe, the restore index, the by-id lookups.
+/// null when the button declares NO usable id. The presence rule reads
+/// the RAW value's JavaScript truthiness BEFORE any stringification — a
+/// falsy JSON id (`0`, `false`, a hand-built map; a configuration
+/// cannot carry one, the load gate refuses it, #3383) is no id, and its
+/// stringified `'0'` must not resurrect it. Every rule that decides
+/// whether an id EXISTS reads this one — the identity, the dedupe, the
+/// restore index, the by-id lookups.
 String? quickHelpIdOf(Map<String, dynamic>? button) {
   final raw = button?['id'];
   if (!configTruthy(raw)) return null;
@@ -650,8 +630,8 @@ String? quickHelpIdOf(Map<String, dynamic>? button) {
   // the LIVE value, which its own restore can never match again after
   // the JSON round trip, while a stringified form ('[]') would restore
   // on this platform alone — the platforms would disagree about the
-  // same saved conversation. Falling to the title (the rule below)
-  // converges every save direction on the sidebar branch, on both.
+  // same saved conversation. The strict contract leaves no fallback:
+  // the button carries no tag.
   if (raw is! String && raw is! num && raw is! bool) return null;
   return jsFormOf(raw);
 }
@@ -1027,13 +1007,14 @@ class ConversationScope {
 /// and the Quick Help buttons.
 ///
 /// A conversation carries the scope it was asked in: the Quick Help button
-/// that produced it — a Quick Help tag is the button ID (quickHelpButtonIdentity
-/// may carry a title for an id-less card, and the resolver matches IDS only,
-/// exactly as the web's own restore does, with the one reserved [justChatTagId]
-/// restoring unfiltered regardless of the config) — or the ENGLISH labels of
-/// the sidebar scope it was narrowed by. The scope is only usable when the live
-/// hierarchy can still NAME it: a scope that cannot be named leaves the
-/// query unscoped, and an unscoped query answers from the whole corpus.
+/// that produced it — a Quick Help tag is the button ID (the strict
+/// id-only identity, quickHelpButtonIdentity; the resolver matches IDS
+/// only, exactly as the web's own restore does, with the one reserved
+/// [justChatTagId] restoring unfiltered regardless of the config) — or
+/// the ENGLISH labels of the sidebar scope it was narrowed by. The scope
+/// is only usable when the live hierarchy can still NAME it: a scope
+/// that cannot be named leaves the query unscoped, and an unscoped query
+/// answers from the whole corpus.
 class ConversationScopeResolver {
   ConversationScopeResolver({
     required QuickHelpScopeResolver hierarchy,
@@ -1493,11 +1474,12 @@ List<String> mergeServiceLabels(List<String> active, List<String> sidebar) => [
 ];
 
 /// The tags a conversation carries: the Quick Help button's identity —
-/// `id || title` (quickHelpButtonIdentity) — and, BESIDE it, the ENGLISH
-/// labels of the sidebar scope that was selected with it. The web writes
-/// one tag per context item; a conversation carrying both scopes must
-/// carry both tags, or the sidebar one is lost on the next restore. A
-/// conversation that carries no scope carries no tags.
+/// the id (quickHelpButtonIdentity, the strict id-only rule) — and,
+/// BESIDE it, the ENGLISH labels of the sidebar scope that was selected
+/// with it. The web writes one tag per context item; a conversation
+/// carrying both scopes must carry both tags, or the sidebar one is lost
+/// on the next restore. A conversation that carries no scope carries no
+/// tags.
 List<String> conversationScopeTags({
   String? quickHelpIdentity,
   List<String> sidebarServiceLabels = const <String>[],

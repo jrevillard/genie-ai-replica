@@ -491,7 +491,11 @@ module.exports = (serviceCategoryService) => {
       // shape the services delete path exercises) — prechecking here would
       // spend an extra database round trip on the same fact, and the race
       // window it leaves (the row deleted between the check and the remove)
-      // is classified by the service anyway.
+      // is classified by the service anyway. The trade-off is on the MISS
+      // path: a DELETE of an unknown id runs the cascade's write
+      // transaction before the remove answers 404, where a precheck would
+      // have cost one indexed read — accepted, the same shape the services
+      // delete path already has.
       await serviceCategoryService.deleteCategory(req.params.categoryId);
       logger.info(`Category ${req.params.categoryId} deleted successfully in ${Date.now() - start}ms`);
       res.json({ message: `Category ${req.params.categoryId} deleted successfully` });

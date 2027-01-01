@@ -885,7 +885,8 @@ resolution: resolved by sweep bundle dw-backend-input-validation
 origin: migrated from legacy ledger ("Deferred from: code review of 2-5-test-backend-analytics-and-categories-route-handlers (2026-05-17)"), 2026-08-12
 location: n/a
 reason: if service throws instead of returning false, route catch returns 500. Infrastructure edge case.
-status: open
+status: done 2027-01-01
+resolution: the method was removed outright (the DELETE route now trusts the service's typed absence verdict, and real DB faults surface as 5xx through the service's own classification) — the deferred-work target no longer exists.
 
 ### DW-118: DELETE service with non-404 error code
 origin: migrated from legacy ledger ("Deferred from: code review of 2-5-test-backend-analytics-and-categories-route-handlers (2026-05-17)"), 2026-08-12

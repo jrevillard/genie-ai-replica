@@ -229,11 +229,6 @@ function topicLinkAuthoring() {
   }
   return _topicLink;
 }
-// producer: the #1744 content-claim registry (one per process, shared home
-// below — BOTH writers claim through it, #3400); the conversion registry is
-// the crawl conversion service's ('live' — producer requires the crawl
-// service, never the reverse); MAX_FILES reads env at the builder
-// (first-touch moment).
 // The #1744 content-claim registry — one per process, the shared home of
 // BOTH writers since #3400: the documents import claims its files + hashes
 // and the crawl start claims its source's file id + content hash; a second
@@ -247,6 +242,10 @@ function contentClaims() {
   return _contentClaims;
 }
 
+// producer: the conversion registry is the crawl conversion service's
+// ('live' — producer requires the crawl service, never the reverse);
+// MAX_FILES reads env at the builder (first-touch moment). The content
+// claims come from the shared registry above (#3400).
 let _producer = null;
 function producerService() {
   if (!_producer) {

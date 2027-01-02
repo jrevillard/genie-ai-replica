@@ -47,7 +47,7 @@ function makeDeps(over) {
     topicLinkAuthoring: { authorRepoTopicLinksGuarded: async () => ({}), enabled: () => false },
     crawlConversion: {
       live: new Map(),
-      reserveConversion: () => () => {},
+      reserveConversion: () => ({ settle: () => {}, promise: Promise.resolve() }),
       releaseConversion: () => {},
       acquireSlot: async () => {},
       releaseSlot: () => {},

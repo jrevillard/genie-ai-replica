@@ -763,15 +763,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // one (a legacy doc-repo file) passes the fetch and would sail through
     // both directions of the gate in silence — the log line is the one
     // place the gap shows.
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      data: { file: { file_name: 'crawl.md', file_size: 96 } } // no file_hash
-    });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
+    queueSource({ file_name: 'crawl.md', file_size: 96 }); // no file_hash
     await startJob();
     await waitForTerminal();
     expect(logger.error).toHaveBeenCalledWith(

@@ -1239,15 +1239,6 @@ function createCrawlConversionService(deps) {
       // EITHER direction; the fetch itself succeeded, so the fail-closed
       // SOURCE_UNVERIFIABLE refusal does not apply and the gap is made
       // VISIBLE instead of silent.)
-      if (!meta || !meta.file_hash) {
-        logger.error(
-          'crawl source has no content hash in doc-repo — the DUPLICATE_CONTENT gate cannot cover this ' +
-            "corpus in either direction (the durable entry stores file_hash: null, which the gate's " +
-            's.file_hash != null filter can never match). Stamp or re-upload the source in doc-repo so it ' +
-            'carries file_hash.',
-          { repo_id, file_id }
-        );
-      }
       if (meta && meta.file_hash) {
         const dup = await store.fetchDuplicateContentRow(repo_id, [meta.file_hash]);
         if (dup) {
@@ -1259,6 +1250,14 @@ function createCrawlConversionService(deps) {
             { code: 'DUPLICATE_CONTENT', status: 409 }
           );
         }
+      } else {
+        logger.error(
+          'crawl source has no content hash in doc-repo — the DUPLICATE_CONTENT gate cannot cover this ' +
+            "corpus in either direction (the durable entry stores file_hash: null, which the gate's " +
+            's.file_hash != null filter can never match). Stamp or re-upload the source in doc-repo so it ' +
+            'carries file_hash.',
+          { repo_id, file_id }
+        );
       }
 
       // Provenance first (fail-soft row) so the editor can show the source

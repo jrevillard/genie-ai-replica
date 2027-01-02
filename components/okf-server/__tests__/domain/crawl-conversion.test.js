@@ -68,7 +68,7 @@ function fullDeps(store) {
     logger: fakeLogger(),
     withSpan,
     dlog: noop,
-    reserveConversion: () => () => {},
+    reserveConversion: () => ({ settle: () => {}, promise: Promise.resolve() }),
     releaseConversion: noop,
     acquireSlot: async () => {},
     releaseSlot: noop,

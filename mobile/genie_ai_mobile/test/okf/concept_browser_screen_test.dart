@@ -491,8 +491,7 @@ void main() {
     // from EXECUTING, not from displaying) — a soft space inside an
     // attribute's base64 blob rewrites the text the reader is shown.
     final run = 'A' * 1200;
-    final body =
-        'Intro\n\n<img src="data:image/png;base64,$run">\n\nTail';
+    final body = 'Intro\n\n<img src="data:image/png;base64,$run">\n\nTail';
     final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains('base64,$run'));
   });

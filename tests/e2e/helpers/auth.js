@@ -39,6 +39,18 @@ function isEdgeResetReply(status, bodyText) {
   return status === 503 && typeof bodyText === 'string' && bodyText.includes(EDGE_RESET_SIGNATURE);
 }
 
+/** String(value), with a fallback for a value that refuses its
+ *  conversion — the refusal path renders garbage input (a flag or a
+ *  method engineered against ToPrimitive) without throwing
+ *  synchronously out of request() (#3396, #3397). */
+function renderSafely(value, fallback) {
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+}
+
 /** The rejection arm: the non-JSON guard rejected the edge's text reply,
  *  or the race landed before any headers (a raw ECONNRESET — Node does
  *  not distinguish a mid-body reset, which an idempotent re-issue also
@@ -195,23 +207,8 @@ function request(method, path, options = {}) {
     // engineered to refuse its ToPrimitive conversion), so the rendering
     // carries its own fallback: the refusal still names the option and
     // the inventory entry.
-    let rendered;
-    try {
-      rendered = String(options.edgeResetRetry);
-    } catch {
-      rendered = 'an unrenderable value';
-    }
-    // The method renders under the SAME guard as the flag value (#3396):
-    // a method that refuses its string conversion (a Symbol, an object
-    // with a throwing toString) must not make the refusal itself throw
-    // synchronously out of request() — the helper always returns a
-    // promise, even about a bad method.
-    let renderedMethod;
-    try {
-      renderedMethod = String(method);
-    } catch {
-      renderedMethod = 'an unrenderable method';
-    }
+    const rendered = renderSafely(options.edgeResetRetry, 'an unrenderable value');
+    const renderedMethod = renderSafely(method, 'an unrenderable method');
     return Promise.reject(
       new Error(
         `edgeResetRetry is POST-only and literal-true: ${renderedMethod} with ${rendered} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`

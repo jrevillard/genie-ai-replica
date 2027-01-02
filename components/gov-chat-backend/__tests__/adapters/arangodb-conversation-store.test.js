@@ -1361,18 +1361,18 @@ describe('adapters/arangodb conversation-store', () => {
     expect(bindValues).toContain('users/u1');
     expect(bindValues).toContain('iss:v1');
 
-    // Both ownership legs filter on edge.role == 'owner' (#2441) — a shared
+    // Both id-set legs filter on edge.role == 'owner' (#2441) — a shared
     // (viewer/editor) edge gives access, not ownership, so a reset must
     // never destroy a conversation or folder another user created and
-    // shared. FOUR occurrences: the two id-set reads in the read template
-    // and the two ownership-edge removals in the removal template — the
-    // shared predicate is the same fragment helper at all four sites.
+    // shared. TWO occurrences, both in the read template (the convIds and
+    // folderIds reads): the removals are plain target sweeps of those
+    // owner-derived sets, so the predicate lives in exactly one place.
     const ownerOccurrences =
       db.query.mock.calls
         .map(([template]) => template.query)
         .join('\n')
         .split("edge.role == 'owner'").length - 1;
-    expect(ownerOccurrences).toBe(4);
+    expect(ownerOccurrences).toBe(2);
   });
 
   it('sweeps other users edges that target the purged conversations and folders (#3391)', async () => {
@@ -1401,15 +1401,12 @@ describe('adapters/arangodb conversation-store', () => {
     expect(readTemplate).not.toContain('edge._to IN');
 
     // Another user's viewer/editor edge to a purged OWNED conversation or
-    // folder targets a removed row — garbage, swept with the purge. One
-    // sweep leg per user-edge collection, anchored on the owner-derived
-    // id set (never a fresh scan of the edge collection).
-    expect(removalTemplate).toMatch(
-      /FOR edge IN userConversations FILTER \(edge\._from == @\w+ AND edge\.role == 'owner'\) OR edge\._to IN @\w+/
-    );
-    expect(removalTemplate).toMatch(
-      /FOR edge IN userFolders FILTER \(edge\._from == @\w+ AND edge\.role == 'owner'\) OR edge\._to IN @\w+/
-    );
+    // folder targets a removed row — garbage, swept with the purge. The
+    // user-edge removals are plain target sweeps of the owner-derived id
+    // set (the owner's own edges are subsumed: their _to IS the set), the
+    // same shape as the sibling collection sweeps.
+    expect(removalTemplate).toMatch(/FOR edge IN userConversations FILTER edge\._to IN @\w+/);
+    expect(removalTemplate).toMatch(/FOR edge IN userFolders FILTER edge\._to IN @\w+/);
   });
 
   it('skips the queries leg when the caller carries no iss_sub', async () => {

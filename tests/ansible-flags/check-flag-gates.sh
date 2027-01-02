@@ -1063,6 +1063,12 @@ judge_verdicts() {
   # A wrong refusal mismatches the named set; a swallowed refusal shows up
   # as rc 0 against a non-empty expected set. Per-case attribution is
   # exact, and the ~124 per-case launches collapse to one per index.
+  # The multi-refuse attribution needs a looped assert to name EVERY
+  # refusing flag in one run (the loop continuing past a failed item);
+  # that behavior is verified live on ansible-core 2.19.11 and the CI job
+  # pins ansible-core==2.19.15 (.gitlab-ci.yml) — a runner that ever
+  # halts the loop at the first failed item fails the gate LOUDLY here
+  # (named != refuses), never silently.
   python3 - "$TMP/all-verdicts.txt" "$TMP" <<'PYEOF'
 import json, sys
 
@@ -1114,6 +1120,13 @@ k = sys.argv[4]
 # the play's fail_msg begins with the flag's name ("X is set to ...")
 named = sorted({m.group(1) for m in re.finditer(r"([a-z_]+) is set to", log)})
 if not refuses and rc != 0:
+    if not named:
+        # rc non-zero with NO fail_msg lines is not a refusal — a broken
+        # launch (bad JSON, a play-level task error) must not be reported
+        # as a table-vs-play disagreement.
+        sys.exit("FAIL: verdict case %s launch failed without any flag "
+                 "refusal — the play errored before asserting (rc %s); "
+                 "debug the launch, not the verdict tables" % (k, rc))
     sys.exit("FAIL: verdict case %s expected every flag to validate but the play "
              "refused (named %s) — the table and the play disagree" % (k, named))
 if refuses and rc == 0:

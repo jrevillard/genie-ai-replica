@@ -11,8 +11,8 @@ last_reviewed: 2026-12-24
 pins:
   - "components/gov-chat-backend/src/adapters/keycloak/token-verifier.js:29: return service.verifyToken(token);"
   - "components/gov-chat-backend/src/host/chat/translation-service.js:45: tighter HTTP deadline"
-  - "components/gov-chat-backend/src/host/main.js:191: const ROUTE_CONFIGS = ["
-  - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
+  - "components/gov-chat-backend/src/host/main.js:192: const ROUTE_CONFIGS = ["
+  - "components/gov-chat-backend/src/host/main.js:540: app.use((err, req, res, _next) => {"
   - "components/shared/lib/logger.js:51: const buildTransports = () => ["
   - "components/shared/lib/translation-timeout-knob.js:16: TRANSLATION_TIMEOUT_DEFAULT_MS"
 ---
@@ -141,7 +141,7 @@ client-side by `oidc-client-ts`.
 - **CORS:** all requests go through Kong; CORS is configured at the gateway
   (`CORS_ALLOWED_ORIGINS`).
 
-#### Primary endpoints (Backend mounts — `ROUTE_CONFIGS` in `components/gov-chat-backend/src/host/main.js:191`)
+#### Primary endpoints (Backend mounts — `ROUTE_CONFIGS` in `components/gov-chat-backend/src/host/main.js:192`)
 
 | Endpoint | Method | Purpose | Response type |
 |----------|--------|---------|---------------|
@@ -1120,7 +1120,7 @@ unhealthy); active checks are configured but disabled by default.
 
 ### Backend error handling
 
-**Global error handler** (inline in `components/gov-chat-backend/src/host/main.js:539`):
+**Global error handler** (inline in `components/gov-chat-backend/src/host/main.js:540`):
 
 ```javascript
 app.use((err, req, res, _next) => {
@@ -1128,7 +1128,7 @@ app.use((err, req, res, _next) => {
   res.status(err.status || 500).json({
     error: {
       code: err.code || 'INTERNAL_SERVER_ERROR',
-      message: err.message || 'An unexpected error occurred',
+      message: err.message || 'Internal server error',
       details: process.env.NODE_ENV === 'development' ? err.stack : undefined
     }
   });

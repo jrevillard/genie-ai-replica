@@ -428,7 +428,7 @@ describe('write handlers map ValidationError to 400', () => {
     // Generic errors reach the global error middleware, which answers a
     // uniform 500 body (details only in development mode).
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('An unexpected error occurred');
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 

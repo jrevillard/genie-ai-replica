@@ -23,11 +23,11 @@ pins:
   - "api-gateway-solution/nginx/conf/default.conf.template:54: include conf.d/hide-upstream-headers.inc;"
   - "api-gateway-solution/nginx/conf/hide-upstream-headers.inc:17: proxy_hide_header Content-Security-Policy;"
   - "components/gov-chat-backend/src/host/http/routers/query-routes.js:365: router.post('/stream'"
-  - "components/gov-chat-backend/src/host/main.js:107: const cspOptions = {"
-  - "components/gov-chat-backend/src/host/main.js:129: const corsOptions = {"
-  - "components/gov-chat-backend/src/host/main.js:135: if (!origin) {"
-  - "components/gov-chat-backend/src/host/main.js:146: new RegExp(allowedOrigin.slice(1, -1))"
-  - "components/gov-chat-backend/src/host/main.js:148: } catch (e) {"
+  - "components/gov-chat-backend/src/host/main.js:108: const cspOptions = {"
+  - "components/gov-chat-backend/src/host/main.js:130: const corsOptions = {"
+  - "components/gov-chat-backend/src/host/main.js:136: if (!origin) {"
+  - "components/gov-chat-backend/src/host/main.js:147: new RegExp(allowedOrigin.slice(1, -1))"
+  - "components/gov-chat-backend/src/host/main.js:149: } catch (e) {"
   - "components/gov-chat-frontend/src/services/chatbotService.js:116: function consumeSseStream("
   - "components/gov-chat-frontend/vue.config.js:5: VUE_APP_CSP_CONNECT_SRC"
 ---
@@ -52,8 +52,8 @@ boundary between the SPA and the API gateway.
 | Variable | Set in | Where it is consumed | Purpose |
 |---|---|---|---|
 | `NGINX_PUBLIC_DOMAIN` | `.env` | nginx redirects + frontend `Host` header (`api-gateway-solution/nginx/conf/default.conf.template:274, 297`), Keycloak `redirect_uri` / `KC_HOSTNAME`, Grafana `GF_SERVER_ROOT_URL`, backend `KEYCLOAK_URL` | Hostname every redirect + OIDC issuer URL is derived from |
-| `CORS_ALLOWED_ORIGINS` | `.env` | Backend `cors` middleware (`components/gov-chat-backend/src/host/main.js:129`) | Comma-separated allow-list enforced by the backend `cors` middleware (with `/regex/` syntax — see [CORS_ALLOWED_ORIGINS](#cors_allowed_origins)) |
-| `CSP_CONNECT_SRC` | `.env` | nginx `location /` (`api-gateway-solution/nginx/conf/default.conf.template:264`), nginx named location `@frontend_spa` (`api-gateway-solution/nginx/conf/default.conf.template:288`), backend Helmet `contentSecurityPolicy` (`components/gov-chat-backend/src/host/main.js:107`) | CSP `connect-src` directive emitted by nginx for the frontend HTML responses **and** by the backend Helmet middleware. Must mirror `VUE_APP_CSP_CONNECT_SRC` (frontend dev-server CSP — `components/gov-chat-frontend/vue.config.js:5`) |
+| `CORS_ALLOWED_ORIGINS` | `.env` | Backend `cors` middleware (`components/gov-chat-backend/src/host/main.js:130`) | Comma-separated allow-list enforced by the backend `cors` middleware (with `/regex/` syntax — see [CORS_ALLOWED_ORIGINS](#cors_allowed_origins)) |
+| `CSP_CONNECT_SRC` | `.env` | nginx `location /` (`api-gateway-solution/nginx/conf/default.conf.template:264`), nginx named location `@frontend_spa` (`api-gateway-solution/nginx/conf/default.conf.template:288`), backend Helmet `contentSecurityPolicy` (`components/gov-chat-backend/src/host/main.js:108`) | CSP `connect-src` directive emitted by nginx for the frontend HTML responses **and** by the backend Helmet middleware. Must mirror `VUE_APP_CSP_CONNECT_SRC` (frontend dev-server CSP — `components/gov-chat-frontend/vue.config.js:5`) |
 | `VUE_APP_CSP_CONNECT_SRC` | `.env` | Frontend dev-server CSP (`vue.config.js:5`) and `DefinePlugin` injection (`vue.config.js:63`) | Build-time `connect-src` for the local dev server and the runtime Vue bundle. Same value as `CSP_CONNECT_SRC` (different stage: build-time vs. runtime). |
 
 The other nginx locations each handle CSP **independently of `CSP_CONNECT_SRC`** —
@@ -116,11 +116,11 @@ NGINX_PUBLIC_DOMAIN=genie.example.gov
 ## `CORS_ALLOWED_ORIGINS`
 
 Comma-separated list of origins the backend `cors` middleware accepts
-(`components/gov-chat-backend/src/host/main.js:129-168`). The browser sends an
+(`components/gov-chat-backend/src/host/main.js:130-169`). The browser sends an
 `Origin:` header on every cross-origin request; the middleware responds with
 `Access-Control-Allow-Origin` for any origin on this list and rejects everything
 else — **except** requests with no `Origin` header (server-to-server, Postman,
-curl), which the middleware always allows (`components/gov-chat-backend/src/host/main.js:135-138`).
+curl), which the middleware always allows (`components/gov-chat-backend/src/host/main.js:136-139`).
 
 ```bash
 # .env
@@ -131,8 +131,8 @@ CORS_ALLOWED_ORIGINS=https://genie.example.gov,https://admin.genie.example.gov
   rejects credentialed requests with a wildcard `Allow-Origin`.
 - Regex entries are supported via `/pattern/` syntax
   (e.g. `/\\.example\\.com$/`) — the inner string is passed straight to
-  `new RegExp()` (`components/gov-chat-backend/src/host/main.js:146`). A malformed pattern falls back to strict
-  equality so a bad entry can never widen access (`components/gov-chat-backend/src/host/main.js:148-151`).
+  `new RegExp()` (`components/gov-chat-backend/src/host/main.js:147`). A malformed pattern falls back to strict
+  equality so a bad entry can never widen access (`components/gov-chat-backend/src/host/main.js:149-152`).
 - For local dev with the frontend on `:8090`, add `http://localhost:8090`
   (the default Vue dev-server port per `vue.config.js:11`).
 - Multiple values are matched by exact string; trailing slashes are
@@ -226,7 +226,7 @@ curl -skI 'https://genie.example.gov/auth/realms/genie/protocol/openid-connect/a
 | Browser console: `Refused to connect to 'wss://…'` (Grafana only). | `/grafana/` uses its own parameterized CSP that depends on `NGINX_PUBLIC_DOMAIN` + `NGINX_HTTPS_PORT` (`api-gateway-solution/nginx/conf/default.conf.template:253`) | Confirm both variables are set; `wss://<NGINX_PUBLIC_DOMAIN>:<NGINX_HTTPS_PORT>` must resolve to the public FQDN on the HTTPS port. |
 | Chat streams the first chunk, then the browser silently stops. | `CSP_CONNECT_SRC` is missing the public domain; the SSE response at `/api/queries/stream` is blocked by the browser (`api-gateway-solution/nginx/conf/default.conf.template:148` enforces `connect-src 'self'`) | Same fix as the generic CSP case — include the public origin. |
 | First Keycloak login attempt returns `invalid_redirect_uri`. | `NGINX_PUBLIC_DOMAIN` has a trailing slash, or `CORS_ALLOWED_ORIGINS` disagrees with it | Drop the trailing slash from `NGINX_PUBLIC_DOMAIN`; align `CORS_ALLOWED_ORIGINS` with the exact origin (no trailing slash). |
-| `curl` / Postman / server-to-server call works against the backend, but the browser fails. | The backend `cors` middleware allows requests with no `Origin` header (`components/gov-chat-backend/src/host/main.js:135-138`) but rejects unknown origins | This is the expected behaviour — the missing `Origin` is **not** the same as the browser case. Add the browser's origin to `CORS_ALLOWED_ORIGINS`. |
+| `curl` / Postman / server-to-server call works against the backend, but the browser fails. | The backend `cors` middleware allows requests with no `Origin` header (`components/gov-chat-backend/src/host/main.js:136-139`) but rejects unknown origins | This is the expected behaviour — the missing `Origin` is **not** the same as the browser case. Add the browser's origin to `CORS_ALLOWED_ORIGINS`. |
 | OIDC discovery returns `{"issuer":"http://localhost/..."}` in production. | `NGINX_PUBLIC_DOMAIN` was empty at deploy time, so all the issuer derivations (`KC_HOSTNAME`, `KEYCLOAK_URL`, `GF_SERVER_ROOT_URL`, etc.) defaulted to `localhost` | Set `NGINX_PUBLIC_DOMAIN` in `.env` and re-render the templates (Ansible: re-run `deploy.yml`; Compose: `docker compose up -d --force-recreate nginx keycloak`). |
 | `/auth/realms/<realm>` returns `404` from nginx. | The Keycloak realm doesn't exist, or `KEYCLOAK_REALM` doesn't match what Keycloak was initialized with | Log into the Keycloak admin console (`/auth/admin`) and confirm the realm name; align `KEYCLOAK_REALM` in `.env`. |
 | Vue dev server (`npm run dev`) blocks every API call. | `VUE_APP_CSP_CONNECT_SRC` is missing — the dev-server CSP (`vue.config.js:5`) defaults to `'self' http://localhost:3000 ws://localhost:8090`, which doesn't include the API host the dev server actually talks to | Set `VUE_APP_CSP_CONNECT_SRC` to the same value as `CSP_CONNECT_SRC` (including the public domain for any cross-origin dev setup). |

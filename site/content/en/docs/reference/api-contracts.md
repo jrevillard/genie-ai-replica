@@ -22,7 +22,7 @@ pins:
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:91: 'User not found'"
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:290: router.put('/', keycloakAuthMiddleware"
   - "components/gov-chat-backend/src/host/identity/user-profile-service.js:180: customSettings exists"
-  - "components/gov-chat-backend/src/host/main.js:124: CORS configuration"
+  - "components/gov-chat-backend/src/host/main.js:125: CORS configuration"
   - "components/shared/lib/metrics-middleware.js:29: ENABLE_METRICS === 'false'"
   - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:113: TOKEN_INVALID"
   - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:142: PROVISIONING_FAILED"
@@ -31,13 +31,13 @@ pins:
   - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:242: INTERNAL_ERROR"
   - "components/gov-chat-backend/src/host/http/routers/query-routes.js:373: STREAMING_DISABLED"
   - "components/gov-chat-backend/src/host/http/routers/query-routes.js:439: STREAM_ERROR"
-  - "components/gov-chat-backend/src/host/main.js:59: 'http', 'routers', '*.js'"
-  - "components/gov-chat-backend/src/host/main.js:199: file: 'chat-history-routes',"
-  - "components/gov-chat-backend/src/host/main.js:275: Block access to sensitive paths"
-  - "components/gov-chat-backend/src/host/main.js:276: app.use((req, res, next) => {"
-  - "components/gov-chat-backend/src/host/main.js:363: bodyParser.json"
-  - "components/gov-chat-backend/src/host/main.js:578: 404 handler"
-  - "components/gov-chat-backend/src/host/main.js:579: app.use((req, res) => {"
+  - "components/gov-chat-backend/src/host/main.js:60: 'http', 'routers', '*.js'"
+  - "components/gov-chat-backend/src/host/main.js:200: file: 'chat-history-routes',"
+  - "components/gov-chat-backend/src/host/main.js:276: Block access to sensitive paths"
+  - "components/gov-chat-backend/src/host/main.js:277: app.use((req, res, next) => {"
+  - "components/gov-chat-backend/src/host/main.js:364: bodyParser.json"
+  - "components/gov-chat-backend/src/host/main.js:579: 404 handler"
+  - "components/gov-chat-backend/src/host/main.js:580: app.use((req, res) => {"
   - "components/gov-chat-backend/src/host/weather/weather-service.js:206: CITY_NOT_FOUND"
 ---
 
@@ -225,8 +225,8 @@ Everything else requires a valid Keycloak JWT.
 | `STREAMING_DISABLED`   | 501    | `src/host/http/routers/query-routes.js:373`                                                                                                                                                      |
 | `STREAM_ERROR`         | varies | `src/host/http/routers/query-routes.js:439` (an unexpected failure while the stream was set up)                                                                                                     |
 | `CITY_NOT_FOUND`       | 503    | `src/host/weather/weather-service.js:206` (no city within lookup radius)                                                                                                           |
-| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:275-300`) returns `{ "message": "Not Found" }`                                                                                              |
-| `Resource not found`   | 404    | 404 fallback (`src/host/main.js:578-584`) returns `{ "message": "Resource not found" }`                                                                                             |
+| `Not Found`            | 404    | Sensitive-path blocker (`src/host/main.js:276-301`) returns `{ "message": "Not Found" }`                                                                                              |
+| `Resource not found`   | 404    | 404 fallback (`src/host/main.js:579-585`) returns `{ "message": "Resource not found" }`                                                                                             |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
 > matching on it will silently break — match `UNAUTHENTICATED`.
@@ -245,7 +245,7 @@ Everything else requires a valid Keycloak JWT.
 ### Defense in depth (sensitive-path blocker)
 
 The BFF returns 404 for any path matching `/.<segment>` (e.g. `/.env`,
-`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`src/host/main.js:276-301`). The
+`/.git`), `/.git`, `/.env`, or `/BitKeeper` (`src/host/main.js:277-302`). The
 matcher logs a `SECURITY: Blocked access to sensitive path` warning with the
 caller IP, method, and User-Agent, then returns:
 
@@ -511,7 +511,7 @@ The optional body may carry `responseType` and `confidenceScore` overrides.
 
 **Route file**: `src/host/http/routers/chat-history-routes.js` **Mount**: `/api/chat`
 (Kong `chat-history-route`) — note that the router is also mounted at
-`/api/chat-history` in `src/host/main.js:199` but **Kong only exposes `/api/chat`**
+`/api/chat-history` in `src/host/main.js:200` but **Kong only exposes `/api/chat`**
 (`kong_config.json:497`). `/api/chat-history` is reachable only via the
 catch-all `/api` route. **Auth required**: **Yes** on every endpoint.
 
@@ -1117,7 +1117,7 @@ the spelling in route definitions differs. No runtime mismatch.
 
 ### Request body limits
 
-The BFF body parser (`src/host/main.js:363`) accepts up to **50 MB** JSON /
+The BFF body parser (`src/host/main.js:364`) accepts up to **50 MB** JSON /
 urlencoded bodies. Multipart on `/api/me` is capped at **10 MB**
 (`components/gov-chat-backend/src/host/http/routers/user-routes.js:24`). Multipart on `/api/files/*` is capped at **50 MB**
 per file by default (`MAX_FILE_SIZE`).
@@ -1183,7 +1183,7 @@ the separate `POST /api/me/reset-data` action.
 A few older handlers return `{ "message": "..." }` without an `error`
 code (e.g. `components/gov-chat-backend/src/host/http/routers/user-routes.js:91`,
 `components/gov-chat-backend/src/host/http/routers/chat-history-routes.js` fall-throughs,
-the sensitive-path blocker, the 404 fallback at `src/host/main.js:579`). Clients
+the sensitive-path blocker, the 404 fallback at `src/host/main.js:580`). Clients
 should treat HTTP status as the primary signal and parse either field.
 
 The full error-code table is in [Error codes](#error-codes) above.
@@ -1236,14 +1236,14 @@ Interactive API documentation is served by the BFF itself (not by Kong):
 
 Swagger definitions are inline in route files using JSDoc comments
 (`@swagger`, `@summary`, `@tags`, etc.) — `swagger-jsdoc` reads
-`./http/routers/*.js` at module-load time (`src/host/main.js:59`) and assembles the spec. To add a new
+`./http/routers/*.js` at module-load time (`src/host/main.js:60`) and assembles the spec. To add a new
 endpoint to the spec, write the `@swagger` block above the route
 definition; no separate spec file to edit.
 
 ## CORS configuration
 
 CORS is configured in the **backend**
-(`components/gov-chat-backend/src/host/main.js:124-168`), not Kong — the Kong
+(`components/gov-chat-backend/src/host/main.js:125-169`), not Kong — the Kong
 `cors` plugin entries (`kong_config.json:525, 1059`) are both
 `enabled: false`.
 

@@ -197,9 +197,10 @@ describe('doc-claims tilde fences (#3423)', () => {
 
   it('does not treat a mixed-character run as a fence delimiter', () => {
     // A fence is a RUN of one character type (CommonMark): a line like
-    // `~~~` (an inline code span opening a line) or ```~~~ matches
-    // neither half of a type-separated fence pattern and must not flip
-    // the parity count.
+    // `~~~` (an inline code span opening a line — a leading run shorter
+    // than three) matches neither half of a type-separated fence pattern
+    // and must not flip the parity count. A real delimiter may carry an
+    // info string (```bash) and still toggles — a different case.
     const text = ['`~~~ opens an inline span', '', '~~~', '├── Button.vue', '~~~'].join('\n');
     const block = fencedBlock(text, text.indexOf('Button.vue'), DOC);
     expect(block).toContain('├── Button.vue');

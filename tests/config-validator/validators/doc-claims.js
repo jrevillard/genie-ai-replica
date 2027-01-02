@@ -24,7 +24,10 @@ const { escapeRegExp } = require('./js-files');
  * delimiters are the ``` and ~~~ line starts (up to three spaces of
  * indent) and each one toggles the open state, so an ODD number of them
  * before `at` means the position is fence content. A fence delimiter is
- * a RUN of one character type; a mixed run (`~~~) is not one. The
+ * a RUN of at least three of ONE character type: a line whose leading
+ * run is shorter (`~~~) matches neither half of the alternation, while
+ * a real delimiter may carry trailing characters (an info string,
+ * ```bash) and still toggles. The
  * toggle is deliberately FLAT across the two fence types — a literal
  * ~~~ line inside a ``` sample is counted as that sample's closer,
  * where CommonMark would pair fences by type and length — a

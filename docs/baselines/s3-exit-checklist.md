@@ -29,7 +29,7 @@
 
 | Evidence | Artifact | State |
 |---|---|---|
-| The live API/SSE/error contract inventory (V05): routes, frame types, metadata payload, envelope, error shapes — read from code with file:line references | `docs/baselines/v05-client-contract-inventory.md` | Recorded (story 1.9, `8e26b872`) — PRECEDES this gate (note: §5's global error surface was later updated in place against `main` `74c7f3b43`; §§1–4 and §§6–9 remain the `8e26b872` S3 record) |
+| The live API/SSE/error contract inventory (V05): routes, frame types, metadata payload, envelope, error shapes — read from code with file:line references | `docs/baselines/v05-client-contract-inventory.md` | Recorded (story 1.9, `8e26b872`) — PRECEDES this gate (note: §5 records the post-S3 `main`-era global error surface at commit `74c7f3b43`, not S3-gate evidence; §§1–4 and §§6–9 remain the `8e26b872` S3 record) |
 | The five-type SSE list reconciled against the inventory (AD-8) | `v05-client-contract-inventory.md` §8 | Reconciled: exactly `chunk`/`metadata`/`translation`/`done`/`error` on the wire today |
 | The inventory's uncovered surfaces, each a numbered work item | `v05-client-contract-inventory.md` §9 (5 items) | OPEN — each must be dispositioned (fixed or accepted with a named owner) before the S3 exit is signed |
 | BFF regression coverage of the recorded surface | the coverage map, `v05-client-contract-inventory.md` §7 (`query-routes.test.js`, `query-service.test.js`, `query-service-fanout.test.js`, frontend `chatbotService.test.js`, `tests/e2e/chatbot/*.spec.js`) | Green in CI (jest suites); e2e set runs locally (`tests/e2e/run/run-local-e2e.sh` — no CI door, operator decision 2026-11-10) |

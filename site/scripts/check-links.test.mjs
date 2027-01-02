@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'check-links.mjs');
@@ -915,6 +915,63 @@ test('accepts every line pin that is valid or that the repository root cannot at
   );
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+});
+
+// #3416: an interior `..` segment makes `join(REPO_ROOT, raw)` collapse a
+// prose path onto a file OUTSIDE the repository tree, and the first-segment
+// gate cannot see it. Prose leaves such a path alone — the family's
+// silent-skip doctrine — so no existence answer and no line-range check may
+// leak about a file the repository does not carry. (The claims block fails
+// the same shape: its rows are validated only there.) Each test points the
+// escaped path at a sibling fixture directory, so the checker's repository
+// root carries no such file.
+function outsideDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'check-links-out-'));
+  fixtureRoots.push(dir);
+  return dir;
+}
+
+test('leaves a prose path with an interior .. alone — even when the escaped file exists', () => {
+  const outside = outsideDir();
+  writeFileSync(join(outside, 'secret.txt'), 'one\n');
+  const root = rootedPage(`See \`docs/../../${basename(outside)}/secret.txt:99\`.\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('leaves a prose path with an interior .. alone — without reporting the escaped file missing', () => {
+  const outside = outsideDir();
+  const root = rootedPage(`See \`docs/../../${basename(outside)}/absent.txt:1\`.\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('leaves a backend source path that climbs out of the tree alone', () => {
+  const outside = outsideDir();
+  writeFileSync(join(outside, 'secret.txt'), 'one\n');
+  const root = sourcePage(`See \`components/gov-chat-backend/../../../${basename(outside)}/secret.txt:99\`.\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('leaves an anchorless blob link whose path climbs out of the tree alone', () => {
+  const outside = outsideDir();
+  const root = rootedPage(
+    `[probe](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/../../${basename(outside)}/absent.txt)\n`
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('still reports a dead in-tree path on a page that also carries an interior .. escape', () => {
+  const outside = outsideDir();
+  const root = rootedPage(
+    `See \`configs/../../${basename(outside)}/absent.txt:1\` and dead \`configs/keycloak/removed.yaml:1\`.\n`
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /removed\.yaml/);
+  assert.doesNotMatch(r.out, /absent\.txt/);
 });
 
 const BLOB_LINK =

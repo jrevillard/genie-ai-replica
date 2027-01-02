@@ -45,7 +45,10 @@
  * Exit code 0 = all links resolve to a published URL, 1 = problems found.
  *
  * --fix rewrites every internal link to the canonical published URL of its
- * target.  Unresolvable targets are left untouched and reported.
+ * target.  Unresolvable targets are left untouched and reported.  A stale
+ * pin claim whose expected content still appears exactly once in its target
+ * file is relocated too — the row's line number is rewritten; ambiguous or
+ * missing content is left untouched and reported.
  *
  * No dependencies — runs on the plain node image used by CI.
  */
@@ -1078,6 +1081,9 @@ for (const file of files) {
 // source-path scans skip the block's lines (pinsRowLines above).
 const PIN_CLAIM_ROW = /^([A-Za-z0-9_./@+~%-]+):(\d+):\s*(.+)$/;
 const pinClaims = [];
+// Stale claims --fix may relocate, collected during the pass below and
+// rewritten once the scan is done (one read/write per page).
+const pinFixes = [];
 
 for (const file of files) {
   const fm = pages.get(file).fm;
@@ -1107,8 +1113,61 @@ for (const file of files) {
     );
     if (!claim.reason && !fileLines(full)[lineNo - 1].includes(expected))
       claim.reason = `line ${lineNo} does not contain ${JSON.stringify(expected)} — the pin needs re-checking`;
+    // --fix relocation (#3412): a stale claim whose expected substring still
+    // appears exactly once in the target is mechanically repairable — the
+    // row's line number is rewritten after the scan.  Ambiguous or missing
+    // content stays failing: the fix must never guess, and a claim whose
+    // target is missing or a directory has nothing to search.  A relocated
+    // claim is not consumed silently — what was rewritten is reported in its
+    // own section, and a re-run of the checker verifies the row clean.
+    if (claim.reason && FIX && line !== null && sourceStat(full)?.isFile()) {
+      const lines = fileLines(full);
+      const hits = [];
+      for (let i = 0; i < lines.length; i += 1) {
+        if (lines[i].includes(expected)) hits.push(i + 1);
+      }
+      if (hits.length === 1 && hits[0] !== lineNo) {
+        pinFixes.push({
+          file,
+          rowLine: line,
+          at: `${rel(file)}:${line}`,
+          from: claim.path,
+          to: `${raw}:${hits[0]}`,
+          claim
+        });
+        continue;
+      }
+    }
     if (claim.reason) pinClaims.push(claim);
   }
+}
+
+// Apply the relocations the scan collected: one read/write per page, the row
+// found by its line number (the link rewrite above never changes a page's
+// line count), the `path:line:` prefix located as a plain string — a row may
+// be quoted (single or double), and only the line number changes.
+const pinRelocated = [];
+const fixesByPage = new Map();
+for (const fix of pinFixes) {
+  if (!fixesByPage.has(fix.file)) fixesByPage.set(fix.file, []);
+  fixesByPage.get(fix.file).push(fix);
+}
+for (const [file, fixes] of fixesByPage) {
+  const lines = readFileSync(file, 'utf8').split('\n');
+  for (const fix of fixes) {
+    const text = lines[fix.rowLine - 1];
+    const needle = fix.from + ':';
+    const at = typeof text === 'string' ? text.indexOf(needle) : -1;
+    if (at === -1) {
+      // The row is not the shape the scan read (the page changed under the
+      // run): the claim stays failing, it is never dropped.
+      pinClaims.push(fix.claim);
+      continue;
+    }
+    lines[fix.rowLine - 1] = text.slice(0, at) + fix.to + ':' + text.slice(at + needle.length);
+    pinRelocated.push(fix);
+  }
+  writeFileSync(file, lines.join('\n'));
 }
 
 // ---------------------------------------------------------------------- report
@@ -1123,6 +1182,7 @@ const problems =
   configViolations.length +
   sourcePathProblems.length +
   anchorMismatches.length +
+  pinRelocated.length +
   pinClaims.length;
 
 if (problems === 0) {
@@ -1203,6 +1263,14 @@ if (anchorMismatches.length) {
   console.error(`check-links: ${anchorMismatches.length} prose blob anchor(s) disagree with their link label:\n`);
   for (const a of anchorMismatches) {
     console.error(`  ${a.file}:${a.line}  [${a.label}] — ${a.reason}`);
+  }
+  console.error('');
+}
+
+if (pinRelocated.length) {
+  console.error(`check-links: ${pinRelocated.length} stale pin claim(s) relocated (--fix):\n`);
+  for (const f of pinRelocated) {
+    console.error(`  ${f.at}  ${f.from} -> ${f.to}`);
   }
   console.error('');
 }

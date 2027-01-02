@@ -1186,3 +1186,84 @@ test('names the block-list form when a pins value is not a list', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /block list/);
 });
+
+// --fix pin relocation (#3412): a stale claim whose expected substring still
+// appears exactly once in the target is mechanically repairable — the row's
+// line number is rewritten.  Ambiguous or missing content stays failing: the
+// fix must never guess.  Without --fix the stale-pin failure contract is
+// untouched — the row is reported and left alone.
+
+test('--fix relocates a stale pin claim whose content appears exactly once elsewhere', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:2: genie-ai-backend"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1, 'a rewrite leaves the run red until a re-run verifies it');
+  assert.match(r.out, /relocated/);
+  assert.ok(r.out.includes('docker-compose.yaml:2 -> docker-compose.yaml:3'), r.out);
+  const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
+  assert.match(page, /docker-compose\.yaml:3: genie-ai-backend/);
+  assert.doesNotMatch(page, /docker-compose\.yaml:2/);
+  const verify = run(root);
+  assert.equal(verify.code, 0, verify.out);
+});
+
+test('--fix relocates a stale pin claim whose line is past the end of the file', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:99: genie-ai-backend"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /relocated/);
+  const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
+  assert.match(page, /docker-compose\.yaml:3: genie-ai-backend/);
+  const verify = run(root);
+  assert.equal(verify.code, 0, verify.out);
+});
+
+test('--fix leaves an ambiguous stale pin claim failing loudly', () => {
+  // "backend" sits on two lines of the fixture (line 2 `backend:`, line 3
+  // `genie-ai-backend:latest`): the fix must not guess between them.
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:1: backend"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.doesNotMatch(r.out, /relocated/);
+  const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
+  assert.match(page, /docker-compose\.yaml:1: backend/);
+});
+
+test('--fix leaves a stale pin claim whose content is gone failing loudly', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:2: nginx"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pin content claim/);
+  assert.doesNotMatch(r.out, /relocated/);
+  const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
+  assert.match(page, /docker-compose\.yaml:2: nginx/);
+});
+
+test('--fix relocates a single-quoted pin row without touching its quotes', () => {
+  // The single-quoted shape is the one whose failure message escape-renders
+  // the content (#3412): the row carries double quotes inside single quotes,
+  // and the rewrite must update only the line number.
+  const root = claimPage(`title: "Page"\npins:\n  - 'docker-compose.yaml:2: image:'`);
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /relocated/);
+  const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
+  assert.match(page, /- 'docker-compose\.yaml:3: image:'/);
+});
+
+test('--fix leaves a stale pin claim whose file does not exist failing loudly', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docs/gone.yaml:1: x"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /does not exist/);
+  assert.doesNotMatch(r.out, /relocated/);
+});
+
+test('a plain run leaves a stale pin claim row untouched', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docker-compose.yaml:2: genie-ai-backend"');
+  const r = run(root);
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /relocated/);
+  const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
+  assert.match(page, /docker-compose\.yaml:2: genie-ai-backend/);
+});

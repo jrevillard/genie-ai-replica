@@ -220,7 +220,7 @@ def _load_expected_pointers():
 
 
 EXPECTED_POINTERS = _load_expected_pointers()
-EXPECTED_POINTER_OCCURRENCES = 1209
+EXPECTED_POINTER_OCCURRENCES = 1223
 EXPECTED_POINTER_FILES = 192
 
 # The pointer this gate exists for: the dataprep bools gate, named by

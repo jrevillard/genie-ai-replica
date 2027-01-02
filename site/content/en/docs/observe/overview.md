@@ -31,15 +31,22 @@ Every application service initialises the OpenTelemetry SDK and emits telemetry
 through OTLP. Instrumentation helpers enforce one way to create spans (so PII
 filtering and attribute conventions stay consistent across the codebase):
 
-- **Node.js (backend, document-repository)** — `tracing.withSpan(name, fn)`.
-  Never create spans via the global tracer directly.
+- **Node.js (`gov-chat-backend`, `document-repository`)** — `NodeSDK` with
+  auto-instrumentation (`components/gov-chat-backend/src/host/tracing.js`,
+  `components/document-repository/src/tracing.js`), `PIIRedactionProcessor`
+  (`components/shared/lib/pii-span-processor.js`), and
+  `withBackgroundSpan` / `runInBackgroundSpan`
+  (`components/shared/lib/tracing-background.js`) for background tasks and
+  timers. Never create spans via the global tracer directly.
+- **Node.js (`okf-server`)** — `withSpan(name, fn)` from
+  `components/shared/lib/tracing.js` alongside OTel auto-instrumentation.
 - **Python (OPEA services)** — FastAPI auto-instrumentation is enabled globally
   in `setup_tracing()` (no per-endpoint decorator), and
   `with with_span(name, attributes={…}) as span:` is used for inner RAG-stage spans.
 
 | Service | Language | What it emits |
 |---|---|---|
-| Backend (BFF) | Node.js | Express request spans, ArangoDB query spans, custom business spans, `http_requests_total` + `http_request_duration_seconds` metrics, OTel log records. |
+| Backend (BFF) | Node.js | Express route and HTTP auto-spans, ArangoDB query spans (`db.*`), background task spans (`withBackgroundSpan` / `runInBackgroundSpan`), `http_requests_total` + `http_request_duration_seconds` metrics, structured logs (stdout / fluentd). |
 | Document-repository | Node.js | Express spans + ingestion spans for upload/retract. |
 | AI services (`agent-service`, `retrieval-service`, `dataprep`) | Python | FastAPI auto-spans + manual spans: the agent run's lifecycle spans (handshake, tool calls, the verdict), the search legs, and `dataprep.{ingest,retract,chunking}`, `dataprep.llm.label_chunk`, `dataprep.llm.label_batch`. |
 | Kong gateway | Lua (OpenResty) | OTel plugin emits a `request` span per proxied call (HTTP method, route, status). The collector renames `kong` to `METHOD /path` — see [Tracing]({{< relref "tracing-howto" >}}). |

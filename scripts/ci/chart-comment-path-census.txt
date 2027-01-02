@@ -175,8 +175,11 @@ components/shared/lib/melt/victorialogs-client.js
 components/shared/lib/metrics-middleware.js
 components/shared/lib/metrics.js
 components/shared/lib/package.json
+components/shared/lib/pii-span-processor.js
 components/shared/lib/security-headers.js
+components/shared/lib/tracing-background.js
 components/shared/lib/tracing-pii.js
+components/shared/lib/tracing.js
 components/shared/lib/translation-timeout-knob.js
 configs/README.md
 configs/agent/searxng-settings.yml

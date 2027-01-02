@@ -793,21 +793,30 @@ OVERRIDES.yaml ↔ source-marker sync in `genie-ai-overlay/`.
 
 ### Backend (Node.js)
 
-```javascript
-const { withSpan } = require('./tracing');
+Express routes are auto-instrumented by `NodeSDK`
+(`components/gov-chat-backend/src/host/tracing.js`), and ArangoDB queries use
+`traceQuery`. Never create spans via the global tracer directly — for
+background work and timers whose logs must inherit the active span, use
+`withBackgroundSpan` / `runInBackgroundSpan`:
 
-async function fetchSomething(userId) {
-  return withSpan('service.fetchSomething', async (span) => {
-    span.setAttribute('user.id', userId);
+```javascript
+// Deep import (outside the shared-lib barrel). Adjust relative depth to match
+// the calling file and pair with package.json moduleNameMapper (see
+// components/gov-chat-backend/src/CLAUDE.md).
+const { withBackgroundSpan } = require('../../shared-lib/tracing-background');
+
+async function runBackgroundSync(jobId) {
+  return withBackgroundSpan('service.background_sync', async () => {
     const result = await dbService.query(/* ... */);
-    span.setAttribute('result.count', result.length);
-    return result;
-  });
+    return result.length;
+  }, { 'job.id': jobId });
 }
 ```
 
-`shared/lib/tracing-pii.js` automatically filters sensitive attributes (passwords,
-tokens, emails) — do not log raw user PII in span attributes.
+`PIIRedactionProcessor` automatically filters sensitive attributes (passwords,
+tokens, emails) — do not log raw user PII in span attributes. See
+[Distributed tracing](/docs/operate/tracing-howto/) for the full Node.js and
+Python export surface (including `withSpan` in `okf-server`).
 
 ### OPEA (Python)
 
@@ -821,7 +830,7 @@ async def fetch_documents(query):
 ```
 
 Tracing is a no-op when `ENABLE_OBSERVABILITY` is not `1`, so adding
-`withSpan` calls in production code is safe.
+`withBackgroundSpan` / `with_span` calls in production code is safe.
 
 For full architecture (collector config, dashboards, alert rules, RAG
 debugging recipes), see [Observability](/docs/observe/) and
@@ -986,5 +995,6 @@ You're ready to develop. A natural first end-to-end check is to **run a
 sample query against the seeded knowledge base** (open
 `https://localhost`, log in, ask a question and watch the SSE chunks),
 then **add a service category via the admin UI** and confirm it appears in
-the dropdown. After that, **instrument your first new route with
-`withSpan`** and watch the span land in Grafana → Trace Explorer.
+the dropdown. After that, **instrument your first background task with
+`withBackgroundSpan`** (or a Python stage with `with_span`) and watch the span
+land in Grafana → Trace Explorer.

@@ -17,11 +17,13 @@
  * it never touches the one the application uses (see the shared helper's
  * module comment).
  *
- * The scenario pins the two contracts the FIX-REVIEW of the merged query
+ * The scenario pins the contracts the FIX-REVIEW of the merged query
  * called out: the ENGINE accepts the statement (an AQL parse/plan rejection
  * would otherwise surface only as chatDeletionFailed=true in production),
  * and ownership is edge.role == 'owner' — a shared (viewer) edge and a
  * role-less legacy edge both survive the purge with their documents.
+ * The OTHER user's edges targeting a purged OWNED id are swept (#3391):
+ * they point at a removed row.
  */
 
 const {
@@ -92,7 +94,8 @@ const FOLDERS = [
 const USER_FOLDERS = [
   { _from: 'users/u1', _to: 'folders/f1', role: 'owner' },
   { _from: 'users/u1', _to: 'folders/fShared', role: 'viewer' },
-  { _from: 'users/u2', _to: 'folders/fShared', role: 'owner' }
+  { _from: 'users/u2', _to: 'folders/fShared', role: 'owner' },
+  { _from: 'users/u2', _to: 'folders/f1', role: 'viewer' }
 ];
 const FOLDER_CONVERSATIONS = [
   { _from: 'folders/f1', _to: 'conversations/c1' },
@@ -164,10 +167,11 @@ describeWithDatabase('purgeUserChatGraph (against a real ArangoDB)', () => {
 
     // The engine executed the merged ten-removal query and returned the
     // per-kind counts: c1+c2 owned, m1+m2 their messages, q1 the caller's
-    // query, f1 the owned folder, and the six edge/reference removals
+    // query, f1 the owned folder, and the eleven edge/reference removals
     // (1 queryMessage + 1 category + 1 file + 3 folderConversations +
-    // 2 owned userConversations + 1 owned userFolders edge).
-    expect(purged).toEqual({ conversations: 2, messages: 2, folders: 1, queries: 1, edges: 9 });
+    // 2 owned userConversations + 1 owned userFolders edge + the two
+    // swept other-user edges targeting the purged c1 and f1).
+    expect(purged).toEqual({ conversations: 2, messages: 2, folders: 1, queries: 1, edges: 11 });
 
     // Gone: everything u1 OWNS.
     await expect(remainingKeys(db, 'conversations')).resolves.toEqual(['cForeign', 'cLegacy', 'cShared']);
@@ -186,13 +190,10 @@ describeWithDatabase('purgeUserChatGraph (against a real ArangoDB)', () => {
       // object literal: the role-less legacy edge reads role: null.
       { from: 'users/u1', to: 'conversations/cLegacy', role: null },
       { from: 'users/u1', to: 'conversations/cShared', role: 'viewer' },
-      // The OTHER user's viewer edge to the now-deleted c1 survives — the
-      // purge removes only the CALLER's owner edges, so another user's
-      // edge to a deleted conversation stays as a dangling row. That is
-      // the known data-hygiene gap filed as #3391 (harmless: every access
-      // join resolves to nothing); this pins the current contract until
-      // that issue is ruled on.
-      { from: 'users/u2', to: 'conversations/c1', role: 'viewer' },
+      // The OTHER user's viewer edge to the now-deleted c1 is SWEPT: the
+      // purge removes every edge TARGETING a purged owned id (#3391) — an
+      // edge to a removed conversation is garbage. Edges to rows the
+      // caller does not own (cShared, cForeign) survive untouched.
       { from: 'users/u2', to: 'conversations/cForeign', role: 'owner' },
       { from: 'users/u2', to: 'conversations/cShared', role: 'owner' }
     ]);
@@ -210,7 +211,16 @@ describeWithDatabase('purgeUserChatGraph (against a real ArangoDB)', () => {
       await db.query('FOR e IN conversationCategories RETURN { from: e._from, to: e._to }')
     ).all();
     expect(catEdges).toEqual([{ from: 'conversations/cShared', to: 'serviceCategories/cat1' }]);
-    await expect(remainingKeys(db, 'userFolders')).resolves.toHaveLength(2);
+    // The userFolders sweep mirrors userConversations: u2's viewer edge to
+    // the purged owned folder f1 is gone; the edges to fShared (not owned
+    // by the caller) survive — pinned by identity, not count.
+    const ufEdges = await (
+      await db.query('FOR e IN userFolders SORT e._from, e._to RETURN { from: e._from, to: e._to, role: e.role }')
+    ).all();
+    expect(ufEdges).toEqual([
+      { from: 'users/u1', to: 'folders/fShared', role: 'viewer' },
+      { from: 'users/u2', to: 'folders/fShared', role: 'owner' }
+    ]);
     await expect(remainingKeys(db, 'folderConversations')).resolves.toHaveLength(0);
   });
 

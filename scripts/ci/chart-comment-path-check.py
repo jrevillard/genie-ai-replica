@@ -28,16 +28,35 @@ comment form each kind uses:
     example, not a claim - the sibling link checker's doctrine
     (site/scripts/check-links.mjs) - and its lines are not read (#3370).
 
-The scope is a LIST (#3370): charts/ is the original tree, and
-.claude/rules/ (the agent-facing rules) plus the root CLAUDE.md and
-README.md are the prose the same defect class lives in. Deliberately OUT
-of scope, until a campaign repairs them and the list grows consciously:
-docs/ (251 dangling pointers measured 2027-01-02, mostly ADRs whose
-pointers were true when written - an ADR is a historical record), the
-CHANGELOG.md (an archive: its paths describe the tree of a past release),
-site/content/ (24 dangling, several naming paths that exist only on a
-deployed host, and the tree the sibling link checker already owns), and
-the component trees' CLAUDE.md/AGENTS.md/README.md files (22 dangling).
+The scope is a LIST (#3370, widened to the repo's prose by #3410):
+charts/ is the original tree; .claude/rules/ is the agent-facing rules
+prose; docs/ and site/content/ are the two full prose trees; the
+agent-facing pairs (CLAUDE.md / AGENTS.md / README.md) of components/,
+mobile/ and genie-ai-overlay/ join by FILE NAME (SCOPED_FILENAMES under
+SCOPED_NAME_TREES), so a new component's pair is scanned from birth; and
+the remaining named files (the root CLAUDE.md / README.md / AGENTS.md,
+api-gateway-solution's two READMEs, deploy/ansible/README.md and
+scripts/okf-testing-lab/README.md - the measured stragglers of the same
+class) are SCOPED_FILES.
+
+Deliberately OUT, each a decision recorded here, never an oversight:
+
+  - the CHANGELOG.md - an archive: its paths describe the tree of a past
+    release;
+  - the DATED RECORDS (EXEMPTED_PATHS): docs/adr/, docs/baselines/,
+    docs/audits/, docs/superpowers/, docs/specs/, docs/bugs/,
+    docs/.archive/, docs/charts/helm-charts-design.md (the historical
+    design of record - it names its never-written sibling docs ON
+    PURPOSE, "so the gap stays visible instead of hiding behind a
+    dangling link") and docs/security/cve-triage-2026q3.md (a dated
+    triage report whose evidence paths were true when written). A dated
+    record's pointer was true when it was written; repairing it would
+    falsify the record. The LIVE runbooks and reference pages around
+    them stay in scope and their pointers are repaired;
+  - the vendored/generated trees under mobile/ (EXEMPTED_PATHS): the
+    flutter_appauth plugin, the generated openapi_client and the Xcode
+    asset-catalog README - upstream READMEs name THEIR project's paths,
+    not this repo's.
 
 A path in a VALUE (a container command, a mounted file) is not a pointer
 to the repo and is not this gate's business: those paths are resolved
@@ -99,7 +118,10 @@ KNOWN BLIND SPOTS: a YAML block scalar (a description block) is literal
 content, not a comment, and is not read - a Helm comment inside one is
 not read either. A path inside a URL is another host's path and is not
 read. An absolute path is a path inside the image or the container, not a
-repo-relative one, and is not read. A path whose first segment is neither
+repo-relative one, and is not read. A token carrying an explicit ``...``
+segment is a prose ABBREVIATION of a path
+(``mobile/.../InsecureConnectionBuilder.java``), not a full-path claim,
+and is not read. A path whose first segment is neither
 a top-level entry of the repo nor a directory name under charts/ is not
 read: a path inside a container or a package is not a claim about this
 repo, and a fenced code block in a prose-tree markdown file is an
@@ -127,169 +149,95 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 # comment is read.
 CHART_DIR = "charts"
 
-# The SCOPED trees (#3370): the gate's walk is a LIST, so a new tree is
-# admitted consciously. charts/ is the original; .claude/rules/ is the
-# agent-facing prose the same dangling-pointer class lives in. The root
-# CLAUDE.md and README.md join by NAME (SCOPED_FILES). A tree or file
-# left out is a decision recorded in the docstring, never an oversight:
-# docs/, site/content/, the CHANGELOG and the component trees' own
-# CLAUDE/AGENTS files are measured and deliberately out (see the
-# docstring).
-SCOPED_TREES = ("charts", ".claude/rules")
-SCOPED_FILES = ("CLAUDE.md", "README.md")
+# The SCOPED trees (#3370, widened to the repo's prose by #3410): the
+# gate's walk is a LIST, so a new tree is admitted consciously. charts/
+# is the original; .claude/rules/ is the agent-facing rules prose; docs/
+# and site/content/ are the two full prose trees. A tree or file left out
+# is a decision recorded in the docstring, never an oversight (the
+# CHANGELOG and the exempted records below - see the docstring).
+SCOPED_TREES = ("charts", ".claude/rules", "docs", "site/content")
+
+# The agent-facing pairs (#3410): a file NAMED in SCOPED_FILENAMES under
+# one of these trees is read. The CLAUDE.md / AGENTS.md spellings
+# duplicate each other's references by convention (the pair is the same
+# document twice), so both join together, and a new component's pair is
+# scanned from birth. Vendored/generated trees under these trees stay out
+# through EXEMPTED_PATHS below.
+SCOPED_NAME_TREES = ("components", "mobile", "genie-ai-overlay")
+SCOPED_FILENAMES = ("CLAUDE.md", "AGENTS.md", "README.md")
+
+# The named files outside the trees above: the root trio (CLAUDE.md /
+# README.md were #3370's originals, AGENTS.md is the pair's third
+# spelling) plus the measured stragglers of the same class (#3410).
+SCOPED_FILES = (
+    "CLAUDE.md",
+    "README.md",
+    "AGENTS.md",
+    "api-gateway-solution/README.md",
+    "api-gateway-solution/nginx/conf/README.md",
+    "deploy/ansible/README.md",
+    "scripts/okf-testing-lab/README.md",
+)
+
+# Paths exempted INSIDE the scope above (#3410), exact file or tree
+# prefix - each a decision recorded here:
+#   - the dated records under docs/: an ADR, a baseline, a dated audit, a
+#     dated plan/spec, a dated bug report - their pointers were true when
+#     written, and repairing them would falsify the record. The archive
+#     sub-tree and the two self-declared records
+#     (docs/charts/helm-charts-design.md keeps its never-written sibling
+#     docs visible as dangling names on purpose;
+#     docs/security/cve-triage-2026q3.md names Q3 evidence paths) are
+#     dated records the same way;
+#   - the vendored/generated trees under mobile/: upstream READMEs name
+#     THEIR project's paths, never this repo's.
+EXEMPTED_PATHS = (
+    "docs/.archive",
+    "docs/adr",
+    "docs/audits",
+    "docs/baselines",
+    "docs/bugs",
+    "docs/specs",
+    "docs/superpowers",
+    "docs/charts/helm-charts-design.md",
+    "docs/security/cve-triage-2026q3.md",
+    "mobile/genie_ai_mobile/flutter_appauth",
+    "mobile/genie_ai_mobile/openapi_client",
+    "mobile/genie_ai_mobile/ios/Runner/Assets.xcassets",
+)
 
 # --- pinned census (the SHIPPED tree) ----------------------------------------
-# The pointer census of the shipped chart tree: the pointers themselves, not
+# The pointer census of the shipped tree: the pointers themselves, not
 # only how many there are. A COUNT cannot see WHICH pointer moved: an
-# extraction that stops reading one comment and starts reading another keeps
-# the count and the narrowing passes unnoticed. The set names the pointer
-# that went and the one that came, so the pin moves consciously.
-EXPECTED_POINTERS = (
-    ".claude/rules/CVE-REMEDIATION.md",
-    ".claude/rules/DEBUGGING-TRACING.md",
-    ".claude/rules/EL-SALVADOR-WORKFLOW.md",
-    ".claude/rules/K8s-WORKFLOW.md",
-    ".claude/rules/OBSERVABILITY.md",
-    ".claude/rules/OKF-SIZING.md",
-    ".claude/rules/RELEASE.md",
-    "_lib/_arango-deployment-manifest.tpl",
-    "_lib/_env-rows.tpl",
-    "_lib/_observability.tpl",
-    "_lib/_replicas.tpl",
-    "charts/Makefile",
-    "charts/README.md",
-    "charts/ci/chart_schema.yaml",
-    "charts/ci/ct.yaml",
-    "charts/ci/kube-version",
-    "charts/ci/lintconf.yaml",
-    "charts/ci/render-base-flags",
-    "charts/genieai-assets/files/genie-realm.yaml",
-    "charts/genieai-assets/files/keycloak-themes.tgz",
-    "charts/genieai-assets/files/observability/alerting/alert-rules.yml",
-    "charts/genieai-umbrella/Chart.yaml",
-    "charts/genieai-umbrella/templates/services/clamav.yaml",
-    "charts/genieai-umbrella/values.yaml",
-    "components/agent-service/agent/kernel_contracts.py",
-    "components/agent-service/agent/prompt.py",
-    "components/agent-service/agent/runtimes/__init__.py",
-    "components/agent-service/tool_catalog.py",
-    "components/gov-chat-backend/Dockerfile.migrations",
-    "components/gov-chat-backend/src/host/main.js",
-    "components/okf-server/services/authz-resolver-service.js",
-    "components/okf-server/src/domain/access/acl-gate.js",
-    "components/okf-server/src/domain/access/scope-authz.js",
-    "components/okf-server/src/domain/evaluation-context/service.js",
-    "components/okf-server/src/domain/ragas/evaluation-pairing.js",
-    "components/okf-server/src/host/http/lib/retired-route.js",
-    "configs/README.md",
-    "configs/agent/searxng-settings.yml",
-    "configs/agent/tool-catalog.json",
-    "configs/grafana/provisioning/alerting/alert-rules.yml",
-    "configs/keycloak/genie-realm.yaml",
-    "configs/otel/README.md",
-    "configs/otel/otel-collector-config.yaml",
-    "configs/otel/pii-key-list.md",
-    "deploy/ansible/templates/env.j2",
-    "deploy/demo-seed/README.md",
-    "deploy/environments/README.md",
-    "docs/RELEASE.md",
-    "docs/UPGRADE.md",
-    "docs/adr/agentic-018-agentic-platform-target.md",
-    "docs/agent-budget-deadline-pairs.md",
-    "docs/baselines/v02-opea-query-path-contract.md",
-    "docs/charts/arangodb-mode-migration.md",
-    "docs/charts/helm-charts-design.md",
-    "docs/charts/laptop-cluster-bootstrap.md",
-    "docs/charts/migration-status.md",
-    "docs/charts/otel-migration.md",
-    "docs/charts/sealed-secrets-state-of-art-2026q4.md",
-    "docs/e2e-tests/local-run.md",
-    "docs/el-salvador-workflow.md",
-    "docs/observability/tracing-debugging-recipes.md",
-    "docs/post-initiative-cleanup.md",
-    "docs/rocm-venue-okf-runbook.md",
-    "docs/security/cve-remediation-playbook.md",
-    "docs/security/cve-triage-2026q3.md",
-    "docs/site-local-dev.md",
-    "docs/tls.html",
-    "files/genie-realm.yaml",
-    "files/keycloak-themes.tgz",
-    "gateway/httproute.yaml",
-    "genie-ai-overlay/CLAUDE.md",
-    "genie-ai-overlay/contracts/README.md",
-    "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py",
-    "genie-ai-overlay/tests/conftest.py",
-    "genie-ai-overlay/tracing.py",
-    "genieai-assets/files",
-    "genieai-umbrella/Chart.yaml",
-    "migrate/db-migrations-networkpolicy.yaml",
-    "mobile/genie_ai_mobile/CLAUDE.md",
-    "mobile/genie_ai_mobile/patrol_test/CLAUDE.md",
-    "observability/namespace-obs.yaml",
-    "opea/dataprep.yaml",
-    "opea/networkpolicies.yaml",
-    "opea/pii-service.yaml",
-    "scripts/acceptance/probe_okf_authz_qps.py",
-    "scripts/ci/agent-knob-parity.py",
-    "scripts/ci/chart-lint-check.sh",
-    "scripts/ci/chart-version-check.py",
-    "scripts/ci/clearable-blocks-check.py",
-    "scripts/ci/config-parity-allowlist.json",
-    "scripts/ci/config-parity-check.py",
-    "scripts/ci/realm-placeholder-export-check.py",
-    "scripts/ci/release-snapshot-size.py",
-    "scripts/ci/values-schema-bools-check.py",
-    "scripts/ci/values-surface-check.py",
-    "scripts/install-prereqs.sh",
-    "scripts/laptop-cluster-bootstrap.sh",
-    "scripts/local-teardown.sh",
-    "scripts/local-test.sh",
-    "services/agent-service.yaml",
-    "services/clamav.yaml",
-    "site/content/en/docs/architecture/architecture.md",
-    "site/content/en/docs/deploy/docker-compose-setup.md",
-    "site/content/en/docs/deploy/docker-swarm-setup.md",
-    "site/content/en/docs/deploy/kubernetes.md",
-    "site/content/en/docs/knowledge-base/access-control.md",
-    "site/content/en/docs/operate/okf-large-repositories.md",
-    "site/content/en/docs/rag-pipeline/data-labeling.md",
-    "site/scripts/check-links.mjs",
-    "templates/_lib",
-    "templates/_lib/_arango-host.tpl",
-    "templates/_lib/_observability.tpl",
-    "templates/_lib/_pdb-generator.tpl",
-    "templates/_lib/_urls.tpl",
-    "templates/agent/pod-disruption-budget.yaml",
-    "templates/data/arangodb-deployment.yaml",
-    "templates/data/keycloak-networkpolicy.yaml",
-    "templates/hooks",
-    "templates/hooks/pre-install-arango-apply.yaml",
-    "templates/migrate/db-migrations-job.yaml",
-    "templates/migrate/provision-service-users-job.yaml",
-    "templates/migrate/run-store-migrations-job.yaml",
-    "templates/namespace.yaml",
-    "templates/observability/grafana-dashboards.yaml",
-    "templates/observability/vmsingle.yaml",
-    "templates/opea/models/_model-deployment.tpl",
-    "templates/opea/models/model-cache-pvc.yaml",
-    "templates/opea/networkpolicies.yaml",
-    "templates/rbac",
-    "templates/services",
-    "templates/services/backend.yaml",
-    "templates/services/clamav.yaml",
-    "templates/services/redis-cache.yaml",
-    "templates/tests",
-    "tests/ansible-non-root/check-command-render.sh",
-    "tests/compose-non-root/check-runtime.sh",
-    "tests/config-validator/jest.config.js",
-    "tests/config-validator/parity-manifest.json",
-    "tests/e2e/CLAUDE.md",
-    "tests/e2e/run/run-local-e2e.sh",
-    "tests/otel-collector/run-pii-smoke.sh",
-    "tests/otel-collector/run-run-event-smoke.sh",
-)
-EXPECTED_POINTER_OCCURRENCES = 246
-EXPECTED_POINTER_FILES = 55
+# extraction that stops reading one comment and starts reading another
+# keeps the count and the narrowing passes unnoticed. The set names the
+# pointer that went and the one that came, so the pin moves consciously.
+# Adding or removing a pointer changes the numbers and fails the run
+# until the pins are updated consciously. The census describes the
+# shipped tree, so it is checked against the shipped tree: a run over
+# another tree (the self-test's fixtures) is judged on the RESOLUTION
+# only, and says so. Two branches that each add a pointer pin the same
+# next number, so the second merge leaves the line one pointer OVER its
+# pin: loud, and the pin moves in the merge commit.
+#
+# The SET is pinned in the SIDECAR file next to this script
+# (chart-comment-path-census.txt: one pointer per line, sorted, `#`
+# comments allowed) - the #3410 widening grew it past what a script can
+# carry readably. The file is read once, at import; the twin's tests
+# read this module's set, never a second copy of the numbers.
+
+def _load_expected_pointers():
+    path = Path(__file__).with_name("chart-comment-path-census.txt")
+    return frozenset(
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    )
+
+
+EXPECTED_POINTERS = _load_expected_pointers()
+EXPECTED_POINTER_OCCURRENCES = 1206
+EXPECTED_POINTER_FILES = 190
 
 # The pointer this gate exists for: the dataprep bools gate, named by
 # charts/genieai-umbrella/values.yaml since #3361. Its presence is a
@@ -304,6 +252,28 @@ EXTERNAL_REFERENCES = {
     "docs/tls.html": (
         "the kube-arangodb operator's own TLS documentation, named by its "
         "upstream path - not a path in this repo"
+    ),
+    # The TLS material lives on the DEPLOYED HOST, not in this checkout:
+    # the tracked secrets/ tree carries only its README and .gitignore,
+    # and the deploy docs instruct an operator to create these files
+    # there (#3410).
+    "secrets/ssl/server.crt": (
+        "the deployed host's TLS certificate, created on the host by the "
+        "deploy procedure - the tracked secrets/ tree carries no keys or "
+        "certs"
+    ),
+    "secrets/ssl/server.key": (
+        "the deployed host's TLS key, created on the host by the deploy "
+        "procedure - the tracked secrets/ tree carries no keys or certs"
+    ),
+    "secrets/dev-nginx.crt": (
+        "the dev self-signed certificate generated on the host by the "
+        "local dev procedure - not a tracked file"
+    ),
+    "mobile/genie_ai_mobile/android/key.properties": (
+        "the release-signing configuration of the signing machine, never "
+        "committed - the mobile deploy doc tells the maintainer to create "
+        "it on the signing host"
     ),
 }
 
@@ -606,6 +576,12 @@ def _pointers_in(text, base_dir):
     pointers = []
     for match in PATH_TOKEN_RE.finditer(text):
         token = match.group(0)
+        if "..." in token.split("/"):
+            # An explicit ellipsis segment is a prose ABBREVIATION of a
+            # path ("mobile/.../Insecure.java" - the writer left segments
+            # out on purpose), not a full-path claim: not a pointer
+            # (#3410).
+            continue
         if token.startswith("../"):
             token = _resolve_upward(token, base_dir)
             if token is None:
@@ -784,17 +760,27 @@ def _reader_for(relative):
 
 
 def _scoped_relatives(tracked):
-    """The tracked files the gate reads: the SCOPED trees and files that
-    carry a readable comment form."""
+    """The tracked files the gate reads: the SCOPED trees (full prose
+    trees), the SCOPED_FILES by exact path, and the agent-facing pairs by
+    file name under SCOPED_NAME_TREES - minus the EXEMPTED_PATHS records
+    (#3410), and only where a readable comment form exists."""
     return sorted(
         path
         for path in tracked
-        if (
-            any(
-                path.startswith(tree + "/")
-                for tree in SCOPED_TREES
-            )
+        if path not in EXEMPTED_PATHS
+        and not any(
+            path.startswith(exempt + "/") for exempt in EXEMPTED_PATHS
+        )
+        and (
+            any(path.startswith(tree + "/") for tree in SCOPED_TREES)
             or path in SCOPED_FILES
+            or (
+                any(
+                    path.startswith(tree + "/")
+                    for tree in SCOPED_NAME_TREES
+                )
+                and Path(path).name in SCOPED_FILENAMES
+            )
         )
         and Path(path).suffix in COMMENT_READERS
     )

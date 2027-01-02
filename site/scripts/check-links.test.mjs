@@ -1267,3 +1267,25 @@ test('a plain run leaves a stale pin claim row untouched', () => {
   const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
   assert.match(page, /docker-compose\.yaml:2: genie-ai-backend/);
 });
+
+test('rejects a pin claim whose path is not an entry of the repository root', () => {
+  // The prose scans leave a first segment that is no root entry alone; the
+  // claims block is the row's one validator, so such a row fails —
+  // `join(REPO_ROOT, raw)` would otherwise collapse `../` onto a file the
+  // repository does not carry, and a `.env` row would read a file only a
+  // local checkout has, red in CI and green on a laptop (#3412 review).
+  const root = claimPage('title: "Page"\npins:\n  - "../outside.yaml:1: services"\n  - ".env:1: services"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /first segment is not an entry of the repository root/);
+  assert.ok(r.out.includes('../outside.yaml:1'), r.out);
+  assert.ok(r.out.includes('.env:1'), r.out);
+});
+
+test('--fix does not search or relocate a pin claim whose path is not a repository entry', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "../outside.yaml:1: services"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /first segment is not an entry of the repository root/);
+  assert.doesNotMatch(r.out, /relocated/);
+});

@@ -29,7 +29,7 @@ Internal links are checked by a dependency-free script that runs in CI
 ```bash
 cd site
 node scripts/check-links.mjs            # report broken / redirect-only links
-node scripts/check-links.mjs --fix      # rewrite the links that can be repaired
+node scripts/check-links.mjs --fix      # rewrite repairable links, relocate repairable pin claims
 node --test scripts/check-links.test.mjs
 ```
 

@@ -1100,6 +1100,17 @@ for (const file of files) {
     const lineNo = Number(m[2]);
     const expected = m[3];
     claim.path = `${raw}:${lineNo}`;
+    // The same attribution rule the prose scans apply — the path's first
+    // segment must be an entry of the repository root — but a claim row
+    // FAILS where prose is left alone: the block is the row's one validator,
+    // `join(REPO_ROOT, raw)` would collapse `../` onto a file the repository
+    // does not carry, and a `.env` row would read a file only a local
+    // checkout has, red in CI and green on a laptop (#3412 review).
+    if (!ROOT_ENTRIES.has(raw.split('/')[0])) {
+      claim.reason = "the pin path's first segment is not an entry of the repository root";
+      pinClaims.push(claim);
+      continue;
+    }
     // Existence and range are the source-path scan's ladder — delegate to it
     // so the two can never disagree — and add only the content check.
     const full = join(REPO_ROOT, raw);
@@ -1120,12 +1131,21 @@ for (const file of files) {
     // target is missing or a directory has nothing to search.  A relocated
     // claim is not consumed silently — what was rewritten is reported in its
     // own section, and a re-run of the checker verifies the row clean.
+    // Exactly-once is the issue's ambiguity bar, not proof of provenance:
+    // a cited line that was deleted while the substring survives once
+    // elsewhere (a comment, a changelog row) relocates there.  Every
+    // relocation is a working-tree edit — the row moves in the committer's
+    // diff and the report names old and new line — and a stricter bar is the
+    // operator's call (#3412 review).
     if (claim.reason && FIX && line !== null && sourceStat(full)?.isFile()) {
       const lines = fileLines(full);
       const hits = [];
       for (let i = 0; i < lines.length; i += 1) {
         if (lines[i].includes(expected)) hits.push(i + 1);
       }
+      // hits[0] === lineNo cannot fire here (the cited line failed the
+      // content or the range check), so the second clause is an invariant,
+      // not a case.
       if (hits.length === 1 && hits[0] !== lineNo) {
         pinFixes.push({
           file,
@@ -1154,6 +1174,7 @@ for (const fix of pinFixes) {
 }
 for (const [file, fixes] of fixesByPage) {
   const lines = readFileSync(file, 'utf8').split('\n');
+  let applied = 0;
   for (const fix of fixes) {
     const text = lines[fix.rowLine - 1];
     const needle = fix.from + ':';
@@ -1166,8 +1187,9 @@ for (const [file, fixes] of fixesByPage) {
     }
     lines[fix.rowLine - 1] = text.slice(0, at) + fix.to + ':' + text.slice(at + needle.length);
     pinRelocated.push(fix);
+    applied += 1;
   }
-  writeFileSync(file, lines.join('\n'));
+  if (applied) writeFileSync(file, lines.join('\n'));
 }
 
 // ---------------------------------------------------------------------- report

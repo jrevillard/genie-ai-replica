@@ -688,8 +688,10 @@ function createCrawlConversionService(deps) {
    * @param {string} repoId
    * @param {{file_id: string, url: string|null, crawl_job_id: string|null,
    *   fields: object, file_hash: string|null}} p
-   * @returns {{file_name: string|null, size_bytes: number|null}|null} the
-   *   size authority, or null when the provenance row failed (fail-soft)
+   * @returns {{file_name: string|null, size_bytes: number|null}} the size
+   *   authority — the metadata fetch already succeeded, so the cap/mode-A
+   *   guards stay armed even when the provenance row failed (fail-soft).
+   *   Throws only through the FATAL source_documents[] vocabulary.
    */
   async function stampSourceDocument(repoId, { file_id, url, crawl_job_id, fields, file_hash }) {
     // The editor panel's provenance row is FAIL-SOFT (W-A364 review F1): a

@@ -806,6 +806,10 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // read failure stamps okf_restricted:false — for a RESTRICTED repository
     // that is a security-relevant drift, and it must be visible WITH the
     // repair (the Access panel's re-toggle re-propagates from the live doc).
+    // The ONE metadata fetch (startConversion) and the ONE download —
+    // queued in the order the start consumes them. (The dead second pair a
+    // draft of this test queued misled a reader into thinking the start
+    // fetches meta twice — W-A364 fix-review nit 2.)
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
       data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
@@ -826,15 +830,6 @@ describe('the crawl import enters the duplicate-content source model (issue #179
       if (docReads++ === 0) throw new Error('db down for the restriction read');
       return origDoc(...a);
     };
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
-    });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
     try {
       await startJob();
       await waitForTerminal();

@@ -82,8 +82,8 @@ module.exports = (gate) => ({
     boundaryPattern.lastIndex = heading.index + 1;
     const boundary = firstOutsideFence(boundaryPattern, text);
     // The boundary match sits ON the boundary line's first character;
-    // stepping back over its newline excludes the boundary heading
-    // itself while keeping the section's own trailing newline.
+    // slicing to boundary.index - 1 ends the slice just before that
+    // line's preceding newline.
     return boundary ? text.slice(heading.index, boundary.index - 1) : text.slice(heading.index);
   },
 

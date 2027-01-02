@@ -19,15 +19,9 @@ const fs = require('fs');
 const path = require('path');
 
 const { validateConfig, validateQuickHelpButtons } = require('../config-loader');
-const { CONFIG_SOURCES, mobileConfigSource, shippedConfigFiles, webConfigSource } = require('./helpers/configSources');
-
-const SOURCES = CONFIG_SOURCES;
+const { CONFIG_SOURCES, MOBILE_CONFIG_DIR, WEB_CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-
-// The shipped variant names of one platform source, in stable order —
-// the listing rule written once (glob, sort), read by every test below.
-const shippedFiles = (source) => shippedConfigFiles(source.dir);
 
 // The quickHelp buttons of one served document — the walk both placement
 // tests share.
@@ -37,11 +31,6 @@ const buttonsOf = (cfg) => cfg?.features?.chat?.quickHelp?.buttons || [];
 // schema tests share.
 const buttonsItemsOf = (cfg) =>
   cfg?.properties?.features?.properties?.chat?.properties?.quickHelp?.properties?.buttons?.items;
-
-// The WEB source, by LABEL: a source inserted at 0 or a reorder must
-// not silently walk the wrong platform's files. Truthiness asserted at
-// the call site.
-const webSource = () => webConfigSource();
 
 const assertFileHonoursContract = (dir, name) => {
   try {
@@ -58,16 +47,16 @@ describe('Quick Help button contract across every shipped configuration', () => 
   it('walks both platform sources', () => {
     // The twin check is the point: a source that contributes no files
     // makes the whole test vacuous, and a vacuous pass reads as OK.
-    for (const source of SOURCES) {
+    for (const source of CONFIG_SOURCES) {
       const files = fs.existsSync(source.dir) ? shippedConfigFiles(source.dir) : [];
       expect(files.length).toBeGreaterThanOrEqual(1);
     }
   });
 
-  it.each(SOURCES.map((source) => [source.label, source]))(
+  it.each(CONFIG_SOURCES.map((source) => [source.label, source]))(
     '%s: every button carries a unique non-blank string id',
     (_label, source) => {
-      for (const name of shippedFiles(source)) {
+      for (const name of shippedConfigFiles(source.dir)) {
         assertFileHonoursContract(source.dir, name);
       }
     }
@@ -84,7 +73,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
   // is optional; absence is the tile default) asserts nothing here.
   const PLACEMENT_VALUES = ['tile', 'composer'];
 
-  it.each(SOURCES.map((source) => [source.label, source]))(
+  it.each(CONFIG_SOURCES.map((source) => [source.label, source]))(
     '%s: every declared placement is a declared vocabulary value',
     (_label, source) => {
       // One assertion for the whole source: the failure names every
@@ -92,7 +81,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
       // a tile on the web and vanishes from the mobile grid, with no
       // error anywhere — the readers compare strictly.
       const offenders = [];
-      for (const name of shippedFiles(source)) {
+      for (const name of shippedConfigFiles(source.dir)) {
         for (const button of buttonsOf(readJson(path.join(source.dir, name)))) {
           if (button.placement === undefined) continue;
           if (!PLACEMENT_VALUES.includes(button.placement)) {
@@ -115,14 +104,9 @@ describe('Quick Help button contract across every shipped configuration', () => 
   // schema-gated at boot by the loader, and a structural pin over both
   // sources would duplicate that verdict on the web.
   it('mobile: every declared action carries both prompts', () => {
-    // By LABEL, not by index: a source inserted at 0 or a reorder must
-    // not silently walk the wrong platform's files.
-    const source = mobileConfigSource();
-    expect(source).toBeTruthy();
-
     const offenders = [];
-    for (const name of shippedFiles(source)) {
-      for (const button of buttonsOf(readJson(path.join(source.dir, name)))) {
+    for (const name of shippedConfigFiles(MOBILE_CONFIG_DIR)) {
+      for (const button of buttonsOf(readJson(path.join(MOBILE_CONFIG_DIR, name)))) {
         if (!button.action) continue;
         if (button.action.visibleText === undefined || button.action.hiddenPrompt === undefined) {
           offenders.push(`${name}:${button.id} = ${JSON.stringify(Object.keys(button.action))}`);
@@ -140,11 +124,6 @@ describe('Quick Help button contract across every shipped configuration', () => 
   // placement on just-chat: a composer-placed entry has no mobile grid
   // surface, so the mobile Just Chat entry stays a tile.)
   it('web: the just-chat entry is the composer, and the schema declares the placement enum', () => {
-    // By LABEL, not by index: a source inserted at 0 or a reorder must
-    // not silently walk the wrong platform's files.
-    const source = webSource();
-    expect(source).toBeTruthy();
-
     // One assertion per clause across the whole source, with the
     // offending file named in the collected values: the web composer is
     // the just-chat entry, and a config carrying a placement field
@@ -155,8 +134,8 @@ describe('Quick Help button contract across every shipped configuration', () => 
     const missingSchema = [];
     const schemaWithoutEnum = [];
 
-    for (const name of shippedFiles(source)) {
-      const cfg = readJson(path.join(source.dir, name));
+    for (const name of shippedConfigFiles(WEB_CONFIG_DIR)) {
+      const cfg = readJson(path.join(WEB_CONFIG_DIR, name));
       const justChat = buttonsOf(cfg).find((b) => b.id === 'just-chat');
       if (!justChat) {
         missingEntry.push(name);
@@ -202,10 +181,8 @@ describe('Quick Help button contract across every shipped configuration', () => 
   // compiles one), so a structural pin over both sources would
   // duplicate this verdict on the web and guard nothing on the mobile.
   it('web: a title-less button still validates — the runtime gate owns the failure', () => {
-    const source = webSource();
-    expect(source).toBeTruthy();
-    for (const name of shippedFiles(source)) {
-      const cfg = readJson(path.join(source.dir, name));
+    for (const name of shippedConfigFiles(WEB_CONFIG_DIR)) {
+      const cfg = readJson(path.join(WEB_CONFIG_DIR, name));
       const buttons = buttonsOf(cfg);
       expect(buttons.length).toBeGreaterThanOrEqual(1);
       for (const button of buttons) delete button.title;

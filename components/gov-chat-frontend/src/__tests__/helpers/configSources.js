@@ -34,9 +34,10 @@ const MOBILE_CONFIG_DIR = path.join(
 // The shipped variant names: the base document plus every flavour file.
 const SHIPPED_CONFIG_PATTERN = /^genie-ai-config.*\.json$/;
 
-// One row per platform source. Look a source up by LABEL (webConfigSource):
-// a row inserted at 0 or a reorder must not silently walk the wrong
-// platform's files.
+// One row per platform source, for the suites that walk BOTH platforms
+// (the it.each tables). A suite that walks ONE platform names its
+// directory constant directly — a constant cannot be mis-picked by a
+// row insert or a reorder.
 const CONFIG_SOURCES = [
   { label: 'web (public/config)', dir: WEB_CONFIG_DIR },
   { label: 'mobile (assets/config)', dir: MOBILE_CONFIG_DIR }
@@ -49,14 +50,9 @@ const shippedConfigFiles = (dir) =>
     .filter((name) => SHIPPED_CONFIG_PATTERN.test(name))
     .sort();
 
-const webConfigSource = () => CONFIG_SOURCES.find((source) => source.label.startsWith('web'));
-
-const mobileConfigSource = () => CONFIG_SOURCES.find((source) => source.label.startsWith('mobile'));
-
 module.exports = {
   WEB_CONFIG_DIR,
+  MOBILE_CONFIG_DIR,
   CONFIG_SOURCES,
-  shippedConfigFiles,
-  webConfigSource,
-  mobileConfigSource
+  shippedConfigFiles
 };

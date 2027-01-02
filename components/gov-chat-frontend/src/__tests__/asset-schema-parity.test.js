@@ -16,9 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const Ajv = require('ajv');
 
-const { WEB_CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
-
-const CONFIG_DIR = WEB_CONFIG_DIR;
+const { WEB_CONFIG_DIR: CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
 
 const files = shippedConfigFiles(CONFIG_DIR);
 

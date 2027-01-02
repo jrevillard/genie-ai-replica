@@ -24,9 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const Ajv = require('ajv');
 
-const { WEB_CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
-
-const CONFIG_DIR = WEB_CONFIG_DIR;
+const { WEB_CONFIG_DIR: CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
 
 const files = shippedConfigFiles(CONFIG_DIR);
 
@@ -44,12 +42,13 @@ describe('runtime config self-validation', () => {
 
     // The document must DECLARE a schema before its self-agreement can be
     // asserted: Ajv compiles a data-only document into a trivially-true
-    // schema, so a stripped `$schema`/`properties` block would pass the
-    // walk below vacuously — the gate gone silent, not gone green. A
-    // schema-less config is legal to the LOADER (a legacy config, not a
-    // violation), but not to the files that ship: they are the reference
-    // documents the flavour copies derive from.
-    expect(doc.properties).toBeTruthy();
+    // schema, so a stripped or emptied `properties` block would pass the
+    // walk below vacuously — the gate gone silent, not gone green (truth
+    // on `properties: {}`). The section named is the one every shipped
+    // file carries; a schema-less config is legal to the LOADER (a legacy
+    // config, not a violation), but not to the files that ship: they are
+    // the reference documents the flavour copies derive from.
+    expect(doc.properties.app).toBeTruthy();
 
     let validate;
     expect(() => {

@@ -142,6 +142,69 @@ describe('doc-claims fencedBlock (#3419: the open fence must be an opening fence
   });
 });
 
+describe('doc-claims tilde fences (#3423)', () => {
+  // ~~~ fences (CommonMark's other fence form) were invisible to the
+  // parity count and to fencedBlock's fence-line list: a heading line
+  // inside a tilde-fenced sample re-opened the #3418 truncation
+  // pathology, and fencedBlock false-threw on a tilde-fenced sketch.
+  const tildeSummary = [
+    '## Summary',
+    '',
+    '| **Total** | **7** |',
+    '',
+    '~~~bash',
+    '## update counts',
+    '~~~',
+    '',
+    'Still summary prose after the fenced block.',
+    '',
+    '## Next section',
+    '',
+    'Unrelated content.'
+  ].join('\n');
+
+  it('does not truncate the section at a same-level heading line inside a tilde-fenced block', () => {
+    const summary = section(tildeSummary, '## Summary', DOC);
+    expect(summary).toContain('| **Total** | **7** |');
+    expect(summary).toContain('## update counts');
+    expect(summary).toContain('Still summary prose after the fenced block.');
+    expect(summary).not.toContain('## Next section');
+    expect(summary).not.toContain('Unrelated content.');
+  });
+
+  it('returns the marker’s own block when the sketch is tilde-fenced', () => {
+    const text = ['~~~', '├── Button.vue', '~~~', '', 'more prose'].join('\n');
+    const block = fencedBlock(text, text.indexOf('Button.vue'), DOC);
+    expect(block).toContain('├── Button.vue');
+    expect(block).not.toContain('more prose');
+  });
+
+  it('finds the marker’s own block when the document mixes backtick and tilde fences', () => {
+    const text = ['```', 'first sketch', '```', '', '~~~', 'second sketch', '~~~'].join('\n');
+    const block = fencedBlock(text, text.indexOf('second sketch'), DOC);
+    expect(block).toContain('second sketch');
+    expect(block).not.toContain('first sketch');
+  });
+
+  it('does not treat an inline ~~~ in prose as a fence delimiter', () => {
+    // The tilde recognition stays LINE-ANCHORED like the backtick one: a
+    // ~~~ inside a prose line is not a fence delimiter and must not flip
+    // the parity count or bound the window.
+    const text = ['prose mentioning ~~~ inline tildes', '', '~~~', '├── Button.vue', '~~~'].join('\n');
+    const block = fencedBlock(text, text.indexOf('Button.vue'), DOC);
+    expect(block).toContain('├── Button.vue');
+  });
+
+  it('does not treat a mixed-character run as a fence delimiter', () => {
+    // The leading backtick keeps the run shorter than three of one
+    // character type: neither alternation half matches (see the
+    // fence-model note in validators/doc-claims.js).
+    const text = ['`~~~ opens an inline span', '', '~~~', '├── Button.vue', '~~~'].join('\n');
+    const block = fencedBlock(text, text.indexOf('Button.vue'), DOC);
+    expect(block).toContain('├── Button.vue');
+  });
+});
+
 describe('doc-claims section (#3420: non-heading marker throws the named error)', () => {
   // A marker without leading #s still MATCHES a prose line here: the old
   // code found the heading, then crashed on the level regex with an

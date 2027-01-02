@@ -1120,17 +1120,28 @@ unhealthy); active checks are configured but disabled by default.
 
 ### Backend error handling
 
-**Global error handler** (inline in `components/gov-chat-backend/src/host/main.js:540`):
+**Global error handler** (inline in `components/gov-chat-backend/src/host/main.js:540-577`; the logging payload is trimmed here):
 
 ```javascript
 app.use((err, req, res, _next) => {
-  logger.error('Unhandled error', { error: err.message, stack: err.stack });
-  res.status(err.status || 500).json({
-    error: {
-      code: err.code || 'INTERNAL_SERVER_ERROR',
-      message: err.message || 'Internal server error',
-      details: process.env.NODE_ENV === 'development' ? err.stack : undefined
+  logger.error(`Error processing ${req.method} ${req.url}:`, {
+    error: err.message, stack: err.stack, method: req.method, url: req.url, ip: req.ip /* … */
+  });
+  // Typed errors (AppError subclasses) carry their own status code; an
+  // explicit `body` object (e.g. VlUnavailableError) forwards verbatim;
+  // a 4xx message is the typed client contract; a 5xx-carrying fault is
+  // masked to the fixed sentence (#2964).
+  if (err.statusCode) {
+    if (err.body && typeof err.body === 'object') {
+      return res.status(err.statusCode).json(err.body);
     }
+    if (err.statusCode < 500) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+  }
+  res.status(err.statusCode || 500).json({
+    message: INTERNAL_ERROR_MESSAGE,
+    error: process.env.NODE_ENV === 'development' ? err.message : undefined
   });
 });
 ```

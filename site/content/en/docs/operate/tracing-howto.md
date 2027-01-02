@@ -68,20 +68,20 @@ yields no results (see [Reading a trace](#reading-a-trace) below).
 
 ### Backend (Node.js)
 
-The backend initializes the OpenTelemetry `NodeSDK` in
-`components/gov-chat-backend/src/host/tracing.js` (which exports
-`{ sdk, getTracer, SERVICE_NAME }`, with Express route and HTTP spans created
-automatically by `@opentelemetry/auto-instrumentations-node`). ArangoDB queries
-are traced via `traceQuery` in
-`components/gov-chat-backend/src/host/observability/db-tracing.js`. Do not
-create ad-hoc spans by hand via the global tracer in application code — for
-background tasks, timers, and shutdown work whose logs must inherit the active
-span, use `withBackgroundSpan` / `runInBackgroundSpan` from
-`components/shared/lib/tracing-background.js` (imported as
-`shared-lib/tracing-background` in shipped code). The Node.js `withSpan(name, fn)`
-helper lives in `components/shared/lib/tracing.js` (imported as a deep import
-`shared-lib/tracing` by Node.js services such as `components/okf-server/`, not
-exported by the backend host `tracing.js`).
+The backend initializes `NodeSDK` with `@opentelemetry/auto-instrumentations-node`
+and `PIIRedactionProcessor` (`components/shared/lib/pii-span-processor.js`) in
+`components/gov-chat-backend/src/host/tracing.js` (exports
+`{ sdk, getTracer, SERVICE_NAME }`), creating Express route and HTTP spans
+automatically. ArangoDB queries are traced via `traceQuery` in
+`components/gov-chat-backend/src/host/observability/db-tracing.js`. Never create
+spans via the global tracer directly — for background tasks, timers, and
+shutdown work whose logs must inherit the active span, use
+`withBackgroundSpan` / `runInBackgroundSpan` from
+`components/shared/lib/tracing-background.js` (deep import
+`shared-lib/tracing-background`, outside the `shared-lib` barrel). The Node.js
+`withSpan(name, fn)` helper lives in `components/shared/lib/tracing.js` (deep
+import `shared-lib/tracing`, used by services such as `components/okf-server/`,
+not exported by the backend host `tracing.js`).
 Backend metrics are emitted by `components/shared/lib/metrics-middleware.js`:
 
 | Instrument | Type | Attributes |

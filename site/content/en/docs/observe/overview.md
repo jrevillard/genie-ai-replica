@@ -36,13 +36,10 @@ filtering and attribute conventions stay consistent across the codebase):
   `components/document-repository/src/tracing.js`), `PIIRedactionProcessor`
   (`components/shared/lib/pii-span-processor.js`), and
   `withBackgroundSpan` / `runInBackgroundSpan`
-  (`components/shared/lib/tracing-background.js`, imported as
-  `shared-lib/tracing-background` in shipped code) for background tasks and
-  timers. Never create ad-hoc spans by hand via the global tracer directly in
-  application code.
-- **Node.js (`okf-server`)** — `withSpan(name, fn)` via deep import from
-  `components/shared/lib/tracing.js` (`shared-lib/tracing` in shipped code;
-  outside the `shared-lib` barrel) alongside OTel auto-instrumentation.
+  (`components/shared/lib/tracing-background.js`) for background tasks and
+  timers. Never create spans via the global tracer directly.
+- **Node.js (`okf-server`)** — `withSpan(name, fn)` from
+  `components/shared/lib/tracing.js` alongside OTel auto-instrumentation.
 - **Python (OPEA services)** — FastAPI auto-instrumentation is enabled globally
   in `setup_tracing()` (no per-endpoint decorator), and
   `with with_span(name, attributes={…}) as span:` is used for inner RAG-stage spans.

@@ -543,30 +543,32 @@ components/agent-service/
 ├── pipelines/                    # Pipeline orchestration modules
 ├── preparation/                  # Query/context preparation modules
 ├── tests/                        # Unit, architecture, and integration tests (pytest)
-├── app.py                        # FastAPI application and admission/slot pool
+├── app.py                        # FastAPI app and admission slot pool
 ├── assembly.py                   # Lazy per-process dependency assembly
 ├── auth.py                       # Ingress Bearer token validation
 ├── pipeline_registry.py          # Registered pipeline definitions
 ├── repo_layout.py                # Repository layout helpers
 ├── skills_catalog.py             # Agent skills catalog
 ├── tool_catalog.py               # Agent tool catalog
-├── tracing.py                    # OpenTelemetry tracing, PII redaction, with_span/background_span
-├── Dockerfile                    # Container image (exposes 8010)
+├── tracing.py                    # OpenTelemetry tracing and PII redaction
+├── CLAUDE.md                     # Layer map and import-boundary rules
+├── Dockerfile                    # Container image
 ├── pyproject.toml                # Python dependencies and Ruff/pytest configuration
 ├── requirements*.txt             # Pinned requirement sets
 └── uv.lock                       # Locked Python environment
 ```
 
 **Entry Points & Integration:**
-- **`app.py`**: FastAPI entry point (`POST /v1/runs`, `/ready`), validates forwarded Bearer tokens via `auth.py`
-- **Downstream:** Calls `components/retrieval-service/` (via `capabilities/adapters/retrieval_service/`, which owns TEI embedding/reranking and corpus reads), vLLM, ArangoDB, `components/document-repository/`, `components/okf-server/`, MCP, and optional SearXNG through injected adapters
+- **`app.py`** (port `8010`): serves `POST /v1/runs` (SEAM SSE stream) and `/ready`, validating forwarded Bearer tokens via `auth.py`
+- **Architecture guide:** `components/agent-service/CLAUDE.md` (layer map and import-boundary gate `components/agent-service/tests/test_architecture.py`)
+- **Downstream:** calls `components/retrieval-service/` (via `capabilities/adapters/retrieval_service/`, which owns TEI embedding/reranking and corpus reads), vLLM, ArangoDB, `components/document-repository/`, `components/okf-server/`, MCP, and optional SearXNG through injected adapters
 
 ### Retrieval Service (`components/retrieval-service/`)
 **Purpose:** Internal-only search and reranking microservice (embed → ArangoDB vector/graph search → rerank) paired with `agent-service`  
 **Tech Stack:** Python 3.11+, FastAPI, uvicorn, OpenTelemetry
 
-- **Key paths:** `app.py` (exposes port `7010`, `/v1/retrieve`, `/ready`), `assembly.py`, `tracing.py`, `retrieval_service/core/`, `retrieval_service/adapters/`, `tests/`
-- **Integration:** Called by `components/agent-service/`; queries ArangoDB and TEI embedding/reranker endpoints
+- **Key paths:** `app.py` (port `7010`, `/v1/retrieve`, `/ready`), `assembly.py`, `tracing.py`, `retrieval_service/core/`, `retrieval_service/adapters/`, `tests/`
+- **Integration:** called by `components/agent-service/`; queries ArangoDB and TEI embedding/reranker endpoints
 
 ### OKF Server (`components/okf-server/`)
 **Purpose:** Governed Open Knowledge Format (OKF) serving, curation, import/conversion, PII gating, and evaluation-suite layer  
@@ -575,30 +577,32 @@ components/agent-service/
 ```
 components/okf-server/
 ├── src/
+│   ├── CLAUDE.md                 # Layer rules and architecture guide
 │   ├── domain/                   # Pure domain services (access, repository, ingest, frontmatter,
 │   │                             #   graph-lifecycle, pii, ragas, topic-link, crawl-conversion, etc.)
 │   ├── ports/                    # Capability contracts
 │   ├── adapters/                 # Tool adapters (arangodb, crawl, doc-repo, frontmatter, pii, etc.)
-│   └── host/                     # Composition root, Express HTTP routers/controllers, jobs, workers
-│       ├── main.js               # Process entry point (requires shared-lib/tracing and metrics first)
+│   └── host/                     # Composition root and driving adapters
+│       ├── main.js               # Process entry point
 │       ├── composition.js        # Dependency wiring across domain services and adapters
 │       ├── config.js             # Environment configuration
 │       ├── db/                   # ArangoDB connection/collection bootstrap
-│       ├── http/                 # /api/okf/* and internal health/API routers
+│       ├── http/                 # HTTP routers, controllers, and middleware
 │       ├── jobs/                 # Detached Studio job registry (job-registry.js)
 │       └── workers/              # Ingestion drain worker (ingestWorker.js)
 ├── services/                     # Cross-cutting services (e.g., authz-resolver-service.js)
 ├── scripts/                      # Utility scripts
 ├── __tests__/                    # Unit and contract tests (Jest)
 ├── eslint.config.js              # ESLint flat configuration
-├── Dockerfile                    # Container image (exposes 3002)
+├── Dockerfile                    # Container image
 └── package.json                  # Dependencies and scripts (main: src/host/main.js)
 ```
 
 **Entry Points & Integration:**
-- **`src/host/main.js`**: Express server listening on port `3002` (initializes `components/shared/lib/tracing.js` and `metrics.js` first)
-- **Frontend / Gateway:** Serves `/api/okf/*` through Kong; consumed by the OKF Studio UI (`components/gov-chat-frontend/src/components/okf/`) and BFF
-- **Downstream:** Coordinates with Keycloak (`okf:*` scopes), ArangoDB, `components/document-repository/`, `components/pii-service/`, and Dataprep (`genie-ai-overlay/dataprep/`)
+- **`src/host/main.js`** (port `3002`): initializes `components/shared/lib/tracing.js` and `metrics.js` first, then mounts `/api/okf/*` and internal health/API routers
+- **Architecture guide:** `components/okf-server/src/CLAUDE.md`
+- **Frontend / Gateway:** serves `/api/okf/*` through Kong; consumed by the OKF Studio UI (`components/gov-chat-frontend/src/components/okf/`) and BFF
+- **Downstream:** coordinates with Keycloak (`okf:*` scopes), ArangoDB, `components/document-repository/`, `components/pii-service/`, and Dataprep (`genie-ai-overlay/dataprep/`)
 
 *(Other supporting directories under `components/` include `components/pii-service/`, `components/ragas-service/`, `components/mock-scheduler/`, and `components/shared/lib/`.)*
 
@@ -619,7 +623,7 @@ flowchart TB
         Mobile["Mobile App<br/>genie_ai_mobile/ (native)"]
     end
 
-    subgraph API["API layer (components/)"]
+    subgraph API["API & Gateway layer"]
         Kong["Kong<br/>(CORS, rate limit, OIDC plugin)"]
         BE["Backend API<br/>gov-chat-backend/<br/>Port: 3000"]
         DocRepo["Document Repository<br/>document-repository/<br/>Port: 3001<br/>/api/files/*"]

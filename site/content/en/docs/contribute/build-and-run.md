@@ -793,20 +793,17 @@ OVERRIDES.yaml ↔ source-marker sync in `genie-ai-overlay/`.
 
 ### Backend (Node.js)
 
-The backend initializes `NodeSDK` in
-`components/gov-chat-backend/src/host/tracing.js` (which exports
-`{ sdk, getTracer, SERVICE_NAME }`, with Express route and HTTP spans created
-automatically by `@opentelemetry/auto-instrumentations-node`). For background
-work, timers, and async tasks whose logs must inherit the active span, use
-`withBackgroundSpan` / `runInBackgroundSpan` from
-`components/shared/lib/tracing-background.js` (imported as
-`shared-lib/tracing-background` in shipped code); for ArangoDB queries, use
-`traceQuery` in `components/gov-chat-backend/src/host/observability/db-tracing.js`:
+Express routes are auto-instrumented by `NodeSDK`
+(`components/gov-chat-backend/src/host/tracing.js`), and ArangoDB queries use
+`traceQuery`. Never create spans via the global tracer directly — for
+background work and timers whose logs must inherit the active span, use
+`withBackgroundSpan` / `runInBackgroundSpan`:
 
 ```javascript
-// Deep import — shared-lib/tracing-background sits outside the shared-lib barrel.
-// Adjust relative depth to match the calling file (see components/CLAUDE.md).
-const { withBackgroundSpan } = require('../../../shared-lib/tracing-background');
+// Deep import (outside the shared-lib barrel). Adjust relative depth to match
+// the calling file and pair with package.json moduleNameMapper (see
+// components/gov-chat-backend/src/CLAUDE.md).
+const { withBackgroundSpan } = require('../../shared-lib/tracing-background');
 
 async function runBackgroundSync(jobId) {
   return withBackgroundSpan('service.background_sync', async () => {
@@ -816,11 +813,10 @@ async function runBackgroundSync(jobId) {
 }
 ```
 
-`components/shared/lib/tracing-pii.js` (via `PIIRedactionProcessor` in
-`components/shared/lib/pii-span-processor.js`) automatically filters sensitive
-attributes (passwords, tokens, emails) — do not log raw user PII in span
-attributes. (Node.js services such as `components/okf-server/` also use
-`withSpan(name, fn)` via deep import from `components/shared/lib/tracing.js`.)
+`PIIRedactionProcessor` automatically filters sensitive attributes (passwords,
+tokens, emails) — do not log raw user PII in span attributes. See
+[Distributed tracing](/docs/operate/tracing-howto/) for the full Node.js and
+Python export surface (including `withSpan` in `okf-server`).
 
 ### OPEA (Python)
 

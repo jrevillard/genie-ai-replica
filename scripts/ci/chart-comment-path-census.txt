@@ -1,8 +1,4 @@
-# The pinned pointer census of the shipped tree (scripts/ci/chart-comment-path-check.py).
-# One pointer per line, sorted; the counts live in the script
-# (EXPECTED_POINTER_OCCURRENCES / EXPECTED_POINTER_FILES). Regenerate with a
-# conscious update: the gate fails the run the census moves, and the move is
-# reviewed in the diff that moved it (#3410).
+
 .claude/rules/CVE-REMEDIATION.md
 .claude/rules/DEBUGGING-TRACING.md
 .claude/rules/E2E-TESTING.md
@@ -293,6 +289,7 @@ mobile/genie_ai_mobile/lib/services/auth/auth_interceptor.dart
 mobile/genie_ai_mobile/lib/services/auth/token_storage.dart
 mobile/genie_ai_mobile/lib/src/localization/app_en.arb
 mobile/genie_ai_mobile/patrol_test/CLAUDE.md
+mobile/genie_ai_mobile/test/config/keycloak_config_test.dart
 mobile/genie_ai_mobile/test/services/keycloak/keycloak_service_test.dart
 mobile/genie_ai_mobile/test/services/sse_parser_test.dart
 observability/namespace-obs.yaml

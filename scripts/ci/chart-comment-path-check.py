@@ -43,20 +43,13 @@ Deliberately OUT, each a decision recorded here, never an oversight:
 
   - the CHANGELOG.md - an archive: its paths describe the tree of a past
     release;
-  - the DATED RECORDS (EXEMPTED_PATHS): docs/adr/, docs/baselines/,
-    docs/audits/, docs/superpowers/, docs/specs/, docs/bugs/,
-    docs/.archive/, docs/charts/helm-charts-design.md (the historical
-    design of record - it names its never-written sibling docs ON
-    PURPOSE, "so the gap stays visible instead of hiding behind a
-    dangling link") and docs/security/cve-triage-2026q3.md (a dated
-    triage report whose evidence paths were true when written). A dated
-    record's pointer was true when it was written; repairing it would
-    falsify the record. The LIVE runbooks and reference pages around
-    them stay in scope and their pointers are repaired;
-  - the vendored/generated trees under mobile/ (EXEMPTED_PATHS): the
-    flutter_appauth plugin, the generated openapi_client and the Xcode
-    asset-catalog README - upstream READMEs name THEIR project's paths,
-    not this repo's.
+  - the DATED RECORDS and the vendored/generated mobile trees listed in
+    EXEMPTED_PATHS. A dated record's pointer was true when it was
+    written, and repairing it would falsify the record; an upstream
+    README names its own project's paths, not this repo's. Each row's
+    reason sits beside the row, in the constant's comment. The LIVE
+    runbooks and reference pages around them stay in scope and their
+    pointers are repaired.
 
 A path in a VALUE (a container command, a mounted file) is not a pointer
 to the repo and is not this gate's business: those paths are resolved
@@ -207,18 +200,9 @@ EXEMPTED_PATHS = (
 )
 
 # --- pinned census (the SHIPPED tree) ----------------------------------------
-# The pointer census of the shipped tree: the pointers themselves, not
-# only how many there are. A COUNT cannot see WHICH pointer moved: an
-# extraction that stops reading one comment and starts reading another
-# keeps the count and the narrowing passes unnoticed. The set names the
-# pointer that went and the one that came, so the pin moves consciously.
-# Adding or removing a pointer changes the numbers and fails the run
-# until the pins are updated consciously. The census describes the
-# shipped tree, so it is checked against the shipped tree: a run over
-# another tree (the self-test's fixtures) is judged on the RESOLUTION
-# only, and says so. Two branches that each add a pointer pin the same
-# next number, so the second merge leaves the line one pointer OVER its
-# pin: loud, and the pin moves in the merge commit.
+# Doctrine: the docstring's THE CENSUS IS PINNED section - the pointer SET
+# is pinned, not only the counts; a silent narrowing must fail the run;
+# the pins are judged against the shipped tree only.
 #
 # The SET is pinned in the SIDECAR file next to this script
 # (chart-comment-path-census.txt: one pointer per line, sorted, `#`
@@ -236,7 +220,7 @@ def _load_expected_pointers():
 
 
 EXPECTED_POINTERS = _load_expected_pointers()
-EXPECTED_POINTER_OCCURRENCES = 1209
+EXPECTED_POINTER_OCCURRENCES = 1210
 EXPECTED_POINTER_FILES = 190
 
 # The pointer this gate exists for: the dataprep bools gate, named by
@@ -771,30 +755,33 @@ def _reader_for(relative):
     return PROSE_COMMENT_READERS[suffix]
 
 
+def _under_any(path, trees):
+    """Whether `path` sits under any of the tree prefixes."""
+    return any(path.startswith(tree + "/") for tree in trees)
+
+
 def _scoped_relatives(tracked):
     """The tracked files the gate reads: the SCOPED trees (full prose
     trees), the SCOPED_FILES by exact path, and the agent-facing pairs by
     file name under SCOPED_NAME_TREES - minus the EXEMPTED_PATHS records
-    (#3410), and only where a readable comment form exists."""
+    (#3410). Cheapest test first: the comment-form suffix narrows the
+    universe before any prefix scan, and the exemption scan runs only on
+    the scoped candidates it could ever hit."""
     return sorted(
         path
         for path in tracked
-        if path not in EXEMPTED_PATHS
-        and not any(
-            path.startswith(exempt + "/") for exempt in EXEMPTED_PATHS
-        )
+        if os.path.splitext(path)[1] in COMMENT_READERS
         and (
-            any(path.startswith(tree + "/") for tree in SCOPED_TREES)
-            or path in SCOPED_FILES
+            path in SCOPED_FILES
+            or _under_any(path, SCOPED_TREES)
             or (
-                any(
-                    path.startswith(tree + "/")
-                    for tree in SCOPED_NAME_TREES
-                )
-                and Path(path).name in SCOPED_FILENAMES
+                _under_any(path, SCOPED_NAME_TREES)
+                and path.rpartition("/")[2] in SCOPED_FILENAMES
             )
         )
-        and Path(path).suffix in COMMENT_READERS
+        and not (
+            path in EXEMPTED_PATHS or _under_any(path, EXEMPTED_PATHS)
+        )
     )
 
 

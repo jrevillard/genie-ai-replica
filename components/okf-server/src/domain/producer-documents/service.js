@@ -980,8 +980,15 @@ function createProducerDocumentsService(deps) {
         } catch (err) {
           // The internal reason stays in the log — the client gets a fixed
           // sentence naming the document, not the upstream error text (the
-          // shared refusal builder, #3399).
-          refuseUnverifiableSource({ repoId: repo_id, fileId: file_id, noun: 'Source document', logger, cause: err });
+          // shared refusal builder, #3399). The helper always throws; the
+          // throw here is the backstop.
+          throw refuseUnverifiableSource({
+            repoId: repo_id,
+            fileId: file_id,
+            noun: 'Source document',
+            logger,
+            cause: err
+          });
         }
         const stamped = meta && meta.okf_repo_id;
         if (stamped && stamped !== repo_id) {
@@ -1033,8 +1040,7 @@ function createProducerDocumentsService(deps) {
         extra: {
           files_done: 0,
           files_total: file_ids.length,
-          per_file: [],
-          started_at: queued.started_at
+          per_file: []
         },
         release: () => {
           claims.releaseContent(repo_id, claimed);

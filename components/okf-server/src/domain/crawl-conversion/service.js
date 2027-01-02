@@ -547,13 +547,17 @@ function createCrawlConversionService(deps) {
    * concurrent start's own record write land first and be clobbered.
    * RETHROWS the refusal.
    * @param {{repoId: string, previous: object|null, err: Error,
-   *   startedAt: string, extra: object, release?: Function}} p — `extra`
-   *   carries the writer's path-specific failed-record fields.
+   *   startedAt: string, extra: object, release: Function}} p — `extra`
+   *   carries the writer's path-specific failed-record fields (without
+   *   `started_at`, which rides the CAS token); `release` settles the
+   *   writer's claims + reservation.
    * @returns {Promise<void>} never — always rethrows `err`
    */
   async function refuseConversionStart({ repoId, previous, err, startedAt, extra, release }) {
     const restore = previous && isTerminal(previous);
-    const close = restore ? previous : failedConversionRecord(err, extra);
+    // `started_at` rides the failed record from the SAME value as the CAS
+    // token — one spelling, never an inconsistent pair.
+    const close = restore ? previous : failedConversionRecord(err, { ...extra, started_at: startedAt });
     const closed = await closeConversionDurably(repoId, startedAt, close, { replace: restore });
     if (!closed.written) {
       if (closed.armed) {
@@ -567,7 +571,7 @@ function createCrawlConversionService(deps) {
         logger.warn("Conversion record is not this run's — left untouched", { repo_id: repoId });
       }
     }
-    if (release) release();
+    release();
     throw err;
   }
 
@@ -1254,7 +1258,9 @@ function createCrawlConversionService(deps) {
       try {
         meta = await docRepo.fetchDocMeta(file_id);
       } catch (err) {
-        refuseUnverifiableSource({ repoId: repo_id, fileId: file_id, noun: 'Crawl source', logger, cause: err });
+        // The helper always throws; the throw here is the backstop that keeps
+        // this catch from falling through if the helper's shape ever moves.
+        throw refuseUnverifiableSource({ repoId: repo_id, fileId: file_id, noun: 'Crawl source', logger, cause: err });
       }
       // One SHARED coercion for both consumers (#1743): the stamp's fields
       // AND the size must agree with the importer's. Deriving the size from
@@ -1321,8 +1327,7 @@ function createCrawlConversionService(deps) {
           file_id,
           url: url || null,
           split_mode,
-          classification: classification || null,
-          started_at: queued.started_at
+          classification: classification || null
         },
         release: () => {
           claims.releaseContent(repo_id, claimed);

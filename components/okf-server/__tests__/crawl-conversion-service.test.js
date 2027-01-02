@@ -43,7 +43,7 @@ jest.mock('../src/domain/ingest/service', () => {
 const { Readable } = require('stream');
 const conv = require('../src/host/composition').crawlConversionService;
 // the #1744 per-process claim registry itself (composition getter, #3400)
-const claimsRegistry = require('../src/host/composition').contentClaims;
+const claims = require('../src/host/composition').contentClaims;
 const dbService = require('../shared-lib/db-connection-service');
 const { authedAxios } = require('../src/host/composition').serviceToken;
 const ingestService = require('../src/host/composition').ingestService;
@@ -705,7 +705,6 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // gate's check-then-act window (the documents path claims; so must the
     // crawl). Here the OTHER repository's import holds the hash claim while
     // the crawl starts.
-    const claims = claimsRegistry;
     claims.resetContentClaims();
     try {
       claims.claimContent('r-other', 'hash', ['HASH-C1']);
@@ -732,7 +731,6 @@ describe('the crawl import enters the duplicate-content source model (issue #179
   });
 
   test('the crawl releases its content claims once the source record is durable', async () => {
-    const claims = claimsRegistry;
     claims.resetContentClaims();
     try {
       authedAxios.get.mockResolvedValueOnce({

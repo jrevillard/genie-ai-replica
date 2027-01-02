@@ -87,7 +87,7 @@ genie-ai/
 components/gov-chat-frontend/
 ├── public/                     # Static assets served directly
 │   ├── config/                 # Runtime branding, theme-variables.css, quickhelp/
-│   ├── icons/                  # SVG icons (downloads, etc.)
+│   ├── icons/                  # UI icons (SVG, profile1-8.png, downloads/)
 │   └── runtime/                # Runtime config mount point
 ├── scripts/                    # Build and utility scripts (validate-config-schema.js)
 ├── src/                        # Main application source
@@ -175,7 +175,7 @@ components/gov-chat-frontend/
 
 ### Key Integration Points
 
-- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `components/gov-chat-frontend/src/adapters/http/axios-instance.js` and `components/gov-chat-frontend/src/adapters/http/base-url.js`)
+- **Backend API:** Requests target `window.APP_CONFIG.apiUrl` (default `/api`) via `components/gov-chat-frontend/src/adapters/http/` (`api-client.js`, `base-url.js`, `axios-instance.js`); gateway `/api/*` routing is configured in `api-gateway-solution/` and the Helm charts
 - **Keycloak:** OIDC authentication flow (`src/services/keycloakAuthService.js`)
 - **i18n:** Translations synced with backend ArangoDB collections
 - **ArangoDB:** Direct vector search for service categories (via backend proxy)
@@ -292,7 +292,7 @@ components/document-repository/
 
 ### Entry Points
 
-- **`src/server.js`**: Process entry point — validates required env vars, tunes HTTP server sockets, starts `crawlWorkerSupervisor`, binds the HTTP listener, and handles graceful shutdown
+- **`src/server.js`**: Process entry point — validates required env vars, tunes HTTP server sockets, binds the HTTP listener and starts `crawlWorkerSupervisor`, and handles graceful shutdown
 - **`src/app.js`**: Express application setup — loads `src/tracing.js` first, configures Helmet/CORS/compression/Swagger UI, mounts `/api/files` and `/api/labels`, exposes `/health`
 - **`src/config/appConfig.js`**: Centralized environment configuration (ArangoDB, Dataprep, ClamAV, Keycloak, upload limits)
 

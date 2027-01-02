@@ -24,13 +24,6 @@
  * no previous record. Throws on a real fault. */
 // patchConversionReturningOld(repoId, patch, now)
 
-/** The compare-and-set close: the record is written ONLY while it still
- * carries 'queued' with THIS run's started_at. `restore=false` MERGES the
- * patch, `restore=true` replaces the conversion object (mergeObjects).
- * True when the record was written, false when another writer owns it.
- * Throws on a real fault. */
-// closeConversionIfOwned(repoId, startedAt, patch, restore, now)
-
 /** The plain progress patch (the MERGE-write of the shared conversion
  * slot). Throws on a real fault. */
 // patchConversion(repoId, patch, now)
@@ -58,7 +51,6 @@
 const PORT_MEMBERS = [
   'probeConnection',
   'patchConversionReturningOld',
-  'closeConversionIfOwned',
   'patchConversion',
   'fetchRepoDoc',
   'repoDocExists',

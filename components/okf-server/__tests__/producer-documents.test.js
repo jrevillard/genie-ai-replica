@@ -1543,6 +1543,22 @@ describe('producer-service — startDocumentsConversion + run', () => {
     });
   });
 
+  it('#1814 — each durable entry stamps WHICH import brought the file (imported_at)', async () => {
+    // The SOURCES-BUSY gate's input grew with #1793's retention: every
+    // import's sources are listed, so the refusal must be able to say which
+    // import a blocking file came from. The stamp is per entry — a
+    // re-imported file's marker refreshes with the import that replaced it.
+    await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
+    mockDocs({ f1: 'alpha.md' });
+    await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' });
+    await producer.live.get(RID);
+    const repo = await mockDb.collection('okf_repositories').document(RID);
+    expect(repo.source_documents).toHaveLength(1);
+    const stamp = repo.source_documents[0].imported_at;
+    expect(typeof stamp).toBe('string');
+    expect(Number.isNaN(Date.parse(stamp))).toBe(false);
+  });
+
   it('fails the start when the durable source_documents record cannot be written', async () => {
     // The source_documents list IS what the DUPLICATE_CONTENT gate reads: if
     // it cannot be written, the repository does not own its sources as far as
@@ -1895,6 +1911,41 @@ describe('lifecycle sourcesBusyBlocker (Story 7.7 gate)', () => {
       repo([{ kind: 'document', file_id: 'f2', file_name: 'x.pdf' }])
     );
     expect(failClosed.code).toBe('SOURCES_NOT_RETRACTED');
+  });
+
+  // #1814 — the gate's CONTRACT, stated: it answers "do the sources THIS
+  // repository still own still serve?" — the retained durable list (the
+  // #1793 retention) spans every import, so a blocking file from an EARLIER
+  // import is the gate working, and the refusal says which import the file
+  // came from (the durable entry's imported_at stamp). An entry without the
+  // marker (a pre-marker retention) stays bare — the date is additive.
+  it('#1814 — the refusal names the import a blocking file came from', async () => {
+    authedAxios.get.mockResolvedValueOnce({
+      data: { file: { file_name: 'old.pdf', dataprep: { status: 'Ingested' } } }
+    });
+    const blocker = await lifecycle.sourcesBusyBlocker(
+      repo([
+        {
+          kind: 'document',
+          file_id: 'f1',
+          file_name: 'old.pdf',
+          imported_at: '2026-11-01T10:00:00.000Z'
+        }
+      ])
+    );
+    expect(blocker.code).toBe('SOURCES_NOT_RETRACTED');
+    expect(blocker.message).toContain('old.pdf (imported 2026-11-01)');
+  });
+
+  it('#1814 — an entry without the imported_at marker stays bare', async () => {
+    authedAxios.get.mockResolvedValueOnce({
+      data: { file: { file_name: 'legacy.pdf', dataprep: { status: 'Ingested' } } }
+    });
+    const blocker = await lifecycle.sourcesBusyBlocker(
+      repo([{ kind: 'document', file_id: 'f1', file_name: 'legacy.pdf' }])
+    );
+    expect(blocker.message).toContain('legacy.pdf');
+    expect(blocker.message).not.toContain('(imported');
   });
 
   it('passes once sources are Retracted / Pending / Errored', async () => {

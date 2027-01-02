@@ -1336,6 +1336,13 @@ function crawlConversionService() {
       store: createCrawlConversionStore({ getDb: () => dbService.getConnection('default') }),
       stream: createCrawlSourceStream({ authedAxios, config }),
       docRepo: createDocRepoClient({ authedAxios, config }),
+      // The per-file doc-repo stamps (issue #1791): the same PATCH leg the
+      // documents path uses for okf_repo_id (+ the restriction snapshot).
+      sourceHttp: require('../adapters/doc-repo/producer-source').createProducerSource({
+        authedAxios,
+        config,
+        logger
+      }),
       ingest: ingestService(),
       identity,
       logger,

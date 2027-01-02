@@ -143,8 +143,7 @@ describe('adapters/arangodb producer-documents-store', () => {
     await store.repoDocExists('r1', db);
     await store.upsertSourceDocuments('r1', ['f1'], [{ file_id: 'f1' }], 'now');
     await store.fetchDuplicateContentRow('r1', ['h1'], db);
-    await store.closeConversionIfOwned('r1', 't0', { a: 1 }, false, 'now'); // mergeObjects bound from restore
-    expect(issued).toHaveLength(5);
+    expect(issued).toHaveLength(4); // the dead queued-scope close op is gone (W-A364 quality pass)
     expectCovered(issued);
     expectDriven(called, PRODUCER_DOCUMENTS_MEMBERS);
   });

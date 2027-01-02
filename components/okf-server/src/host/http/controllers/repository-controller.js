@@ -288,13 +288,17 @@ function createRepositoryController({
         };
       }
       assertWritable(existing);
-      return { repo: existing, name_adjusted: false };
+      return { repo: existing, name_adjusted: false, created: false };
     }
     for (let attempt = 1; attempt <= 10; attempt++) {
       const candidate = attempt === 1 ? baseName : `${baseName}-${attempt}`;
       try {
         const repo = await repoService.create({ name: candidate, domain: repoDomain, acl }, actor, {});
-        return { repo, name_adjusted: repo.name !== baseName };
+        // CREATED (issue #1792): the convert endpoints compensate a refused
+        // start by removing the repository THIS call minted — the caller
+        // must be able to tell the create path (compensable) from the
+        // existing-repo path (never touched).
+        return { repo, name_adjusted: repo.name !== baseName, created: true };
       } catch (err) {
         if (!(err && err.code === 'DUPLICATE_REPO')) throw err;
       }
@@ -321,6 +325,43 @@ function createRepositoryController({
    * immediately with the repo (its `conversion` field carries live progress:
    * status/stage/bytes/pages/batches — the UI polls GET /okf/repos/:id).
    */
+  /**
+   * COMPENSATION (issue #1792): a convert endpoint registers the repository
+   * BEFORE the conversion starts (#78672's 202-with-repository shape), so a
+   * refused start (409 CONVERSION_IN_FLIGHT / DOCUMENT_IN_ANOTHER_REPO /
+   * DUPLICATE_CONTENT / SOURCE_UNVERIFIABLE, ...) would leave an empty
+   * repository behind — unlisted in the error, blocking the name, never
+   * holding anything. The smaller of the issue's two shapes: on a refused
+   * start, remove the repository THIS call created and answer the refusal
+   * unchanged. BEST-EFFORT: a failed cascade must never replace the real
+   * refusal — the orphan is logged loudly instead. The EXISTING-repo branch
+   * (resolveTargetRepo's repo_id path) is never compensated: that
+   * repository pre-dates the call.
+   *
+   * @param {object} target the resolveTargetRepo result ({repo, created})
+   * @param {Error} err the start's refusal
+   * @param {object} actor the caller (the remove's audit actor)
+   */
+  async function compensateRefusedConvert(target, err, actor) {
+    if (!target || !target.created || !target.repo) return;
+    const repoId = target.repo.repo_id;
+    try {
+      await repoService.remove(repoId, actor || null, {
+        reason: `convert start refused (${err && err.code ? err.code : 'UNKNOWN'}) — removing the repository this call had just created`
+      });
+      logger.info('Refused convert start compensated — the just-created repository was removed', {
+        repo_id: repoId,
+        code: err && err.code
+      });
+    } catch (removeErr) {
+      logger.error('Refused convert start could not be compensated — the empty repository stays registered', {
+        repo_id: repoId,
+        refusal_code: err && err.code,
+        error: removeErr.message
+      });
+    }
+  }
+
   async function convertFromCrawl(req, res, next) {
     try {
       const body = req.body || {};
@@ -353,20 +394,25 @@ function createRepositoryController({
       );
       if (target.failure) return res.status(target.failure.status).json(target.failure.payload);
       const repo = target.repo;
-      await crawlConversionService.startConversion({
-        repo_id: repo.repo_id,
-        file_id: body.file_id,
-        url: body.url || null,
-        crawl_job_id: body.crawl_job_id || null,
-        split_mode: body.split_mode,
-        // The job record carries the CALLER's intent: the raw name string when
-        // one was sent (the index concept title reads it — readable text, not
-        // a slug), null when none did, so the title keeps its readable
-        // default (a blank name is no name). The repo identity above carries the slug.
-        requested_name: intentName(body.name),
-        classification, // TYPE INFERENCE (David, 2026-09-05): rides the job → flushes
-        actor
-      });
+      try {
+        await crawlConversionService.startConversion({
+          repo_id: repo.repo_id,
+          file_id: body.file_id,
+          url: body.url || null,
+          crawl_job_id: body.crawl_job_id || null,
+          split_mode: body.split_mode,
+          // The job record carries the CALLER's intent: the raw name string when
+          // one was sent (the index concept title reads it — readable text, not
+          // a slug), null when none did, so the title keeps its readable
+          // default (a blank name is no name). The repo identity above carries the slug.
+          requested_name: intentName(body.name),
+          classification, // TYPE INFERENCE (David, 2026-09-05): rides the job → flushes
+          actor
+        });
+      } catch (err) {
+        await compensateRefusedConvert(target, err, actor);
+        throw err;
+      }
       // name_adjusted comes from resolveTargetRepo (#80807): true only when the
       // create-path suffix loop renamed; false on the repo_id path.
       res.status(202).json({ ...repo, name_adjusted: target.name_adjusted });
@@ -400,15 +446,20 @@ function createRepositoryController({
       const target = await resolveTargetRepo(body, authzForService(req), actor, 'imported-repository');
       if (target.failure) return res.status(target.failure.status).json(target.failure.payload);
       const repo = target.repo;
-      await producerService.startDocumentsConversion({
-        repo_id: repo.repo_id,
-        file_ids: fileIds,
-        // The caller's intent, verbatim — a BLANK name is no name (it would
-        // become a blank index concept title, issue #1699).
-        requested_name: intentName(body.name),
-        classification,
-        actor
-      });
+      try {
+        await producerService.startDocumentsConversion({
+          repo_id: repo.repo_id,
+          file_ids: fileIds,
+          // The caller's intent, verbatim — a BLANK name is no name (it would
+          // become a blank index concept title, issue #1699).
+          requested_name: intentName(body.name),
+          classification,
+          actor
+        });
+      } catch (err) {
+        await compensateRefusedConvert(target, err, actor);
+        throw err;
+      }
       // name_adjusted comes from resolveTargetRepo (#80807): true only when the
       // create-path suffix loop renamed; false on the repo_id path.
       res.status(202).json({ ...repo, name_adjusted: target.name_adjusted });

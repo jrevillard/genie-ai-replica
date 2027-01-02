@@ -132,6 +132,73 @@ const REPO = '11111111-2222-3333-4444-555555555555';
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
 const conceptInput = (name, extra = {}) => ({ frontmatter: { title: name }, body: `# ${name}\nBody text.`, ...extra });
 
+// The bundle doc-repo client, spied so the born-Ingested badge tests can
+// observe the status flip (the composition memoizes the client — this is
+// the dep the ingest service holds).
+const docRepoClient = composition.docRepoClient;
+
+describe('born-Ingested bundle badge (issue #1732)', () => {
+  beforeEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function zipWith(concepts) {
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    for (const c of concepts) zip.addFile(c.path, Buffer.from(c.body));
+    return zip.toBuffer().toString('base64');
+  }
+
+  function storeBundle(fileId) {
+    jest.spyOn(docRepoClient, 'ingestBundle').mockResolvedValue({ data: { file_id: fileId } });
+    return jest.spyOn(docRepoClient, 'patchFileStatus');
+  }
+
+  test('a wholly FAILED import (every concept errored) does NOT stamp the bundle Ingested — it stays Pending with its error rows', async () => {
+    // `enqueued === 0` alone also holds when EVERY concept failed — stamping
+    // the bundle Ingested then lies (nothing was ever ingested) and the D1
+    // gate loses the marker the stale-Pending reconcile reads at mint.
+    const patchSpy = storeBundle('bundle-failed');
+    parserService.parseConcept.mockRejectedValueOnce(new Error('bad frontmatter'));
+    const summary = await ingestService.ingestRepoConcepts(
+      REPO,
+      { zip: zipWith([{ path: 'f1.md', body: '# A\nBody.' }]) },
+      ACTOR
+    );
+    if (summary._curationDone) await summary._curationDone;
+
+    expect(summary.enqueued).toBe(0);
+    expect(summary.enqueue_errors.length).toBeGreaterThan(0);
+    expect(summary.success).toBe(false);
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
+  test('an all-dedup-skipped import (nothing in flight, nothing failed) still stamps the bundle Ingested', async () => {
+    // The 2026-08-30 brick: a re-import whose concepts were ALL dedup-skipped
+    // has nothing in flight — the badge stays the intent; only the FAILED
+    // shape is excluded.
+    const patchSpy = storeBundle('bundle-dedup');
+    conceptMeta.getConceptMeta.mockResolvedValueOnce({
+      concept_id: 'dup',
+      content_hash: 'MATCH',
+      index_status: 'indexed'
+    });
+    conceptMeta.contentHash.mockReturnValueOnce('MATCH');
+    const summary = await ingestService.ingestRepoConcepts(
+      REPO,
+      { zip: zipWith([{ path: 'f1.md', body: '# A\nBody.' }]) },
+      ACTOR
+    );
+    if (summary._curationDone) await summary._curationDone;
+
+    expect(summary.enqueued).toBe(0);
+    expect(summary.enqueue_errors).toEqual([]);
+    expect(summary.skipped_dedup).toBe(1);
+    expect(patchSpy).toHaveBeenCalledWith('bundle-dedup', { dataprep: { status: 'Ingested' } }, expect.anything());
+  });
+});
+
 describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
   beforeEach(() => jest.clearAllMocks());
 

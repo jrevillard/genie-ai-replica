@@ -208,6 +208,7 @@ data/okf/smoke-test/mint-tokens.mjs
 deploy/ansible/README.md
 deploy/ansible/deploy-gpu.yml
 deploy/ansible/group_vars/all.yml
+deploy/ansible/group_vars/itu_rtx_el_salvador/vars.yml
 deploy/ansible/requirements-git.yml
 deploy/ansible/requirements.yml
 deploy/ansible/roles/config_bootstrap/defaults/main.yml
@@ -322,6 +323,7 @@ scripts/laptop-cluster-bootstrap.sh
 scripts/laptop-edge-relay.py
 scripts/local-teardown.sh
 scripts/local-test.sh
+scripts/sops-install-cluster-secret.sh
 secrets/dev-nginx.crt
 secrets/ssl/server.crt
 secrets/ssl/server.key

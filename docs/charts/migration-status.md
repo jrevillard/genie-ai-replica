@@ -1500,7 +1500,7 @@ contractual evidence — a fresh clone does not carry them.)
     keys (the restore cannot revive a rotated-out key; such
     SealedSecrets need re-sealing).
   - *The SOPS row referenced the recovery script without its repo
-    prefix* — `sops-install-cluster-secret.sh` exists only in
+    prefix* — `scripts/sops-install-cluster-secret.sh` exists only in
     genie-ai-deploy. Prefixed like its sibling cell.
   - *Three `<pays>` sites survived pass 51's sweep in
     deploy/environments/README.md* — the file the aligned

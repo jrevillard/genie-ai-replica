@@ -118,7 +118,7 @@ the source) is passed through verbatim, so structure **between** units
 > If you want to debug the structural fidelity on a live deployment, set
 > `LOG_LEVEL=debug` on the backend — every unit emits
 > `[STREAM-TRANSLATE] IN=… sep=… OUT_head=… OUT_tail=…` at debug level
-> (see `components/gov-chat-backend/services/translation/stream-unit-relay.js:117`). Production logs at `LOG_LEVEL=info` are
+> (see `components/gov-chat-backend/services/translation/stream-unit-relay.js:109`). Production logs at `LOG_LEVEL=info` are
 > silent.
 
 ## Configuration

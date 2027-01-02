@@ -57,7 +57,7 @@ to the user — do not reset.
    untracked-but-intentional files block the reset.
 
 2. **No in-flight deploy** on `.102`: confirm `repo_branch` in
-   `group_vars/itu_rtx_el_salvador/vars.yml` is **not**
+   `deploy/ansible/group_vars/itu_rtx_el_salvador/vars.yml` is **not**
    `dev/el-salvador` AND that no service on `.102` is currently tagged
    with a `dev-el-salvador` image. SSH reachability is not a guarantee
    here — only the absence of an in-flight deploy is.
@@ -280,7 +280,7 @@ Every deploy on `.102` (validation or production) MUST use an explicit
 artifact can be traced back to a specific commit SHA, regardless of which
 branch was used.
 
-Never modify `group_vars/itu_rtx_el_salvador/vars.yml` to
+Never modify `deploy/ansible/group_vars/itu_rtx_el_salvador/vars.yml` to
 track a feature branch — that breaks the MR-clean principle (per
 `feedback_no_feature_branch_vars_yml.md`).
 

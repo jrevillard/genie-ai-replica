@@ -236,7 +236,7 @@ def _load_expected_pointers():
 
 
 EXPECTED_POINTERS = _load_expected_pointers()
-EXPECTED_POINTER_OCCURRENCES = 1206
+EXPECTED_POINTER_OCCURRENCES = 1209
 EXPECTED_POINTER_FILES = 190
 
 # The pointer this gate exists for: the dataprep bools gate, named by
@@ -274,6 +274,18 @@ EXTERNAL_REFERENCES = {
         "the release-signing configuration of the signing machine, never "
         "committed - the mobile deploy doc tells the maintainer to create "
         "it on the signing host"
+    ),
+    # Branch- and repo-external paths the prose names as instructions or
+    # provenance (#3410 review): they exist OUTSIDE this checkout's main
+    # tree, and the prose says so.
+    "deploy/ansible/group_vars/itu_rtx_el_salvador/vars.yml": (
+        "the el-salvador overlay's Ansible vars - the overlay is "
+        "deliberately untracked on main and lives on the "
+        "release/el-salvador branch and in the deploy repo"
+    ),
+    "scripts/sops-install-cluster-secret.sh": (
+        "the SealedSecret recovery script - it exists only in the "
+        "genie-ai-deploy deploy repo, not in this repo"
     ),
 }
 

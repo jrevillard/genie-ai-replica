@@ -17,7 +17,7 @@ The same helpers exist under three names depending on context:
 
 | Context | Path | Resolves to |
 |---|---|---|
-| Source tree (Jest) | `components/shared/lib/<file>.js` | real filesystem |
+| Source tree (Jest) | `components/shared/lib/` (e.g. `X.js`) | real filesystem |
 | Docker runtime image | `/app/shared-lib/X.js` | Dockerfile `COPY shared/lib ./shared-lib` (drops `/lib/` segment) |
 | Within a component (Jest) | `<component>/shared-lib/X.js` | **does not exist** — resolved via `jest.moduleNameMapper` |
 

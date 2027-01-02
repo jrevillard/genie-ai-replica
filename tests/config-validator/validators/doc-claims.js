@@ -20,6 +20,17 @@ const { escapeRegExp } = require('./js-files');
  * the reading, so the two gates' failures stay distinct.
  */
 
+/** Whether `at` sits inside an open ``` fenced code block: the fence
+ * delimiters are the ``` line starts (up to three spaces of indent) and
+ * each one toggles the open state, so an ODD number of them before `at`
+ * means the position is fence content. Line-anchored on purpose: an
+ * inline ``` inside a prose line is not a fence delimiter, and the
+ * hand-maintained docs the gates read never write one (#3418/#3419). */
+function insideOpenFence(text, at) {
+  const fences = text.slice(0, at).match(/^ {0,3}`{3,}/gm);
+  return fences !== null && fences.length % 2 === 1;
+}
+
 /** The claim/section/fence machinery bound to one gate's error-message
  * prefix. */
 module.exports = (gate) => ({
@@ -37,12 +48,32 @@ module.exports = (gate) => ({
    * `### Primitives` must open a heading line, never match inside a `####
    * Primitives` sibling (the deeper level carries the marker as a prefix),
    * a longer heading (`### PrimitivesX`) or inline prose — any of those
-   * would slice the section at the wrong place and read the wrong table. */
+   * would slice the section at the wrong place and read the wrong table.
+   * The marker must be a heading marker itself: one without leading `#`s
+   * names no section and throws the same named error instead of an opaque
+   * TypeError (#3420). The scan is FENCE-AWARE (#3418): a same-level
+   * heading line inside an open fenced code block (a bash comment, a
+   * markdown sample) is fence content, not a boundary — a raw indexOf
+   * scan would truncate the section there and the gate would read a
+   * partial table. */
   section(text, headingMarker, doc) {
+    const levelMatch = /^#+/.exec(headingMarker);
+    if (!levelMatch) throw new Error(`${gate} [${doc}]: no section matching ${headingMarker}`);
     const heading = new RegExp(`^${escapeRegExp(headingMarker)}(?!\\w|#)`, 'm').exec(text);
     if (!heading) throw new Error(`${gate} [${doc}]: no section matching ${headingMarker}`);
-    const level = /^#+/.exec(headingMarker)[0].length;
-    const next = text.indexOf(`\n${'#'.repeat(level)} `, heading.index + headingMarker.length);
+    const level = levelMatch[0].length;
+    const needle = `\n${'#'.repeat(level)} `;
+    let next = -1;
+    let from = heading.index + headingMarker.length;
+    for (;;) {
+      const at = text.indexOf(needle, from);
+      if (at === -1) break;
+      if (!insideOpenFence(text, at)) {
+        next = at;
+        break;
+      }
+      from = at + 1;
+    }
     return next === -1 ? text.slice(heading.index) : text.slice(heading.index, next);
   },
 
@@ -51,11 +82,15 @@ module.exports = (gate) => ({
    * text is not necessarily this block's, and a missing fence is the same
    * loud failure as any other missing marker: slice() would otherwise
    * extend the sketch past its block and harvest names from unrelated
-   * ones. */
+   * ones. The last ``` before the claim must also be an OPENING fence
+   * (#3419): a claim marker reworded into the prose BETWEEN two blocks
+   * makes that ``` the previous block's CLOSING fence, and the window
+   * would span that prose and harvest names from unrelated lines — the
+   * parity check refuses it with the same loud error. */
   fencedBlock(text, index, doc) {
     const open = text.lastIndexOf('```', index);
     const close = text.indexOf('```', index);
-    if (open === -1 || close === -1) {
+    if (open === -1 || close === -1 || !insideOpenFence(text, index)) {
       throw new Error(`${gate} [${doc}]: the architecture sketch is not a closed fenced block`);
     }
     return text.slice(open, close);

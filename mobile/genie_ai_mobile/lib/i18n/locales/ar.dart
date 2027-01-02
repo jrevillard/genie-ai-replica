@@ -302,7 +302,6 @@ const Map<String, dynamic> arLocale = {
     "okfConceptTruncated": "المعاينة مقطوعة — المستند أطول مما يمكن عرضه هنا.",
     "okfSourceUnavailable": "هذا المصدر غير متاح للعرض.",
     "documentOpenError": "تعذر فتح المستند",
-    "errorUpdatingConversation": "تعذر تحديث المحادثة",
     "tab": {
       "all": "كل المحادثات",
       "folders": "المجلدات",

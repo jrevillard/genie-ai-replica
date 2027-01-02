@@ -305,7 +305,6 @@ const Map<String, dynamic> ruLocale = {
         "Предпросмотр обрезан — документ длиннее, чем можно показать здесь.",
     "okfSourceUnavailable": "Этот источник недоступен для просмотра.",
     "documentOpenError": "Не удалось открыть документ",
-    "errorUpdatingConversation": "Не удалось обновить чат",
     "tab": {
       "all": "Все чаты",
       "folders": "Папки",

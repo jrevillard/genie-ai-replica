@@ -301,7 +301,6 @@ const Map<String, dynamic> thLocale = {
     "okfConceptTruncated": "ตัวอย่างถูกตัด — เอกสารยาวกว่าที่จะแสดงได้ที่นี่",
     "okfSourceUnavailable": "แหล่งข้อมูลนี้ไม่สามารถดูได้",
     "documentOpenError": "ไม่สามารถเปิดเอกสารได้",
-    "errorUpdatingConversation": "ไม่สามารถอัปเดตการสนทนาได้",
     "tab": {
       "all": "แชททั้งหมด",
       "folders": "โฟลเดอร์",

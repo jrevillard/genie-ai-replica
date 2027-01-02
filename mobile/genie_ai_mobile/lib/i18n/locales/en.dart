@@ -311,7 +311,6 @@ const Map<String, dynamic> enLocale = {
         "The preview is truncated — the document is longer than can be shown here.",
     "okfSourceUnavailable": "This source is not available to view.",
     "documentOpenError": "Could not open the document",
-    "errorUpdatingConversation": "Could not update the conversation",
     "tab": {
       "all": "All Chats",
       "folders": "Folders",

@@ -300,7 +300,6 @@ const Map<String, dynamic> zhLocale = {
     "okfConceptTruncated": "预览已截断 — 文档比此处可显示的更长。",
     "okfSourceUnavailable": "该来源暂不可查看。",
     "documentOpenError": "无法打开文档",
-    "errorUpdatingConversation": "无法更新对话",
     "tab": {
       "all": "所有聊天",
       "folders": "文件夹",

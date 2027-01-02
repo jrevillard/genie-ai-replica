@@ -182,6 +182,13 @@ List<(int, int)> _inlineLiteralRanges(String body) {
   final ranges = <(int, int)>[];
   const backtick = 0x60;
   const backslash = 0x5C;
+  // The highest boundary proven to hold NO unescaped `[`: a failed label
+  // backscan walked [floor, close) and found none, so the next backscan
+  // never re-walks that stretch — the whole pass stays amortized-linear
+  // (without it, `](x)` fragments sharing a long `[`-free prefix make
+  // every backscan re-walk the same text: measured quadratic, ~35 s on a
+  // 250k body — the exact freeze this module exists to prevent).
+  var floor = 0;
   var i = 0;
   while (i < body.length) {
     final unit = body.codeUnitAt(i);
@@ -220,40 +227,47 @@ List<(int, int)> _inlineLiteralRanges(String body) {
     }
     if (unit == 0x5D /* ] */ &&
         i + 1 < body.length &&
-        body.codeUnitAt(i + 1) == 0x28 /* ( */ &&
-        _hasLinkLabelBefore(body, i)) {
-      var j = i + 2;
-      final angle = j < body.length && body.codeUnitAt(j) == 0x3C /* < */;
-      var depth = 1;
-      while (j < body.length) {
-        final u = body.codeUnitAt(j);
-        if (u == backslash) {
-          j += 2; // the escaped character is destination content
+        body.codeUnitAt(i + 1) == 0x28 /* ( */ ) {
+      final hasLabel = _hasLinkLabelBefore(body, i, floor);
+      if (!hasLabel) {
+        // The backscan proved [floor, i) holds no label opener — later
+        // backscans need not walk it again.
+        floor = i;
+      }
+      if (hasLabel) {
+        var j = i + 2;
+        final angle = j < body.length && body.codeUnitAt(j) == 0x3C /* < */;
+        var depth = 1;
+        while (j < body.length) {
+          final u = body.codeUnitAt(j);
+          if (u == backslash) {
+            j += 2; // the escaped character is destination content
+            continue;
+          }
+          if (angle) {
+            if (u == 0x3E /* > */ ) {
+              break; // the wrapped destination's closer
+            }
+          } else {
+            if (u == 0x28) {
+              depth++;
+            } else if (u == 0x29) {
+              depth--;
+              if (depth == 0) break;
+            } else if (u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D) {
+              break; // whitespace ends a bare destination
+            }
+          }
+          j++;
+        }
+        if (angle ? j < body.length : j < body.length && depth == 0) {
+          // The closer rides the range: a break right before it would sit
+          // inside the destination too. The `](<` opener stays outside —
+          // none of it is alnum, so the run counter resets there anyway.
+          ranges.add((i + 2, j + 1));
+          i = j + 1;
           continue;
         }
-        if (angle) {
-          if (u == 0x3E /* > */ ) {
-            break; // the wrapped destination's closer
-          }
-        } else {
-          if (u == 0x28) {
-            depth++;
-          } else if (u == 0x29) {
-            depth--;
-            if (depth == 0) break;
-          } else if (u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D) {
-            break; // whitespace ends a bare destination
-          }
-        }
-        j++;
-      }
-      if (angle ? j < body.length : j < body.length && depth == 0) {
-        // The closer rides the range: a break right before it would sit
-        // inside the destination too. The `](<` opener stays outside —
-        // none of it is alnum, so the run counter resets there anyway.
-        ranges.add((i + 2, j + 1));
-        i = j + 1;
-        continue;
       }
       i += 2;
       continue;
@@ -271,13 +285,19 @@ List<(int, int)> _inlineLiteralRanges(String body) {
 /// the backscan skips a balanced `] … [` pair instead of aborting on
 /// the first `]`. An UNMATCHED `]` closes the label first (`[x] earlier
 /// text ](dest)` renders as prose, and the intervening-`]` guard keeps
-/// its run bound). The backscan is bounded by the label's own length.
-bool _hasLinkLabelBefore(String body, int close) {
+/// its run bound).
+///
+/// [floor] is the boundary the caller has already proven to hold no
+/// unescaped `[` (a prior failed backscan's start): both backward loops
+/// stop there instead of at 0, which is what keeps the caller's whole
+/// pass amortized-linear — a `](` fragment sharing a long `[`-free
+/// prefix with others must not re-walk that prefix for each occurrence.
+bool _hasLinkLabelBefore(String body, int close, int floor) {
   // Odd backslashes behind a bracket mean the bracket is escaped.
   bool escaped(int at) {
     var slashes = 0;
     var k = at - 1;
-    while (k >= 0 && body.codeUnitAt(k) == 0x5C) {
+    while (k >= floor && body.codeUnitAt(k) == 0x5C) {
       slashes++;
       k--;
     }
@@ -285,7 +305,7 @@ bool _hasLinkLabelBefore(String body, int close) {
   }
 
   var j = close - 1;
-  while (j >= 0) {
+  while (j >= floor) {
     final unit = body.codeUnitAt(j);
     if (unit == 0x5D /* ] */ ) {
       if (escaped(j)) {
@@ -300,7 +320,7 @@ bool _hasLinkLabelBefore(String body, int close) {
       // too would swallow a real inner opener ([x[\*]y](dest) parses
       // as a link for the reader).
       var k = j - 1;
-      while (k >= 0) {
+      while (k >= floor) {
         if (body.codeUnitAt(k) == 0x5C) {
           k--;
           continue;
@@ -310,7 +330,7 @@ bool _hasLinkLabelBefore(String body, int close) {
         }
         k--;
       }
-      if (k < 0) return false;
+      if (k < floor) return false;
       j = k - 1;
       continue;
     }

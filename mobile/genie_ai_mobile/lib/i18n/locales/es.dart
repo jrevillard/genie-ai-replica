@@ -308,7 +308,6 @@ const Map<String, dynamic> esLocale = {
         "La vista previa está truncada: el documento es más largo de lo que puede mostrarse aquí.",
     "okfSourceUnavailable": "Esta fuente no está disponible para ver.",
     "documentOpenError": "No se pudo abrir el documento",
-    "errorUpdatingConversation": "No se pudo actualizar la conversación",
     "tab": {
       "all": "Todos los chats",
       "folders": "Carpetas",

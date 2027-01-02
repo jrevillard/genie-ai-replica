@@ -310,7 +310,6 @@ const Map<String, dynamic> deLocale = {
         "Die Vorschau ist gekürzt — das Dokument ist länger als hier angezeigt werden kann.",
     "okfSourceUnavailable": "Diese Quelle kann nicht angezeigt werden.",
     "documentOpenError": "Dokument konnte nicht geöffnet werden",
-    "errorUpdatingConversation": "Chat konnte nicht aktualisiert werden",
     "tab": {
       "all": "Alle Chats",
       "folders": "Ordner",

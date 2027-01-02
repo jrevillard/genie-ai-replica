@@ -304,7 +304,6 @@ const Map<String, dynamic> bnLocale = {
     "okfConceptTruncated": "প্রিভিউ সীমিত — নথি এখানে দেখানোর চেয়ে দীর্ঘ।",
     "okfSourceUnavailable": "এই উৎসটি দেখার জন্য উপলব্ধ নয়।",
     "documentOpenError": "ডকুমেন্ট খোলা যায়নি",
-    "errorUpdatingConversation": "কথোপকথন আপডেট করা যায়নি",
     "tab": {
       "all": "সব চ্যাট",
       "folders": "ফোল্ডারগুলো",

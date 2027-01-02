@@ -306,7 +306,6 @@ const Map<String, dynamic> swLocale = {
         "Onyesho limekatwa — waraka ni mrefu kuliko unavyoweza kuonyesha hapa.",
     "okfSourceUnavailable": "Chanzo hiki hakipatiki kutazamwa.",
     "documentOpenError": "Imeshindwa kufungua hati",
-    "errorUpdatingConversation": "Imeshindwa kusasisha gumzo",
     "tab": {
       "all": "Gumzo Zote",
       "folders": "Folda",

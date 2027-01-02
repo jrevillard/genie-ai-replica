@@ -81,6 +81,23 @@ void main() {
     await tester.pump(); // the loading state rebuilds
   }
 
+  /// Wires ONE concept carrying [body] into the fake, opens its card
+  /// pane, and returns the concatenated markdown source the pane
+  /// renders — the shared half of every preview-bound test below (the
+  /// rendered `MarkdownBody.data` is the preview text the bound
+  /// produced, so a soft space inside a run is visible in it).
+  Future<String> renderConceptBody(WidgetTester tester, String body) async {
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+    return tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((b) => b.data)
+        .join();
+  }
+
   testWidgets(
     'while the first page is in flight the screen answers the spinner arm',
     (tester) async {
@@ -412,16 +429,7 @@ void main() {
     // rewrote it.
     final blob = 'A' * 1200;
     final body = 'Intro\n\n```\n$blob\n```\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains(blob));
   });
 
@@ -434,16 +442,7 @@ void main() {
     // literal region like a fenced block: its runs stay whole.
     final blob = 'A' * 1200;
     final body = 'Intro\n\n`sha256=$blob`\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains('sha256=$blob'));
   });
 
@@ -455,16 +454,7 @@ void main() {
     final blob = 'A' * 1200;
     final url = 'https://cdn/x/$blob.png';
     final body = 'Intro\n\n![c]($url)\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains(url));
   });
 
@@ -477,16 +467,7 @@ void main() {
     // disable the bound.
     final run = 'A' * 1200;
     final body = 'Intro\n\n$run tail\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered.contains(run), isFalse, reason: 'prose run got a break');
   });
 
@@ -499,16 +480,7 @@ void main() {
     // back through ordinary prose. The run must still get its break.
     final run = 'A' * 1200;
     final body = 'Intro\n\nsee ](https://cdn/x/$run).png\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered.contains(run), isFalse, reason: 'no label, no exemption');
   });
 
@@ -517,16 +489,7 @@ void main() {
     // scan must not open on it (and the run inside stays prose).
     final run = 'A' * 1200;
     final body = 'Intro\n\nsee \\](https://cdn/x/$run).png\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered.contains(run), isFalse, reason: 'escaped ]( stays prose');
   });
 
@@ -540,16 +503,7 @@ void main() {
     final run = 'A' * 1200;
     final url = 'https://cdn/x/$run.png';
     final body = 'Intro\n\n[a\\]b]($url)\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains(url));
   });
 
@@ -562,16 +516,7 @@ void main() {
     final run = 'A' * 1200;
     final url = 'https://cdn/x/$run.png';
     final body = 'Intro\n\n[a[b]]($url)\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains(url));
   });
 
@@ -587,16 +532,7 @@ void main() {
       final run = 'A' * 1200;
       final url = 'https://cdn/x/$run.png';
       final body = 'Intro\n\n[x[\\*]y]($url)\n\nTail';
-      fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-      fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-      await pumpBrowser(tester);
-      await tester.tap(find.text('Title c1'));
-      await tester.pump();
-
-      final rendered = tester
-          .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-          .map((body) => body.data)
-          .join();
+      final rendered = await renderConceptBody(tester, body);
       expect(rendered, contains(url));
     },
   );
@@ -609,16 +545,7 @@ void main() {
     final run = 'A' * 1200;
     final url = 'https://cdn/x/$run b.png';
     final body = 'Intro\n\n![c](<$url>)\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains(url));
   });
 

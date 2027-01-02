@@ -308,7 +308,6 @@ const Map<String, dynamic> ptLocale = {
         "A pré-visualização está truncada — o documento é mais longo do que pode ser exibido aqui.",
     "okfSourceUnavailable": "Esta fonte não está disponível para visualização.",
     "documentOpenError": "Não foi possível abrir o documento",
-    "errorUpdatingConversation": "Não foi possível atualizar a conversa",
     "tab": {
       "all": "Todos os Chats",
       "folders": "Pastas",

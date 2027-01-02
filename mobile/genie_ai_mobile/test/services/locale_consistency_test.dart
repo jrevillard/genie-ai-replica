@@ -350,7 +350,7 @@ void main() {
     // renders the RAW KEY as the message, on any surface, in any
     // language. Asserted for EVERY shipped locale file.
     const pinnedKeys = [
-      'sidebar.errorUpdatingConversation',
+      'sidebar.errorUpdatingChat',
       'chatbot.welcomeMessage',
       'userProfile.noFileSelected',
       'appTitle',

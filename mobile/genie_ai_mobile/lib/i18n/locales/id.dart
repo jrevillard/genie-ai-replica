@@ -305,7 +305,6 @@ const Map<String, dynamic> idLocale = {
         "Pratinjau dipotong — dokumen lebih panjang dari yang dapat ditampilkan di sini.",
     "okfSourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
     "documentOpenError": "Gagal membuka dokumen",
-    "errorUpdatingConversation": "Gagal memperbarui obrolan",
     "tab": {
       "all": "Semua Obrolan",
       "folders": "Folder",

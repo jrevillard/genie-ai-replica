@@ -308,7 +308,6 @@ const Map<String, dynamic> frLocale = {
     "okfSourceUnavailable":
         "Cette source n’est pas disponible pour consultation.",
     "documentOpenError": "Impossible de consulter le document",
-    "errorUpdatingConversation": "Impossible de mettre à jour la conversation",
     "tab": {
       "all": "Tous les chats",
       "folders": "Dossiers",

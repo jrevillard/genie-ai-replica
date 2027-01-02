@@ -1422,7 +1422,7 @@ test('rejects a pin claim whose path escapes through a percent-encoded .. segmen
 // resolved `%2e` literally, so a path the router serves was reported as
 // missing. The reports keep the spelling the document wrote (the raw path is
 // displayed, the decoded one is resolved). The double-dot refusal is
-// escapesRepoRoot's own decode (#3421) — its tests above keep covering
+// resolveRepoSegments's own double-dot check (#3421) — its tests above keep covering
 // `%2e%2e` and the mixed `.%2e` spellings, so no escape is re-introduced here.
 test('accepts a prose path whose interior segment is a percent-encoded single dot and still checks its line range', () => {
   const root = rootedPage('See `docs/%2e/guide.md:1` and `docs/%2e/guide.md:11`.\n');
@@ -1522,7 +1522,7 @@ test('never merges non-single-dot segments containing %2e into .. during resolut
   const outside = outsideDir();
   writeFileSync(join(outside, 'secret.txt'), 'top-secret\n');
   const root = claimPage(
-    `title: "Page"\npins:\n  - "docs/%2e../${basename(outside)}/secret.txt:1: top-secret"\n  - "docs/%2e.%2e/${basename(outside)}/secret.txt:1: top-secret"\n  - "docs/%252e%252e/${basename(outside)}/secret.txt:1: top-secret"`
+    `title: "Page"\npins:\n  - "docs/%2e../${basename(outside)}/secret.txt:1: top-secret"\n  - "docs/..%2e/${basename(outside)}/secret.txt:1: top-secret"\n  - "docs/%2e.%2e/${basename(outside)}/secret.txt:1: top-secret"\n  - "docs/%252e%252e/${basename(outside)}/secret.txt:1: top-secret"`
   );
   const r = run(root, { fix: true, repoRoot: root });
   assert.equal(r.code, 1);

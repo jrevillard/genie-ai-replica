@@ -560,23 +560,6 @@ const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.sta
 const namesRootEntry = (segments) => ROOT_ENTRIES.has(segments[0]);
 
 /**
- * True when a path carries a `..` segment, leading or interior. The policy is
- * the claims block's — no legitimate path needs `..` (#3412 fix review): the
- * block fails the row and the prose scans skip the path, whether or not the
- * `..` cancels inside the tree (the first-segment gate cannot see an interior
- * one; for the `src/...` and `shared/lib/...` shorthands the join target is
- * BACKEND_ROOT / components/, not REPO_ROOT). One predicate for both, so the
- * rule cannot drift (#3416).
- *
- * The percent-encoded spellings count too (#3421): a router decodes
- * `%2e`/`%2E` before its dot-segment handling (WHATWG double-dot segments —
- * `..`, `.%2e`, `%2e.`, `%2e%2e`, case-insensitive), so GitLab serves
- * `docs/%2e%2e/x` as `docs/../x` while a literal read would resolve a
- * `%2e%2e` directory. Folding the encoded forms into this one predicate
- * keeps the block failing the row and the prose scans skipping the path,
- * exactly like the literal spelling.
- */
-/**
  * True when one path segment is a WHATWG single-dot segment (literal `.` or
  * percent-encoded `%2e`, any case). Strict whole-segment match: a substring
  * rewrite across a path would merge adjacent tokens or rewrite filenames that
@@ -592,36 +575,28 @@ const isSingleDotSegment = (segment) => /^(?:\.|%2e)$/i.test(segment);
 const isDoubleDotSegment = (segment) => segment.replace(/%2e/gi, '.') === '..';
 
 /**
- * Drop WHATWG single-dot segments (literal `.` or `%2e`, any case) from a
- * scanned path's segment list before attribution and join (#3422). A router
- * decodes `%2e`/`%2E` and collapses the resulting `.`, so GitLab serves
- * `docs/%2e/secret.txt` as `docs/secret.txt` and `%2e/guide.md` as
- * `guide.md`. Filtering whole segments gives both spellings the same resolved
- * path (the reports keep the document's spelling), leaves a leading `%2e` to
- * fail `namesRootEntry` instead of turning into `.` at the root, and never
- * rewrites non-single-dot segments (e.g. `%2e..`, `%252e%252e`, or filenames
- * containing `%2e`).
+ * Resolve a scanned path's segments in one pass: drop WHATWG single-dot
+ * segments (`.` / `%2e`, any case — #3422) and return `null` when any segment
+ * is a double-dot segment (`..`, `.%2e`, `%2e.`, `%2e%2e`, any case — #3416,
+ * #3421). The policy is the claims block's — no legitimate path needs `..`,
+ * leading or interior, whether or not the `..` cancels inside the tree (for
+ * the `src/...` and `shared/lib/...` shorthands the join target is
+ * BACKEND_ROOT / components/, not REPO_ROOT), so the claims block fails the
+ * row and the prose scans skip the path. A router decodes `%2e`/`%2E` before
+ * its dot-segment handling, so GitLab serves `docs/%2e/secret.txt` as
+ * `docs/secret.txt` and `docs/%2e%2e/x` as `docs/../x`. One pass gives all
+ * four scan sites the same collapsed segment list (reports keep the document's
+ * spelling, a leading `%2e` fails `namesRootEntry`, and non-single-dot
+ * segments like `%2e..` or `%252e%252e` are never rewritten).
  */
-const resolveSegments = (raw) => raw.split('/').filter((segment) => !isSingleDotSegment(segment));
-
-/**
- * True when a path carries a `..` segment, leading or interior. The policy is
- * the claims block's — no legitimate path needs `..` (#3412 fix review): the
- * block fails the row and the prose scans skip the path, whether or not the
- * `..` cancels inside the tree (the first-segment gate cannot see an interior
- * one; for the `src/...` and `shared/lib/...` shorthands the join target is
- * BACKEND_ROOT / components/, not REPO_ROOT). One predicate for both, so the
- * rule cannot drift (#3416).
- *
- * The percent-encoded spellings count too (#3421): a router decodes
- * `%2e`/`%2E` before its dot-segment handling (WHATWG double-dot segments —
- * `..`, `.%2e`, `%2e.`, `%2e%2e`, case-insensitive), so GitLab serves
- * `docs/%2e%2e/x` as `docs/../x` while a literal read would resolve a
- * `%2e%2e` directory. Folding the encoded forms into this one predicate
- * keeps the block failing the row and the prose scans skipping the path,
- * exactly like the literal spelling.
- */
-const escapesRepoRoot = (segments) => segments.some(isDoubleDotSegment);
+const resolveRepoSegments = (raw) => {
+  const resolved = [];
+  for (const segment of raw.split('/')) {
+    if (isDoubleDotSegment(segment)) return null;
+    if (!isSingleDotSegment(segment)) resolved.push(segment);
+  }
+  return resolved;
+};
 // The project's path on its GitLab host: a blob link is read as a path of this
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.
@@ -861,16 +836,14 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (isSourcePlaceholder(text, m.index + m[0].length)) continue;
     // A `..` segment — literal or percent-encoded — is left alone; the
     // claims block fails its own rows for the same path (#3416, #3421).
-    if (escapesRepoRoot(raw.split('/'))) continue;
+    const resolvedSegments = resolveRepoSegments(raw);
+    if (!resolvedSegments) continue;
     // `src/...` or a bare `shared/lib/...` inside another component's path
     // (e.g. gov-chat-frontend) is not a repository-relative path.
     const isBackendRelative = raw.startsWith('src/');
     const isBareShared = raw.startsWith('shared/lib/');
     const previous = text.slice(Math.max(0, m.index - 2), m.index);
     if ((isBackendRelative || isBareShared) && /[A-Za-z0-9_-]\/$/.test(previous)) continue;
-    // Resolve the collapsed segment list (#3422): single-dot segments
-    // (literal `.` or `%2e`/`%2E`) drop here just as a router drops them.
-    const resolvedSegments = resolveSegments(raw);
     const full = isBackendRelative
       ? join(BACKEND_ROOT, ...resolvedSegments)
       : isBareShared
@@ -892,8 +865,8 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (raw.includes('...') || raw.includes('node_modules')) continue;
     // A `..` segment — literal or percent-encoded — is left alone; the
     // claims block fails its own rows for the same path (#3416, #3421).
-    if (escapesRepoRoot(raw.split('/'))) continue;
-    const resolvedSegments = resolveSegments(raw);
+    const resolvedSegments = resolveRepoSegments(raw);
+    if (!resolvedSegments) continue;
     if (!namesRootEntry(resolvedSegments)) continue;
     // A bare name in prose that is a directory of the root (`site:1313`,
     // `charts:0.2.149`) is a port or a version, never a line reference. A pin
@@ -925,8 +898,8 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (path.includes('...') || path.includes('node_modules')) continue;
     // A `..` segment — literal or percent-encoded — is left alone; the
     // claims block fails its own rows for the same path (#3416, #3421).
-    if (escapesRepoRoot(path.split('/'))) continue;
-    const resolvedSegments = resolveSegments(path);
+    const resolvedSegments = resolveRepoSegments(path);
+    if (!resolvedSegments) continue;
     if (!namesRootEntry(resolvedSegments)) continue;
     // With no pin spec the shared entry reports exactly the one claim this
     // shape makes: the file exists (a directory target is silently fine).
@@ -1191,20 +1164,19 @@ for (const file of files) {
     // `join(REPO_ROOT, raw)` would collapse `../` onto a file the repository
     // does not carry, and a `.env` row would read a file only a local
     // checkout has, red in CI and green on a laptop (#3412 review).
-    const rawSegments = raw.split('/');
     // The first-segment gate misses a mid-path escape: join(REPO_ROOT, raw)
     // collapses `docs/../../secret.txt` onto a file outside the tree. No
     // legitimate claim row needs `..` — literal or percent-encoded — so any
     // such interior segment fails the row (#3412 fix review, #3421).
-    if (escapesRepoRoot(rawSegments)) {
+    const resolvedSegments = resolveRepoSegments(raw);
+    if (!resolvedSegments) {
       claim.reason = 'the pin path escapes the repository root';
       pinClaims.push(claim);
       continue;
     }
-    // Single-dot segments (`.` / `%2e`, any case) drop before attribution and
-    // join (#3422), so a leading `%2e` cannot slip past `namesRootEntry` and
+    // Single-dot segments (`.` / `%2e`, any case) already dropped above
+    // (#3422), so a leading `%2e` cannot slip past `namesRootEntry` and
     // resolve against the repository root as `.`.
-    const resolvedSegments = resolveSegments(raw);
     if (!namesRootEntry(resolvedSegments)) {
       claim.reason = "the pin path's first segment is not an entry of the repository root";
       pinClaims.push(claim);

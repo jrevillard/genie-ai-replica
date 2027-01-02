@@ -56,8 +56,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=24
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "email_secure": 1, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2, "translation_cache": 1}'
+EXPECTED_EXPRESSIONS=25
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 2, "deploy_opea": 4, "email_secure": 1, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2, "translation_cache": 1}'
 
 # The flags whose domain ACCEPTS the boolean spelling — every one of its
 # four forms: the capitalised form a YAML boolean takes and the lowercase
@@ -131,7 +131,7 @@ EXPECTED_PATTERNS='{"agent_web_search_enabled": "(?i)^(true|false|1|0)$", "certb
 #    flag nor listed in NOT_A_FLAG fails the coverage check.
 # ---------------------------------------------------------------------------
 python3 - "$DEPLOY" "$ENVJ2" "$TMP" <<'PYEOF'
-import json, os, re, sys
+import json, os, re, sys, textwrap
 
 try:
     import yaml
@@ -203,22 +203,75 @@ def operand_of(expr, op_end):
 # A call to env.j2's canonical 1/0 switch macro: flag01(<arg>[, empty_default=...]).
 # Extracting <arg> directly keeps every macro-backed row in section 2's
 # cross-spelling probe and in the switch/word-acceptor censuses (#3411).
-FLAG01_CALL_RE = re.compile(r"\bflag01\(\s*([^,)]+)")
+FLAG01_CALL_RE = re.compile(r"\bflag01\(")
+FLAG01_FOLLOW_OP_RE = re.compile(
+    r"^\s*(?:==|!=|<=|>=|<|>|\bis\b|\bin\b|\||\band\b|\bor\b)"
+)
+FLAG01_DEAD_INT_CMP_RE = re.compile(
+    r"^\s*(?:==|!=)\s*(['\"]?)\s*([01])\s*\1(?![0-9])"
+)
 
 
-def flag_subjects(expr):
-    """The flag variables this expression gates on, and any of them a
-    comparison reads against an UNQUOTED integer literal. After the
-    normalisation the flag is a STRING, so `== 1` is dead in every
-    spelling — the gate renders the same answer whatever the operator
-    wrote, which is the defect this script exists to close."""
+def _match_close_paren(text, open_idx):
+    """Index of the ')' matching text[open_idx] == '(', respecting quotes."""
+    depth = 0
+    quote = None
+    i = open_idx
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def flag_subjects(expr, boolean_ctx=False):
+    """The flag variables this expression gates on, and any of them used in
+    a dead comparison (against an UNQUOTED integer literal or bare truthiness
+    on flag01(...), which always returns the non-empty string '0' or '1')."""
     out = []
     dead = []
     for m in FLAG01_CALL_RE.finditer(expr):
-        subject = subject_of(m.group(1).strip())
+        open_idx = m.end() - 1
+        close_idx = _match_close_paren(expr, open_idx)
+        if close_idx == -1:
+            continue
+        inner = expr[open_idx + 1:close_idx]
+        arg = inner.split(",", 1)[0].strip()
+        subject = subject_of(arg)
         if subject is None or subject in STOP or subject in NOT_A_FLAG:
             continue
         out.append(subject)
+        after = expr[close_idx + 1:]
+        before = expr[:m.start()]
+        # Dead unquoted integer comparison: flag01(x) == 1 / flag01(x) != 0.
+        # A quoted '1'/'0' is live; an unquoted 1/0 never equals string '0'/'1'.
+        if FLAG01_DEAD_INT_CMP_RE.match(after):
+            if FLAG01_DEAD_INT_CMP_RE.match(after).group(1) == "":
+                dead.append(subject)
+            continue
+        # Explicit comparison, membership test, boolean combinator, or filter
+        # after flag01(...) is live (e.g. == '1', is match(...), | int, or ...).
+        if FLAG01_FOLLOW_OP_RE.match(after):
+            continue
+        # No comparison/filter follows flag01(...):
+        # - In boolean context ({% if %}, when, assert): bare truthiness bug
+        #   (flag01 returns '0' when OFF, and bool('0') is True in Jinja).
+        # - In ternary emit ({{ 'yes' if flag01(x) else 'no' }}): same bug.
+        if boolean_ctx or (re.search(r"\bif\s+$", before) and re.match(r"\s+else\b", after)):
+            dead.append(subject)
     for m in OP_RE.finditer(expr):
         left = expr[:m.start()]
         operand = operand_of(expr, m.end())
@@ -238,11 +291,11 @@ def flag_subjects(expr):
     return list(dict.fromkeys(out)), list(dict.fromkeys(dead))
 
 
-def take(source, expr):
+def take(source, expr, boolean_ctx=False):
     if not isinstance(expr, str):
         return
     expr = expr.strip()
-    subjects, dead = flag_subjects(expr)
+    subjects, dead = flag_subjects(expr, boolean_ctx=boolean_ctx)
     if subjects:
         found.append({"source": source, "expr": expr,
                       "flags": sorted(set(subjects)),
@@ -251,14 +304,13 @@ def take(source, expr):
 
 
 def take_jinja(source, value):
-    """A vars entry holding a Jinja expression: {{ ... }} or {% if ... %}."""
+    """A vars entry holding a Jinja expression: {{ ... }} or {% if/elif ... %}."""
     if not isinstance(value, str):
         return
-    m = re.search(r"\{\{\s*(.*?)\s*\}\}", value, re.S)
-    if m:
-        take(source, m.group(1))
-    for m in re.finditer(r"\{%\s*if\s+(.+?)\s*%\}", value, re.S):
-        take(source, m.group(1))
+    for m in re.finditer(r"\{\{\s*(.*?)\s*\}\}", value, re.S):
+        take(source, m.group(1), boolean_ctx=False)
+    for m in re.finditer(r"\{%-?\s*(?:if|elif)\s+(.+?)\s*-?%\}", value, re.S):
+        take(source, m.group(1), boolean_ctx=True)
 
 
 def load_tasks(path, visited):
@@ -280,10 +332,10 @@ def walk(tasks, visited):
             continue
         when = task.get("when")
         for cond in ([when] if isinstance(when, str) else (when or [])):
-            take(deploy, cond)
+            take(deploy, cond, boolean_ctx=True)
         until = task.get("until")
         if isinstance(until, str):
-            take(deploy, until)
+            take(deploy, until, boolean_ctx=True)
         for key in ("block", "rescue", "always"):
             walk(task.get(key), visited)
         for name, params in task.items():
@@ -299,7 +351,7 @@ def walk(tasks, visited):
                 continue
             if name.endswith("assert"):
                 for cond in params.get("that") or []:
-                    take(deploy, cond)
+                    take(deploy, cond, boolean_ctx=True)
             if name.endswith("set_fact"):
                 for key_name, value in params.items():
                     if key_name == "_compose_profiles":
@@ -350,16 +402,16 @@ for line in open(envj2).read().split("\n"):
     stripped = line.strip()
     if stripped.startswith("#"):
         continue
-    m = re.search(r"\{%\s*if\s+(.+?)\s*%\}", line)
+    for m in re.finditer(r"\{%-?\s*(?:if|elif)\s+(.+?)\s*-?%\}", line):
+        take(envj2, m.group(1), boolean_ctx=True)
+    m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=(\{\{.*)$", stripped)
     if m:
-        take(envj2, m.group(1))
-    m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=\{\{(.*)\}\}\s*$", stripped)
-    if m:
-        take(envj2, m.group(2))
+        for em in re.finditer(r"\{\{\s*(.*?)\s*\}\}", m.group(2)):
+            take(envj2, em.group(1), boolean_ctx=False)
 
-# a gate that reads a NORMALISED flag against an unquoted integer literal is
-# dead in every spelling — the normalisation always produces a string, so
-# `== 1` never matches and the gate takes its else-branch whatever the
+# A gate that reads a NORMALISED flag against an unquoted integer literal
+# (or tests flag01(...) for bare truthiness — '0' is truthy in Jinja!) is
+# dead in every spelling — the gate takes the wrong branch whatever the
 # operator wrote. That is the silent-wrong-branch class itself.
 dead = []
 for entry in found:
@@ -368,10 +420,9 @@ for entry in found:
             dead.append("%s (%s)" % (subject, entry["expr"][:80]))
 if dead:
     sys.exit("a gate compares a NORMALISED flag against an unquoted integer literal "
-             "— dead in every spelling: %s. Quote the literal. (A gate that "
-             "normalises with `| int` is live with an unquoted literal — do not "
-             "convert it to this spelling; refactor the gate or document an "
-             "exception.)" % "; ".join(dead))
+             "or tests flag01(...) for bare truthiness — dead/broken in every "
+             "spelling: %s. Quote the literal (e.g. == '1') or cast explicitly "
+             "with `| int` / `| bool`." % "; ".join(dead))
 
 with open(tmp + "/expressions.json", "w") as fh:
     json.dump(found, fh, indent=1)
@@ -501,6 +552,7 @@ binding of that spelling looks like and what a correct one carries.
 """
 
 import re
+import textwrap
 
 # The capitalised form a YAML boolean takes and the lowercase form a quoted
 # one takes, in both polarities.
@@ -584,12 +636,16 @@ VOCAB = {
 # The env.j2 macro definitions, verbatim and in file order (#3411): the
 # probe and the row checks render row fragments STANDALONE, and a row that
 # calls a template macro needs the macro carried with it — a fragment
-# without its macro does not render.
+# without its macro does not render. Strip Jinja comments `{# ... #}` first
+# so a commented example macro is never extracted, and dedent each block so
+# embedding in probe.yml never breaks YAML indentation.
+COMMENT_RE = re.compile(r"\{#.*?#\}", re.S)
 MACRO_RE = re.compile(r"\{%-?\s*macro\s.*?\{%-?\s*endmacro\s*-?%\}", re.S)
 
 
 def macros_of(envj2_text):
-    return [m.group(0) for m in MACRO_RE.finditer(envj2_text)]
+    uncommented = COMMENT_RE.sub("", envj2_text)
+    return [textwrap.dedent(m.group(0)) for m in MACRO_RE.finditer(uncommented)]
 PYEOF
 
 # ---------------------------------------------------------------------------
@@ -638,7 +694,10 @@ lines = [
     "      vars:",
     "        rendered: |",
 ]
-for macro in gc.macros_of(open(sys.argv[2]).read()):
+macros = gc.macros_of(open(sys.argv[2]).read())
+if not macros:
+    sys.exit("FAIL: no Jinja macro definitions extracted from %s — expected flag01" % sys.argv[2])
+for macro in macros:
     lines.extend("          " + macro_line for macro_line in macro.split("\n"))
 lines += ["          {{ %s }}" % e["expr"] for e in expressions]
 lines += ['        %s: "{{ item.%s }}"' % (f, f) for f in flags]
@@ -799,7 +858,7 @@ done < "$TMP/spellings.txt"
 # 2. Cross-spelling equivalence: every non-reference spelling in
 #    gc.SPELLING_NAMES must render identically to the reference spelling.
 if ! python3 - "$TMP" <<'PYEOF'
-import json, os, sys
+import itertools, json, os, sys
 
 sys.path.insert(0, sys.argv[1])
 import gate_common as gc
@@ -846,7 +905,9 @@ for name, other in spellings.items():
         a_lines, b_lines = a.splitlines(), b.splitlines()
         if len(a_lines) != len(b_lines):
             print("    expression count differs: %d vs %d" % (len(a_lines), len(b_lines)), file=sys.stderr)
-        for line, (x, y) in enumerate(zip(a_lines, b_lines), 1):
+        for line, (x, y) in enumerate(
+            itertools.zip_longest(a_lines, b_lines, fillvalue="<missing>"), 1
+        ):
             if x != y:
                 print("    expression %d: %s %r vs %s %r" % (line, ref_name, x, name, y), file=sys.stderr)
 sys.exit(1 if diff_found else 0)
@@ -932,42 +993,41 @@ for spelling in gc.PROFILE_SPELLINGS:
                          % (bound, flag, name, spelling, cls, vocab["real_desc"],
                             want))
         cases.append(case)
+if gc.REFERENCE_SPELLING not in gc.PROFILE_SPELLINGS:
+    sys.exit("FAIL: REFERENCE_SPELLING %r not in PROFILE_SPELLINGS %r"
+             % (gc.REFERENCE_SPELLING, gc.PROFILE_SPELLINGS))
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
     json.dump({"cases": cases}, fh)
+with open(os.path.join(tmp, "profile-spellings.txt"), "w") as fh:
+    fh.write("\n".join(gc.PROFILE_SPELLINGS) + "\n")
 PYEOF
 
 ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" \
   > "$TMP/profile.log" 2>&1 ||
   { tail -20 "$TMP/profile.log" >&2; fail "profile render failed"; }
 
-for case in okf-on-quoted okf-on-unquoted okf-on-boolean; do
-  grep -q -- "--profile okf" "$TMP/profile-$case.txt" ||
-    fail "the okf profile is missing with okf_enabled=1 ($case)"
-done
-for case in okf-off-quoted okf-off-unquoted okf-off-boolean; do
-  grep -q -- "--profile okf" "$TMP/profile-$case.txt" &&
-    fail "the okf profile is present with okf_enabled=0 ($case)"
-done
-for case in opea-off-quoted opea-off-unquoted opea-off-boolean; do
-  grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
-    fail "the opea profile is present with deploy_opea=0 ($case)"
-done
-for case in websearch-on-quoted websearch-on-unquoted websearch-on-boolean; do
-  grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
-    fail "the agent profile is missing with agent_web_search_enabled=1 ($case)"
-done
-for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt "$TMP"/profile-*-boolean.txt; do
-  base=$(basename "$file")
-  case "$base" in
-    profile-websearch-on-*) ;;
-    *)
+# Drive every profile assertion loop from gc.PROFILE_SPELLINGS (#3414) so
+# adding or renaming a profile spelling is asserted automatically.
+while IFS= read -r spelling; do
+  grep -q -- "--profile okf" "$TMP/profile-okf-on-$spelling.txt" ||
+    fail "the okf profile is missing with okf_enabled=1 (okf-on-$spelling)"
+  grep -q -- "--profile okf" "$TMP/profile-okf-off-$spelling.txt" &&
+    fail "the okf profile is present with okf_enabled=0 (okf-off-$spelling)"
+  grep -q -- "--profile opea" "$TMP/profile-opea-off-$spelling.txt" &&
+    fail "the opea profile is present with deploy_opea=0 (opea-off-$spelling)"
+  grep -q -- "--profile agent" "$TMP/profile-websearch-on-$spelling.txt" ||
+    fail "the agent profile is missing with agent_web_search_enabled=1 (websearch-on-$spelling)"
+  for name in okf-on okf-off opea-off websearch-on; do
+    file="$TMP/profile-$name-$spelling.txt"
+    [ -f "$file" ] || fail "profile render output missing ($name-$spelling)"
+    if [ "$name" != "websearch-on" ]; then
       grep -q -- "--profile agent" "$file" &&
-        fail "the agent profile is present with agent_web_search_enabled=0 ($base)"
-      ;;
-  esac
-  grep -q -- "--profile legacy-query" "$file" &&
-    fail "the retired legacy-query profile is present in $base"
-done
+        fail "the agent profile is present with agent_web_search_enabled=0 ($name-$spelling)"
+    fi
+    grep -q -- "--profile legacy-query" "$file" &&
+      fail "the retired legacy-query profile is present in $name-$spelling"
+  done
+done < "$TMP/profile-spellings.txt"
 
 # ---------------------------------------------------------------------------
 # 4. The loud refusal: the validation play must ACCEPT the unquoted
@@ -1051,9 +1111,10 @@ judge_verdicts() {
   # unreachable/infra failure shows up as skipped!=0, ok!=expected,
   # unreachable>0, failed!=1, or item-count drift. The 128 raw (86
   # deduplicated) per-case verdicts collapse to ONE ansible-playbook launch.
-  # ANSIBLE_CONFIG=<empty temp ansible.cfg> + ANSIBLE_STDOUT_CALLBACK=default +
-  # ANSIBLE_FORCE_COLOR=0 + ANSIBLE_NOCOLOR=1 isolate the launch from any
-  # operator ansible.cfg callback or color env.
+  # Isolate the launch from any operator ansible.cfg or inherited ANSIBLE_*
+  # environment variables (callbacks, check mode, diff, color, stderr routing):
+  # strip every inherited ANSIBLE_* var, point ANSIBLE_CONFIG at a minimal
+  # temp ansible.cfg, and pin the default plain callback.
   python3 - "$TMP/all-verdicts.txt" "$TMP/validate.yml" "$TMP" <<'PYEOF'
 import json, os, re, subprocess, sys
 
@@ -1115,11 +1176,17 @@ log_path = os.path.join(tmp, "verdict-batch.log")
 with open(inv_path, "w") as fh:
     json.dump({"all": {"hosts": hosts}}, fh)
 with open(cfg_path, "w") as fh:
-    fh.write("")
+    fh.write("[defaults]\n")
 
-env = dict(os.environ, ANSIBLE_CONFIG=cfg_path,
-           ANSIBLE_STDOUT_CALLBACK="default",
-           ANSIBLE_FORCE_COLOR="0", ANSIBLE_NOCOLOR="1")
+# Strip every inherited ANSIBLE_* env var (callbacks, check mode, diff, color,
+# stderr routing) so operator shell settings cannot alter output or behavior.
+env = {k: v for k, v in os.environ.items() if not k.startswith("ANSIBLE_")}
+env.update(
+    ANSIBLE_CONFIG=cfg_path,
+    ANSIBLE_STDOUT_CALLBACK="default",
+    ANSIBLE_FORCE_COLOR="0",
+    ANSIBLE_NOCOLOR="1",
+)
 try:
     proc = subprocess.run(
         ["ansible-playbook", "-i", inv_path, playbook],
@@ -1137,20 +1204,28 @@ with open(log_path, "w") as fh:
 
 lines = [ln.rstrip("\r") for ln in proc.stdout.splitlines()]
 
-# Parse per-host PLAY RECAP by counter name (order- and extra-counter-agnostic)
+# Parse per-host PLAY RECAP strictly after the PLAY RECAP banner by counter
+# name (including underscore counters like failed_items, plus rescued/ignored)
 # and per-item failures from normalized lines.
+recap_start = None
+for idx, ln in enumerate(lines):
+    if re.match(r"^PLAY RECAP\s+\*+", ln):
+        recap_start = idx + 1
+if recap_start is None:
+    sys.exit("FAIL: batched verdict launch produced no PLAY RECAP banner "
+             "(rc %s) — debug the launch, not the verdict tables\n%s"
+             % (proc.returncode, "\n".join(lines[-20:])))
+
 recap = {}
-for ln in lines:
+for ln in lines[recap_start:]:
     m = re.match(r"^(case_\d+)\s+:\s+(.*)$", ln)
     if not m:
         continue
-    counters = dict(re.findall(r"([a-z]+)=(\d+)", m.group(2)))
-    recap[m.group(1)] = (
-        int(counters.get("ok", 0)),
-        int(counters.get("skipped", 0)),
-        int(counters.get("unreachable", 0)),
-        int(counters.get("failed", 0)),
-    )
+    counters = dict(re.findall(r"([a-z_]+)=(\d+)", m.group(2)))
+    recap[m.group(1)] = {
+        key: int(counters.get(key, 0))
+        for key in ("ok", "skipped", "unreachable", "failed", "rescued", "ignored")
+    }
 
 failed_items = {}
 for ln in lines:
@@ -1164,7 +1239,7 @@ def host_tail(host):
 
 # Empty recap is always a launch failure, regardless of return code.
 if not recap:
-    sys.exit("FAIL: batched verdict launch produced no play recap "
+    sys.exit("FAIL: batched verdict launch produced no play recap entries "
              "(rc %s) — debug the launch, not the verdict tables\n%s"
              % (proc.returncode, "\n".join(lines[-20:])))
 
@@ -1174,22 +1249,27 @@ for host in sorted(hosts):
         sys.exit("FAIL: verdict %s missing from PLAY RECAP (rc %s) — debug "
                  "the launch, not the verdict tables\n%s"
                  % (host, proc.returncode, host_tail(host)))
-    ok_cnt, skip_cnt, unr_cnt, fail_cnt = recap[host]
+    c = recap[host]
+    ok_cnt, skip_cnt, unr_cnt, fail_cnt = c["ok"], c["skipped"], c["unreachable"], c["failed"]
+    rescued_cnt, ignored_cnt = c["rescued"], c["ignored"]
     if unr_cnt != 0:
         sys.exit("FAIL: verdict %s unreachable (unreachable=%d, rc=%s) — debug "
                  "the launch, not the verdict tables\n%s"
                  % (host, unr_cnt, proc.returncode, host_tail(host)))
-    if skip_cnt != 0:
-        sys.exit("FAIL: verdict %s skipped %d task(s) (ok=%d, failed=%d, rc=%s) — "
-                 "the validation assert did not run cleanly\n%s"
-                 % (host, skip_cnt, ok_cnt, fail_cnt, proc.returncode, host_tail(host)))
+    if skip_cnt != 0 or rescued_cnt != 0 or ignored_cnt != 0:
+        sys.exit("FAIL: verdict %s unexpected counters (skipped=%d, rescued=%d, "
+                 "ignored=%d, ok=%d, failed=%d, rc=%s) — the validation assert "
+                 "did not run cleanly\n%s"
+                 % (host, skip_cnt, rescued_cnt, ignored_cnt, ok_cnt, fail_cnt,
+                    proc.returncode, host_tail(host)))
     raw_failed = failed_items.get(host, [])
     named = sorted(set(raw_failed))
     if not refuses:
         if fail_cnt != 0 or ok_cnt != 1 or named:
             sys.exit("FAIL: verdict %s expected every flag to validate but the play "
-                     "failed (ok=%d, failed=%d, named %s) — the table and the play "
-                     "disagree" % (host, ok_cnt, fail_cnt, named))
+                     "failed (rc=%s, ok=%d, failed=%d, named %s) — the table and "
+                     "the play disagree\n%s"
+                     % (host, proc.returncode, ok_cnt, fail_cnt, named, host_tail(host)))
     else:
         if fail_cnt == 0:
             sys.exit("FAIL: verdict %s expected the play to refuse %s but it "
@@ -1204,6 +1284,15 @@ for host in sorted(hosts):
         if named != refuses:
             sys.exit("FAIL: verdict %s refusal attribution drifted — expected %s, "
                      "the play named %s" % (host, refuses, named))
+
+any_expected_refuse = any(expected_refuses.values())
+if any_expected_refuse and proc.returncode == 0:
+    sys.exit("FAIL: batched verdict launch exited 0 despite expected refusals — "
+             "debug the launch")
+if not any_expected_refuse and proc.returncode != 0:
+    sys.exit("FAIL: batched verdict launch exited %d despite every host expecting "
+             "zero refusals — debug the launch\n%s"
+             % (proc.returncode, "\n".join(lines[-20:])))
 
 print("  validation-table verdicts: 1 batched multi-host launch (%d case hosts) over the judged case tables" % count)
 PYEOF

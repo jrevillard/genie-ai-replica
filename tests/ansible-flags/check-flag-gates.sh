@@ -106,7 +106,7 @@ EXPECTED_WORD_ACCEPTORS='["email_secure", "translation_cache"]'
 # the row and verdict counts and the gate green while the table no longer
 # exercises the capital spelling (#3388); the digest turns any value, row
 # or table verdict change into a mismatch.
-EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10, "37f815fec91f8d0cbc6df882698fd2facc00735d1c1f038cc9bc543ab718ef63"], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10, "b0be5d6ba6dbc3f989966d6762c10deb3bf34d6f1a6c4e84c6821cb046397928"], "okf_enabled->OKF_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "enable_observability->ENABLE_OBSERVABILITY": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12, "25559412ecbb46ca01bc67f3564a3779190897819a297da7512df5d1abf76f34"], "translation_cache->TRANSLATION_CACHE": [17, 16, "9be2dc9b1cd1c0f4152567aef0522a10e6b9003972b518c2943ad7c2bfb47498"], "email_secure->EMAIL_SECURE": [17, 16, "7a5d44fa5f44a4a534fdba9b2720dc9ffd988fdd5eb7057c73fad87c787963cb"]}'
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10, "37f815fec91f8d0cbc6df882698fd2facc00735d1c1f038cc9bc543ab718ef63"], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [12, 11, "ccce8d12f526eb9a2377adc7335de3c52e478dd6c521f5f38b2b237794d15a58"], "okf_enabled->OKF_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "enable_observability->ENABLE_OBSERVABILITY": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12, "25559412ecbb46ca01bc67f3564a3779190897819a297da7512df5d1abf76f34"], "translation_cache->TRANSLATION_CACHE": [17, 16, "9be2dc9b1cd1c0f4152567aef0522a10e6b9003972b518c2943ad7c2bfb47498"], "email_secure->EMAIL_SECURE": [17, 16, "7a5d44fa5f44a4a534fdba9b2720dc9ffd988fdd5eb7057c73fad87c787963cb"]}'
 
 # The flags the template RENDERS and the validation play validates, but no
 # playbook gate reads — a .env-only flag (#3408). Its spelling contract is
@@ -1333,6 +1333,12 @@ a quoted 0|"0"|false|accept
 # An empty or an unknown value must not disable streaming silently: the row
 # keeps the default on, and the table refuses the value outright.
 an empty string|""|absent|refuse
+# A YAML null is DEFINED: the pre-macro row read it as 'none' (in no
+# off-list) and rendered true; the flag01 macro's default(_, true) fires on
+# the falsy null, so neither branch fires and the row stays absent — the
+# backend's default (enabled). The play refuses the value either way
+# (#3411): the render contract for the null shape is pinned HERE.
+a null value|null|absent|refuse
 an unknown value|"maybe"|true|refuse
 CASES
 

@@ -220,8 +220,8 @@ def _load_expected_pointers():
 
 
 EXPECTED_POINTERS = _load_expected_pointers()
-EXPECTED_POINTER_OCCURRENCES = 1210
-EXPECTED_POINTER_FILES = 190
+EXPECTED_POINTER_OCCURRENCES = 1209
+EXPECTED_POINTER_FILES = 192
 
 # The pointer this gate exists for: the dataprep bools gate, named by
 # charts/genieai-umbrella/values.yaml since #3361. Its presence is a

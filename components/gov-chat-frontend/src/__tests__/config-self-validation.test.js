@@ -42,6 +42,15 @@ describe('runtime config self-validation', () => {
   it.each(configs)('$name satisfies the schema it declares', ({ path }) => {
     const doc = JSON.parse(fs.readFileSync(path, 'utf8'));
 
+    // The document must DECLARE a schema before its self-agreement can be
+    // asserted: Ajv compiles a data-only document into a trivially-true
+    // schema, so a stripped `$schema`/`properties` block would pass the
+    // walk below vacuously — the gate gone silent, not gone green. A
+    // schema-less config is legal to the LOADER (a legacy config, not a
+    // violation), but not to the files that ship: they are the reference
+    // documents the flavour copies derive from.
+    expect(doc.properties).toBeTruthy();
+
     let validate;
     expect(() => {
       validate = new Ajv({ allErrors: true, strict: false }).compile(doc);

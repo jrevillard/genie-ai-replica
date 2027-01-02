@@ -19,12 +19,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { validateConfig, validateQuickHelpButtons } = require('../config-loader');
-const {
-  CONFIG_SOURCES,
-  SHIPPED_CONFIG_PATTERN,
-  shippedConfigFiles,
-  webConfigSource
-} = require('./helpers/configSources');
+const { CONFIG_SOURCES, shippedConfigFiles, webConfigSource } = require('./helpers/configSources');
 
 const SOURCES = CONFIG_SOURCES;
 
@@ -64,9 +59,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
     // The twin check is the point: a source that contributes no files
     // makes the whole test vacuous, and a vacuous pass reads as OK.
     for (const source of SOURCES) {
-      const files = fs.existsSync(source.dir)
-        ? fs.readdirSync(source.dir).filter((name) => SHIPPED_CONFIG_PATTERN.test(name))
-        : [];
+      const files = fs.existsSync(source.dir) ? shippedConfigFiles(source.dir) : [];
       expect(files.length).toBeGreaterThanOrEqual(1);
     }
   });
@@ -110,6 +103,30 @@ describe('Quick Help button contract across every shipped configuration', () => 
       expect(offenders).toEqual([]);
     }
   );
+
+  // The MOBILE bundled copy declares no schema (#3394), so the action
+  // structure the stripped schema block used to require is re-established
+  // here at data level: an `action` a button declares must carry BOTH
+  // prompts. A half-declared action passes the id and placement gates and
+  // renders a card — and on device the tap sends a null or empty prompt
+  // to the LLM, with no error anywhere. On the mobile source only: the
+  // web files are schema-gated at boot by the loader, and a structural
+  // pin over both sources would duplicate that verdict on the web.
+  it('mobile: every declared action carries both prompts', () => {
+    const source = SOURCES.find((s) => s.label.startsWith('mobile'));
+    expect(source).toBeTruthy();
+
+    const offenders = [];
+    for (const name of shippedFiles(source)) {
+      for (const button of buttonsOf(readJson(path.join(source.dir, name)))) {
+        if (button.action === undefined) continue;
+        if (button.action.visibleText === undefined || button.action.hiddenPrompt === undefined) {
+          offenders.push(`${name}:${button.id} = ${JSON.stringify(Object.keys(button.action))}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 
   // The web's composer entry: the shipped web configurations point the
   // just-chat button at the composer, and the served document's own

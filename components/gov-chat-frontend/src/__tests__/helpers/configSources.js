@@ -53,7 +53,6 @@ const webConfigSource = () => CONFIG_SOURCES.find((source) => source.label.start
 
 module.exports = {
   WEB_CONFIG_DIR,
-  MOBILE_CONFIG_DIR,
   SHIPPED_CONFIG_PATTERN,
   CONFIG_SOURCES,
   shippedConfigFiles,

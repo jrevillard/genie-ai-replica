@@ -10,9 +10,9 @@ owner: "docs-stewards"
 last_reviewed: 2026-11-17
 pins:
   - "components/gov-chat-backend/src/host/tracing.js:18: const SERVICE_NAME = 'backend';"
-  - "deploy/ansible/templates/env.j2:778: KONG_TRACING_INSTRUMENTATIONS={{ kong_tracing_instrumentations | default('request', true) }}"
+  - "deploy/ansible/templates/env.j2:784: KONG_TRACING_INSTRUMENTATIONS={{ kong_tracing_instrumentations | default('request', true) }}"
   - "docker-compose.yaml:377: KONG_TRACING_INSTRUMENTATIONS=${KONG_TRACING_INSTRUMENTATIONS:-request}"
-  - 'docker-compose.yaml:3794: #   - "${GRAFANA_PORT:-3002}:3000"'
+  - 'docker-compose.yaml:3795: #   - "${GRAFANA_PORT:-3002}:3000"'
 ---
 
 The observability stack has **two layers** with different defaults. VictoriaLogs

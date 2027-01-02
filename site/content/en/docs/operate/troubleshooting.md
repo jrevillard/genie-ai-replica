@@ -10,8 +10,8 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-19
 pins:
   - "components/gov-chat-backend/src/host/chat/query-service.js:1777: if (conversation) {"
-  - "docker-compose.yaml:3516: otel-collector:"
-  - "docker-compose.yaml:3580: max_attempts: 60"
+  - "docker-compose.yaml:3517: otel-collector:"
+  - "docker-compose.yaml:3581: max_attempts: 60"
 ---
 
 This page lists the problems operators hit most often, the first place to look,

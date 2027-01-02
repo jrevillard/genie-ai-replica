@@ -834,22 +834,37 @@ if "{% if" in lines[start]:
     # the if/endif balance and cut the line that closes the block at the
     # closing endif — everything after it is another row's template, and
     # carrying it would render a variable this gate does not bind.
+    # The same chain shape puts the PREVIOUS row's `{% endif %}` BEFORE
+    # the row's own opener on the START line: the walk begins at the
+    # row's own `{% if` and everything before it is dropped, or the
+    # leading endif would drive the balance negative and the block would
+    # swallow the rest of the template.
     balance = 0
-    for line in lines[start:]:
-        cut = None
+    for number, line in enumerate(lines[start:], start):
         piece = line
+        begin = 0
         position = 0
+        if number == start:
+            own = IF_RE.search(piece)
+            if own is None:
+                sys.exit("the %s row in %s opens no conditional" % (flag, envj2))
+            begin = own.start()
+            position = own.end()
+            balance = 1
+        cut = None
         while True:
             next_if = IF_RE.search(piece, position)
             next_endif = ENDIF_RE.search(piece, position)
-            if balance == 0 and next_if is None:
-                break
             if next_endif is not None and (next_if is None or next_endif.start() < next_if.start()):
                 balance -= 1
                 if balance == 0:
-                    cut = next_endif.end()
-                    # the endif tag runs to its own closing %}
-                    cut = piece.index("%}", cut) + 2
+                    # the endif tag runs to its own closing %} — a tag
+                    # that never closes is a malformed template, and the
+                    # diagnostic must name it, not raise a traceback
+                    close = piece.find("%}", next_endif.end())
+                    if close == -1:
+                        sys.exit("the %s row in %s carries a malformed endif tag" % (flag, envj2))
+                    cut = close + 2
                     break
                 position = next_endif.end()
             elif next_if is not None:
@@ -858,10 +873,10 @@ if "{% if" in lines[start]:
             else:
                 break
         if cut is not None:
-            block.append(piece[:cut])
+            block.append(piece[begin:cut])
             break
-        block.append(piece)
-        if balance == 0 and len(block) > 1:
+        block.append(piece[begin:])
+        if balance == 0:
             break
     else:
         if balance != 0:
@@ -1107,7 +1122,7 @@ a quoted capital True|"True"|1|accept
 a quoted capital False|"False"|0|accept
 an unset flag|unset|absent|-
 an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+an empty string|""|1|refuse
 CASES
 
 # The COUPLINGS are pinned like the expressions: the flag -> variable rows

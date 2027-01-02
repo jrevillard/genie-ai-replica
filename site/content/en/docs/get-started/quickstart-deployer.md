@@ -8,7 +8,7 @@ owner: docs-stewards
 last_reviewed: 2026-09-19
 pins:
   - "env:1422: # KEYCLOAK_VERIFY_EMAIL=true"
-  - "docker-compose.yaml:3434: KEYCLOAK_VERIFY_EMAIL=${KEYCLOAK_VERIFY_EMAIL:-true}"
+  - "docker-compose.yaml:3435: KEYCLOAK_VERIFY_EMAIL=${KEYCLOAK_VERIFY_EMAIL:-true}"
   - "configs/keycloak/genie-realm.yaml:8: verifyEmail: $(env:KEYCLOAK_VERIFY_EMAIL)"
   - "configs/keycloak/genie-realm.yaml:18: smtpServer:"
 ---

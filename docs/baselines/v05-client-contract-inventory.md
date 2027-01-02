@@ -4,7 +4,7 @@
 - **Story:** #1947 — PRD agentic-foundations, story 1.9 (Epic 1 / stage S3, gate V05)
 - **Scope:** the ACTUAL API / SSE / error contract surface the Node BFF (`components/gov-chat-backend`) serves on the chat path, read from code — every route, SSE frame type, metadata field, error shape and status code, with file:line references into this checkout. The overlay services (chatqna, retriever, …) are covered by V02; the okf-server REST surface by its own docs; only the client-facing BFF surface is inventoried here.
 - **Method:** read from code at the referenced lines; nothing inferred from swagger comments (the `@swagger` blocks are checked against the handlers and noted where they disagree). The regression-coverage map names the suite and the assertion set that pins each surface today. The gaps are numbered and are the pre-S3-exit work items.
-- **Status:** recorded 2026-11-20, branch `feat/agentic-foundations/1-9-…`, baseline `8e26b872`.
+- **Status:** point-in-time baseline recorded 2026-11-20, branch `feat/agentic-foundations/1-9-…`, baseline `8e26b872` (§5 error-surface pointers updated in place after the backend hexagon migration to `src/host/main.js` and `src/host/http/routers/query-routes.js`; other sections retain their original `8e26b872` snapshot paths and line numbers).
 
 ---
 
@@ -78,8 +78,8 @@ Assembled by chatqna and forwarded verbatim (`genie-ai-overlay/chatqna/genieai_c
 ## 5. The error surface (global)
 
 - **Global error middleware** (`src/host/main.js:540-577`): typed errors (`AppError` subclasses) carry `statusCode`; an error carrying an explicit `body` object (e.g. `VlUnavailableError`) forwards that body verbatim (`{error, message}` shapes survive); otherwise `500 {message:'Internal server error', error?: err.message in development}`.
-- **404 handler** (`index.js:540-547`): `{message:'Resource not found'}` for every unmatched route.
-- **`process.on('unhandledRejection')`** (`index.js:989-998`): logs and `process.exit(1)` — a dangling rejection takes the process down; the streaming route deliberately awaits its translation chain for this reason (`query-routes.js:557-562`).
+- **404 handler** (`src/host/main.js:579-586`): `{message:'Resource not found'}` for every unmatched route.
+- **`process.on('unhandledRejection')`** (`src/host/main.js:1125-1134`): logs and `process.exit(1)` — a dangling rejection takes the process down; the streaming route deliberately awaits its run and post-stream translation chain for this reason (`src/host/http/routers/query-routes.js:400-410`, `services/agent-frame-writer.js:750-766`, `src/host/http/routers/query-routes.js:755-759`).
 - The language refusal body (`unsupportedLanguageBody`, via `:104-114`) names the refused side and never echoes the caller's raw value back.
 
 ## 6. The language + answer-translation contract

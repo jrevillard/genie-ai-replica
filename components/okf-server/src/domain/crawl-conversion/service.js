@@ -377,12 +377,12 @@ function createCrawlConversionService(deps) {
   // internal start paths and the surface — gets the leased reservation and
   // a second wiring cannot un-lease a conversion by passing raw fns.
   const reserveConversion = (repoId) => {
-    const settle = rawReserveSlot(repoId);
+    const reservation = rawReserveSlot(repoId);
     stampConversionLease(repoId);
-    return settle;
+    return reservation;
   };
-  const releaseConversion = (repoId, settle) => {
-    rawReleaseSlot(repoId, settle);
+  const releaseConversion = (repoId, reservation) => {
+    rawReleaseSlot(repoId, reservation);
     releaseConversionLease(repoId);
     stopLeaseHeartbeatIfIdle();
   };
@@ -404,12 +404,11 @@ function createCrawlConversionService(deps) {
     if (!repoId) {
       throw new Error('beginZipRun requires a repo_id — the reservation names a repository');
     }
-    const settle = reserveConversion(repoId);
-    return { repo_id: repoId, settle };
+    return { repo_id: repoId, reservation: reserveConversion(repoId) };
   }
   function endZipRun(handle) {
     if (!handle) return;
-    releaseConversion(handle.repo_id, handle.settle);
+    releaseConversion(handle.repo_id, handle.reservation);
   }
 
   // ── the durable arm registry (#2525) ────────────────────────────────────
@@ -688,10 +687,9 @@ function createCrawlConversionService(deps) {
    * @param {string} repoId
    * @param {{file_id: string, url: string|null, crawl_job_id: string|null,
    *   fields: object, file_hash: string|null}} p
-   * @returns {{file_name: string|null, size_bytes: number|null}} the size
-   *   authority — the metadata fetch already succeeded, so the cap/mode-A
-   *   guards stay armed even when the provenance row failed (fail-soft).
-   *   Throws only through the FATAL source_documents[] vocabulary.
+   * The size authority travels with `fields` (the caller derived it from the
+   * one metadata fetch) — this function returns nothing; it either stamps or
+   * throws through the FATAL source_documents[] vocabulary.
    */
   async function stampSourceDocument(repoId, { file_id, url, crawl_job_id, fields, file_hash }) {
     // The editor panel's provenance row is FAIL-SOFT (W-A364 review F1): a
@@ -788,7 +786,6 @@ function createCrawlConversionService(deps) {
         { repo_id: repoId, file_id, error: err.message }
       );
     }
-    return { file_name: fields.file_name, size_bytes: fields.size_bytes };
   }
 
   async function runConversion(job) {
@@ -1178,7 +1175,7 @@ function createCrawlConversionService(deps) {
     // is the guard — claimed synchronously by the one shared implementation, so
     // the repo is invisible to a second start (either path) for the whole of
     // the awaited window below (issue #1684).
-    const settleInFlight = reserveConversion(repo_id);
+    const reservation = reserveConversion(repo_id);
 
     // ONE token per run: the `started_at` every write of this run carries. It
     // identifies the run that owns the conversion slot, which is what the
@@ -1268,14 +1265,16 @@ function createCrawlConversionService(deps) {
       // document even while the conversion is still queued — and its size
       // doubles as the cap/mode-A guard + progress total for the run. The
       // durable source_documents[] entry inside is FATAL (see there).
-      const sourceMeta = await stampSourceDocument(repo_id, {
+      await stampSourceDocument(repo_id, {
         file_id,
         url,
         crawl_job_id,
         fields,
         file_hash: (meta && meta.file_hash) || null
       });
-      sourceSize = sourceMeta && Number.isFinite(sourceMeta.size_bytes) ? sourceMeta.size_bytes : null;
+      // The size authority rides `fields` (the #1743 coercion of the ONE
+      // metadata fetch) — the stamp either landed or threw.
+      sourceSize = Number.isFinite(fields.size_bytes) ? fields.size_bytes : null;
     } catch (err) {
       // A refused start restores a prior TERMINAL conversion record — the
       // documents path's own comment applies verbatim: a healthy 'done' with
@@ -1304,7 +1303,7 @@ function createCrawlConversionService(deps) {
         }
       }
       // The reservation must not outlive a failed start — the repo is free again.
-      releaseConversion(repo_id, settleInFlight);
+      releaseConversion(repo_id, reservation);
       throw err;
     }
     const job = {
@@ -1348,7 +1347,7 @@ function createCrawlConversionService(deps) {
         // background promise never surfaces as an unhandled rejection.
       } finally {
         if (acquired) releaseSlot();
-        releaseConversion(repo_id, settleInFlight);
+        releaseConversion(repo_id, reservation);
       }
     })();
     // The runner swallows its own errors (the terminal state is recorded by

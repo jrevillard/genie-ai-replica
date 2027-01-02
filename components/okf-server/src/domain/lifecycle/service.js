@@ -248,7 +248,7 @@ function createLifecycle({
   function nameWithImport(name, entry) {
     const stamp = entry && entry.imported_at;
     const day = typeof stamp === 'string' && !Number.isNaN(Date.parse(stamp)) ? stamp.slice(0, 10) : null;
-    return day ? `${name} (imported ${day})` : String(name);
+    return day ? `${name} (imported ${day})` : name;
   }
 
   async function sourcesBusyBlocker(repo) {

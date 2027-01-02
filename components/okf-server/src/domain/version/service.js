@@ -248,8 +248,14 @@ function createVersionService(deps) {
       if ((await store.hasPendingBundles(repo_id)).length > 0) {
         const freshRepo = await store.fetchRepoDoc(repo_id);
         const record = freshRepo && freshRepo.conversion;
-        const recordLive = !!(record && record.status != null && !TERMINAL_STATES.includes(record.status));
-        if (!recordLive) {
+        // `status == null` counts as CLOSED on purpose: a record-less repo
+        // reconciles (the 'nothing in flight' case), and a status-less
+        // record cannot name a live run. The terminal predicate is NOT
+        // crawl-conversion's isTerminal() here — it treats a status-less
+        // record as LIVE (defer), the one arm the rule deliberately
+        // inverts; the vocabulary itself is the same constant.
+        const recordClosed = !record || record.status == null || TERMINAL_STATES.includes(record.status);
+        if (recordClosed) {
           try {
             const res = await backingFiles.markIngested(repo_id);
             logger.info('Stale Pending bundle zip(s) reconciled to Ingested at mint', {

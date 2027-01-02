@@ -929,7 +929,7 @@ function createProducerDocumentsService(deps) {
     // was refused. The cheap shape validations above still come first, so a
     // malformed request keeps its own VALIDATION_ERROR.
     await crawlConversion.sweepInterruptedOnce();
-    const settleInFlight = crawlConversion.reserveConversion(repo_id);
+    const reservation = crawlConversion.reserveConversion(repo_id);
 
     // Idempotency contract (story 7.7): a document stamped by a DIFFERENT,
     // still-existing OKF repository is a 409 — the UI badge is advisory only.
@@ -1100,7 +1100,7 @@ function createProducerDocumentsService(deps) {
       }
       // The reservation must not outlive a failed start — the repo is free again.
       claims.releaseContent(repo_id, claimed);
-      crawlConversion.releaseConversion(repo_id, settleInFlight);
+      crawlConversion.releaseConversion(repo_id, reservation);
       throw err;
     }
     // The sources are stamped: from here on the DUPLICATE_CONTENT gate reads
@@ -1132,7 +1132,7 @@ function createProducerDocumentsService(deps) {
         // Terminal state already recorded by runDocumentsConversion.
       } finally {
         if (acquired) crawlConversion.releaseSlot();
-        crawlConversion.releaseConversion(repo_id, settleInFlight);
+        crawlConversion.releaseConversion(repo_id, reservation);
       }
     })();
     // The runner swallows its own errors (the terminal state is recorded by

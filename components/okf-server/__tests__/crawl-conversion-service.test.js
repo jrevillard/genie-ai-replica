@@ -571,6 +571,17 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     authedAxios.patch = jest.fn().mockResolvedValue({});
   });
 
+  /** The ONE metadata fetch + the ONE download, queued in the order the
+   * start consumes them (the flow's whole authedAxios.get shape). */
+  function queueSource(meta) {
+    authedAxios.get.mockResolvedValueOnce({ status: 200, data: { file: meta } });
+    authedAxios.get.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-length': '0' },
+      data: Readable.from([])
+    });
+  }
+
   /** Intercept the THREE shared statements by SHAPE and delegate everything
    * else to the suite's default — robust against the query count the
    * once-per-process sweep adds in front of a start. Returns the restore. */
@@ -598,15 +609,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // so a crawled corpus was invisible to it in both directions. The
     // entry is the same collection and the same shape the documents path
     // writes, with the content hash the gate matches on.
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md', file_hash: 'HASH-C1' } }
-    });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
+    queueSource({ file_name: 'crawl.md', file_size: 96, file_type: 'md', file_hash: 'HASH-C1' });
     await startJob();
     await waitForTerminal();
 
@@ -699,15 +702,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // file's okf_repo_id stamp — the crawl path used to leave it unstamped,
     // so a crawled file could be document-imported elsewhere without the
     // per-file guard noticing.
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
-    });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
+    queueSource({ file_name: 'crawl.md', file_size: 96, file_type: 'md' });
     await startJob();
     await waitForTerminal();
 
@@ -719,15 +714,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
   });
 
   test('a stamp failure of the doc-repo PATCH is fail-soft — the conversion completes', async () => {
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
-    });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
+    queueSource({ file_name: 'crawl.md', file_size: 96, file_type: 'md' });
     authedAxios.patch.mockRejectedValueOnce(new Error('doc-repo down'));
     await startJob();
     const terminal = await waitForTerminal();
@@ -752,15 +739,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
       if (t.includes('source_document:')) throw new Error('db down for the provenance row');
       return original(aql, bind);
     });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      data: { file: { file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' } }
-    });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
+    queueSource({ file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' });
     try {
       await startJob();
       await waitForTerminal();
@@ -810,15 +789,7 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // queued in the order the start consumes them. (The dead second pair a
     // draft of this test queued misled a reader into thinking the start
     // fetches meta twice — W-A364 fix-review nit 2.)
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md' } }
-    });
-    authedAxios.get.mockResolvedValueOnce({
-      status: 200,
-      headers: { 'content-length': '0' },
-      data: Readable.from([])
-    });
+    queueSource({ file_name: 'crawl.md', file_size: 96, file_type: 'md' });
     // The restriction read is a DOCUMENT read (store.fetchRepoDoc), and it
     // is the repo doc's FIRST document read of the start (the queued write
     // and the durable upsert are queries; the REPO-GONE guard reads only

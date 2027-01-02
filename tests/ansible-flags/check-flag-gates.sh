@@ -688,8 +688,9 @@ PYEOF
 if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" "$TMP/out-quoted-word.txt" <<'PYEOF'
 import json, re, sys
 # The spelling NAME comes from the file convention (out-<spelling>.txt), not
-# a hand-held tuple: a fifth spelling added to the run loop is then compared
-# automatically, instead of being silently truncated away by a hard count.
+# a hand-held tuple: a spelling added to the run loop and to the invocations
+# below is then compared without touching a name tuple, instead of being
+# silently truncated away by a hard count.
 spellings = {}
 for path in sys.argv[1:]:
     name = re.search(r"out-([\w-]+)\.txt$", path).group(1)

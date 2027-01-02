@@ -23,8 +23,7 @@
 #   ansible-playbook -i inventory/gitlab-runner.ini gitlab-runner.yml --vault-id gitlab@prompt
 #
 # Prerequisites:
-#   ansible-galaxy collection install -r requirements.yml \
-#     || ansible-galaxy collection install --offline --force -r requirements-git.yml
+#   ansible-galaxy collection install --offline --force -r requirements-git.yml
 #
 # Tags:
 #   docker  - Install Docker only

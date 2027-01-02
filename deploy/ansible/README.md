@@ -4,17 +4,16 @@ Automated Docker Swarm deployment for GENIE.AI using Ansible with per-environmen
 
 ## Prerequisites
 
-- **ansible-core 2.19+** (control machine) — the floor the community.general
-  release the range resolves to declares (>=2.19 for the 14.x line). Below
-  it the collections still install and only warn at load time; see
-  [Collection install](#collection-install)
-- **community.docker** collection (the range in `requirements.yml` resolves to
-  the newest release matching it)
+- **ansible-core 2.19+** (control machine) — the floor `community.general`
+  14.1.0 declares (>=2.19 for the 14.x line). Below it the collections still
+  install and only warn at load time; see [Collection install](#collection-install)
+- **community.docker** collection (installed from the git-pinned offline
+  manifest `requirements-git.yml` during the `galaxy.ansible.com` incident)
 - **SSH access** to the target node (password or key-based)
 - **Ansible Vault password** per environment
 - **Git deploy key** on the target node (for `git clone`)
-- **git** on the control machine, and **network access to github.com** — needed
-  only by the fallback install (see [Collection install](#collection-install))
+- **git** on the control machine, and **network access to github.com** —
+  required by the active offline install (see [Collection install](#collection-install))
 
 #### SSH Key Setup
 
@@ -35,51 +34,49 @@ Set `ansible_ssh_private_key_file` in your inventory `[all:vars]` if using a non
 
 #### Collection install
 
-The collections come from `galaxy.ansible.com`, from `requirements.yml`.
-While galaxy's API is unreachable (HTTP 503, official maintenance), the
-install **falls back** to `requirements-git.yml`, which carries the same
-releases taken from git:
+> **Security notice (#3429 — `galaxy.ansible.com` supply-chain incident):**
+> During the `galaxy.ansible.com` compromise, do **not** download collections
+> from `galaxy.ansible.com` even while it answers HTTP 200. Install ONLY from
+> the git-pinned offline manifest (`requirements-git.yml`), which fetches exact
+> commit SHAs directly from GitHub with `--offline` so `ansible-galaxy` never
+> contacts `galaxy.ansible.com`.
 
 ```bash
 cd deploy/ansible
-ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline --force -r requirements-git.yml
+ansible-galaxy collection install --offline --force -r requirements-git.yml
 ```
 
-The first command stays the normal one: when galaxy answers it succeeds
-and the fallback is not used. Nothing is switched back by hand when the
-outage ends — the fallback simply stops being reached.
+`--offline` keeps `ansible-galaxy` off `galaxy.ansible.com` entirely: its
+resolver never contacts galaxy for any dependency, so a manifest that forgot
+one fails loudly naming the requirement it could not satisfy. `--force`
+reinstalls the pinned commit over any previously installed collection (without
+it, ansible-core compares the commit SHA against the installed version string
+through `LooseVersion`, which raises on a SHA).
 
-`--offline` keeps the fallback off galaxy entirely: its resolver never
-asks galaxy for a dependency, so a fallback manifest that forgot one
-fails naming the requirement it could not satisfy instead of a galaxy
-error that blames the outage.
+Three things to know about the git-pinned manifest:
 
-One deliberate difference from CI: CI falls back only when the failure is
-one of the endpoint failure shapes ansible-core raises, so a canonical
-manifest broken for another reason fails the job loudly. The command above
-falls back on any failure of the first command — if the fallback was not
-needed and the first command failed, read the error rather than assuming
-the outage.
-
-Three things to know about the fallback:
-
-- **It installs the SAME source releases the canonical manifest would.**
-  `requirements.yml` asks for `">=4.0.0"`, which resolves to the NEWEST
-  matching release — `community.general` 14.1.0 and `community.docker`
-  5.4.2 today. The fallback pins exactly those, so it is not a different
-  set of sources (the bytes differ — galaxy serves a signed tarball, the
-  fallback builds the tree from the same commit). The pins are a DATE:
-  when galaxy serves a newer release, the `docs:validate` job names the
-  difference on the merge request, and bumping the pin stays a
-  deliberate edit.
-- **Its pins are commits, so they are immutable.** A git tag can be
-  moved; a commit SHA cannot. Upgrading the fallback's collections is a
+- **It installs the verified upstream release commits directly from GitHub.**
+  `requirements-git.yml` pins the exact peeled release-tag commits
+  (`community.general` 14.1.0, `community.docker` 5.4.2,
+  `community.library_inventory_filtering_v1` 1.1.5), and the `docs:validate`
+  CI job verifies those commits against the upstream tags on every pipeline.
+- **Its pins are commits, so they are immutable.** A git tag can be moved; a
+  commit SHA cannot. Upgrading collections while on this manifest is a
   deliberate edit of the SHA in `requirements-git.yml`.
-- **After the outage, re-run the install with `-U`** to pick up the
-  newest release again. The `">=4.0.0"` range is satisfied by the pinned
-  release, so a plain re-run prints "Nothing to do" and leaves the
-  operator on the fallback's version.
+- **Re-enabling `galaxy.ansible.com` after the incident is cleared is an
+  explicit opt-in.** Do not switch back while the incident is active — galaxy
+  answering HTTP 200 does not make it trustworthy. Once the incident is
+  resolved:
+  - In GitLab CI (`docs:validate`), set `ANSIBLE_GALAXY_SOURCE=galaxy` (it
+    tries `requirements.yml` with a 900 s timeout and falls back to
+    `requirements-git.yml` only on galaxy endpoint failure shapes; unknown
+    values fail loudly, and the default is `git`).
+  - On a control machine, once the incident is cleared, run
+    `ansible-galaxy collection install -U -r requirements.yml` (the `-U` picks
+    up newer releases; the `">=4.0.0"` range is already satisfied by the
+    pinned versions, so a plain re-run without `-U` prints "Nothing to do").
+    Never chain `requirements.yml || requirements-git.yml` during the incident,
+    as the first command contacts `galaxy.ansible.com` immediately.
 
 > **A galaxy version range does not adapt the install to your
 > controller.** It resolves the newest release matching it —
@@ -98,9 +95,8 @@ Three things to know about the fallback:
 ```bash
 cd deploy/ansible
 
-# 1. Install Ansible collections (the fallback covers a galaxy outage)
-ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline --force -r requirements-git.yml
+# 1. Install Ansible collections (git-pinned offline manifest during the galaxy incident)
+ansible-galaxy collection install --offline --force -r requirements-git.yml
 
 # 2. Create inventory for your environment
 cp inventory/inventory.example inventory/my-env.ini

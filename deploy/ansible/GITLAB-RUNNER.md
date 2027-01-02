@@ -39,24 +39,23 @@ Ansible playbook to install and configure a GitLab Runner with Docker executor f
 
 ### Control machine (where you run ansible-playbook)
 
-The collections come from `galaxy.ansible.com`. While its API is
-unreachable (HTTP 503, official maintenance), the install falls back to
-the git-pinned `requirements-git.yml`, which needs **git** and **network
-access to github.com**:
+During the `galaxy.ansible.com` supply-chain incident (#3429), do **not**
+install collections from `galaxy.ansible.com` even while it answers HTTP 200.
+Install ONLY from the git-pinned offline manifest `requirements-git.yml`,
+which fetches exact commit SHAs directly from GitHub and needs **git** and
+**network access to github.com**:
 
 ```bash
-ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline --force -r requirements-git.yml
+ansible-galaxy collection install --offline --force -r requirements-git.yml
 ```
 
-The first command stays the normal one — when galaxy answers it succeeds
-and the fallback is not used. `--offline` keeps the fallback off galaxy
-entirely, so a fallback manifest that forgot a dependency fails naming
-the requirement it could not satisfy; `--force` makes the fallback work
-over a collection that is already installed — the state a control machine
-is left in when the first command failed part-way through the set, and the
-state it is in when the installed version no longer satisfies the range
-(a pre-outage deploy, before the range was tightened).
+`--offline` keeps `ansible-galaxy` off `galaxy.ansible.com` entirely, so a
+manifest that forgot a dependency fails loudly naming the requirement it could
+not satisfy instead of contacting galaxy; `--force` reinstalls the pinned
+commit over any already-installed collection. Once the `galaxy.ansible.com`
+incident is resolved, re-enabling `requirements.yml` is an explicit opt-in
+(`ANSIBLE_GALAXY_SOURCE=galaxy` in CI, or `ansible-galaxy collection install -U -r requirements.yml`
+locally) — see [Collection install](README.md#collection-install).
 
 The control machine needs **ansible-core 2.19+** — the floor
 `community.general` 14.1.0 declares (`--offline` itself is known to
@@ -64,15 +63,6 @@ ansible-core since 2.14; the floor is the collection's, not the flag's). A
 controller below the floor still installs the collection and only warns at
 load time that it does not support that ansible-core — see
 [Collection install](README.md#collection-install).
-
-One deliberate difference from CI: CI falls back only when the failure is
-one of the endpoint failure shapes ansible-core raises, so a canonical
-manifest broken for another reason fails the job loudly — the contract and
-its rationale live in
-[Collection install](README.md#collection-install). The command above
-falls back on any failure of the first command — if the fallback was not
-needed and the first command failed, read the error rather than assuming
-the outage.
 
 ### Target host
 
@@ -98,9 +88,8 @@ This token goes into the Ansible vault (see Quick Start below).
 ```bash
 cd deploy/ansible
 
-# 1. Install Ansible collections (the fallback covers a galaxy outage)
-ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline --force -r requirements-git.yml
+# 1. Install Ansible collections (git-pinned offline manifest during the galaxy incident)
+ansible-galaxy collection install --offline --force -r requirements-git.yml
 
 # 2. Create inventory (or use existing gitlab-runner.ini)
 # Edit inventory/gitlab-runner.ini with your host IP

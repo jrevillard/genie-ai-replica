@@ -1,15 +1,18 @@
 ---
-# The canonical install manifest: the collections come from
-# galaxy.ansible.com. While galaxy's API is unreachable (HTTP 503,
-# official maintenance — #3263) the install FALLS BACK to
-# requirements-git.yml, which carries the same releases taken from git.
-# The fallback is used only while galaxy itself is the thing that
-# failed; when galaxy answers, this file is used again — nothing has to
-# be switched back by hand.
+# The galaxy.ansible.com install manifest — DISABLED BY DEFAULT during the
+# galaxy.ansible.com supply-chain incident (#3429). Do NOT install from this
+# file until the incident is resolved; use the git-pinned offline manifest
+# instead (`ansible-galaxy collection install --offline --force -r requirements-git.yml`).
+#
+# Re-enabling this manifest is an explicit opt-in: set
+# ANSIBLE_GALAXY_SOURCE=galaxy in CI (which still falls back to
+# requirements-git.yml on galaxy endpoint failures or timeout) or run
+# `ansible-galaxy collection install -r requirements.yml` on the control
+# machine once galaxy.ansible.com is trusted again.
 #
 # A collection added here must be declared in requirements-git.yml too,
-# and needs a public git repository: the fallback cannot install what has
-# no public source. The docs:validate job asserts the first half.
+# and needs a public git repository: the offline manifest cannot install
+# what has no public source. The docs:validate job asserts the first half.
 collections:
   - name: community.docker
     version: ">=4.0.0"

@@ -1,28 +1,29 @@
 ---
-# The FALLBACK install manifest: the same collections as requirements.yml,
-# taken from git instead of galaxy. It is used only while
-# galaxy.ansible.com's API is unreachable (HTTP 503, official
-# maintenance — #3263); when galaxy answers, this file and the CI arm
-# that reads it are REMOVED — the removal is tracked in #3272, not left
-# to be remembered. The `docs:validate` job installs from
-# requirements.yml and falls back to this file when, and only when, the
-# galaxy endpoint is the thing that failed; when galaxy answers,
-# requirements.yml is used again. Nothing is switched back by hand.
+# The ACTIVE default install manifest during the galaxy.ansible.com
+# supply-chain incident (#3429): the same collections as requirements.yml,
+# pinned to exact commit SHAs and taken directly from GitHub git
+# repositories so neither CI nor deployers contact galaxy.ansible.com.
+# Install with `--offline --force` (see deploy/ansible/README.md).
 #
-# The releases below are the ones the ranges in requirements.yml resolve
-# to today (community.general 14.1.0, community.docker 5.4.2). The
-# fallback therefore installs the SAME source release the canonical
-# manifest would, not a different set. The SHAs are a DATE, though: when
-# galaxy serves a newer release the two paths diverge, and the docs:validate
-# job names the difference on the merge request rather than leaving it to
-# be found during an outage.
+# Re-enabling requirements.yml (galaxy.ansible.com) after the incident is
+# cleared is an explicit opt-in: set ANSIBLE_GALAXY_SOURCE=galaxy in CI or
+# run `ansible-galaxy collection install -r requirements.yml` locally.
+# Do NOT remove this file or its CI path during the incident (#3272 stays
+# deferred; galaxy answering does not make it trustworthy).
 #
-# Every collection the canonical manifest declares must be declared here
+# The releases below are the ones the ranges in requirements.yml resolved
+# to before the incident (community.general 14.1.0, community.docker 5.4.2,
+# community.library_inventory_filtering_v1 1.1.5). The SHAs are a DATE:
+# when galaxy is later re-enabled and serves a newer release, the
+# docs:validate job names the difference on the merge request rather than
+# leaving it silent.
+#
+# Every collection declared in requirements.yml must be declared here
 # too, and each one needs a public git repository — the assertion in the
-# docs:validate job enforces the first, and the second is the reason the
-# fallback cannot carry a galaxy-only collection. If the next collection
-# has no public repo, the fallback cannot stand in for it and the
-# fallback has to be rethought, not patched.
+# docs:validate job enforces the first, and the second is the reason this
+# manifest cannot carry a galaxy-only collection. If a future collection
+# has no public repo, this manifest cannot stand in for it and the offline
+# path has to be rethought, not patched.
 #
 # The refs are COMMIT SHAs, not tags: a git tag is a mutable pointer, and
 # `version:` on a git source is only a git ref — the installed

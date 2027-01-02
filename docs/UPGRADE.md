@@ -49,69 +49,59 @@ backend's `AGENT_ENABLED`/`OPEA_HOST` rows are gone.
    `spec.chart.spec.version` label to the chart version at your tracked
    branch's tip after this lands.
 
-### The Ansible collections fall back to git while galaxy is unreachable
+### Ansible collections install from the git-pinned offline manifest during the galaxy.ansible.com incident (#3429)
 
-`galaxy.ansible.com`'s API answers HTTP 503 (official maintenance), and
-both `docs:validate` — and every deployment that installs the collections —
-depend on it. The install now **falls back**: the canonical
-`deploy/ansible/requirements.yml` (galaxy) is tried first, and
-`deploy/ansible/requirements-git.yml` — the same releases, taken from git —
-is used when the galaxy endpoint is the thing that failed.
+During the `galaxy.ansible.com` supply-chain compromise, do **not** download
+Ansible collections from `galaxy.ansible.com` even while it answers HTTP 200.
+Both `docs:validate` CI and deployment instructions now make the git-pinned
+offline manifest (`deploy/ansible/requirements-git.yml`) the **only** default
+install path — `ansible-galaxy` never contacts `galaxy.ansible.com` unless
+explicitly re-enabled after the incident is cleared.
 
 **What to do**: on the control machine, make sure **git** is installed and
-**github.com** is reachable, then re-run the install with the fallback
-armed:
+**github.com** is reachable, then install (or reinstall over any earlier
+galaxy install) with `--offline --force`:
 
 ```bash
 cd deploy/ansible
-ansible-galaxy collection install -r requirements.yml \
-  || ansible-galaxy collection install --offline --force -r requirements-git.yml
+ansible-galaxy collection install --offline --force -r requirements-git.yml
 ```
 
-The fallback installs the SAME source releases the canonical manifest resolves to
-today (`community.general` 14.1.0, `community.docker` 5.4.2), so it is not
-a different set of sources (the bytes differ — galaxy serves a signed
-tarball, the fallback builds the tree from the same commit). The pins are a
-DATE: when galaxy serves a newer release, the `docs:validate` job names the
-difference on the merge request, and bumping the pin stays a deliberate edit.
-When galaxy answers, the first command
-succeeds again and the fallback is not used — **nothing has to be switched
-back by hand**.
+`requirements-git.yml` pins exact peeled release-tag commits fetched directly
+from GitHub (`community.general` 14.1.0, `community.docker` 5.4.2,
+`community.library_inventory_filtering_v1` 1.1.5). `--offline` keeps the
+resolver off `galaxy.ansible.com` entirely (an unlisted dependency fails
+loudly naming the requirement it could not satisfy instead of contacting
+galaxy), and `--force` reinstalls the pinned commit over any already-installed
+collection. If the git-pinned install fails, it fails loudly — there is no
+fallback to `galaxy.ansible.com`.
 
-`--offline` keeps the fallback off galaxy entirely: its resolver never asks
-galaxy for a dependency, so a fallback manifest that forgot one fails
-naming the requirement it could not satisfy instead of a galaxy error that
-blames the outage.
+**Re-enabling `galaxy.ansible.com` after the incident is cleared** is an
+explicit opt-in (do NOT re-enable while the incident is active — galaxy
+answering HTTP 200 does not make it trustworthy):
 
-One deliberate difference from CI: CI falls back only when the failure is one
-of the endpoint failure shapes ansible-core raises, so a canonical manifest
-broken for another reason fails the job loudly — the contract and its
-rationale live in [`deploy/ansible/README.md`](../deploy/ansible/README.md#collection-install).
-The command above falls back
-on any failure of the first command — if the fallback was not needed and the
-first command failed, read the error rather than assuming the outage.
+- In GitLab CI (`docs:validate`), set `ANSIBLE_GALAXY_SOURCE=galaxy` (default:
+  `git`). The online branch tries `deploy/ansible/requirements.yml` with a
+  900 s timeout and falls back to `requirements-git.yml` only on galaxy
+  endpoint failure shapes; unknown values fail loudly. See
+  [`deploy/ansible/README.md`](../deploy/ansible/README.md#collection-install).
+- On a control machine, once the incident is cleared, run
+  `ansible-galaxy collection install -U -r requirements.yml` (the `-U` picks up
+  newer releases; the `">=4.0.0"` range is already satisfied by the pinned
+  versions, so a plain re-run without `-U` prints "Nothing to do").
 
-Three details a controller that already installed the collections should know:
+Two details a controller should know:
 
-- **A galaxy version range does not adapt the install to your controller.**
-  The `">=4.0.0"` range resolves the NEWEST release matching it —
-  `community.general` 14.1.0, the newest release, on every controller — and
-  ansible-core only started excluding a collection whose `requires_ansible`
-  the controller cannot satisfy in 2.21; before that the check was a
-  load-time warning. So `community.general` 14.x requires ansible-core
-  **>=2.19** and `community.docker` 5.4.2 requires **>=2.17**, wherever they
-  are installed — the fallback does not raise your floor. A controller below
-  the floor installs them and the collection warns at load time — the deploy
-  itself is unaffected (measured on ansible-core 2.17.12: the install
-  succeeds and the `cartesian` lookup resolves). Raise the controller to the
-  floor if you want the collection's own support.
-- **The fallback's pins are commits, so they are immutable.** A git tag can
-  be moved upstream; a commit SHA cannot. Upgrading the fallback's
+- **Controller floor is unchanged.** `community.general` 14.x requires
+  ansible-core **>=2.19** and `community.docker` 5.4.2 requires **>=2.17**,
+  wherever they are installed — the offline manifest does not raise your floor.
+  A controller below the floor installs them and the collection warns at load
+  time — the deploy itself is unaffected (measured on ansible-core 2.17.12:
+  the install succeeds and the `cartesian` lookup resolves). Raise the
+  controller to the floor if you want the collection's own support.
+- **The offline pins are commits, so they are immutable.** A git tag can be
+  moved upstream; a commit SHA cannot. Upgrading the offline manifest's
   collections is a deliberate edit of the SHA in `requirements-git.yml`.
-- **After the outage, re-run the install with `-U`** to pick up the newest
-  release again: the `">=4.0.0"` range is satisfied by the pinned release,
-  so a plain re-run prints "Nothing to do" and leaves the deployment on
-  the fallback's version.
 
 ### The legacy OPEA query family and its switches are removed (#3142, #3145)
 

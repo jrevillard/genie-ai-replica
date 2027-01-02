@@ -4531,8 +4531,8 @@ mobile:scheme-coherence:
 # --- Docs/Deploy validation ---
 
 # Validates Ansible playbooks (syntax) and YAML linting for deployment docs.
-# Covers MRs that only modify deploy/ansible/, docs/, or root-level files
-# where no component lint/test job would otherwise trigger.
+# Covers MRs that only modify deploy/ansible/, docs/, CHANGELOG.md, or
+# root-level files where no component lint/test job would otherwise trigger.
 docs:validate:
   image: python:3.11-slim
   stage: lint
@@ -4546,9 +4546,10 @@ docs:validate:
       fallback_keys:
         - "lint-docs-validate-pip-$CI_DEFAULT_BRANCH"
   before_script:
-    # git is needed on every run, not only on an outage day: the
-    # assertion below reads the upstream release tags to verify the
-    # fallback's pins, and python:3.11-slim ships no git.
+    # git is needed on every run: the default offline install clones the
+    # pinned git repositories in requirements-git.yml, and the assertion
+    # below reads upstream release tags to verify those pins;
+    # python:3.11-slim ships no git.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
     # The controller is pinned, not floating: the collections are pinned
     # too, and an unpinned controller makes the pair drift with PyPI's
@@ -4556,15 +4557,25 @@ docs:validate:
     # ansible-core that python:3.11 can install — 2.20+ needs python
     # >=3.12.
     - pip install --cache-dir .cache/pip 'ansible-core==2.19.15' yamllint packaging
-    # The install tries the CANONICAL manifest first — the same command
-    # the operator runs — and falls back to the git-pinned one when, and
-    # only when, the failure matches one of the endpoint failure shapes
-    # below. A canonical manifest broken for any other reason must fail
-    # this job, not be masked by the fallback. When galaxy answers, the
-    # canonical manifest is used again: nothing is switched back by hand.
+    # Supply-chain incident mitigation (#3429): during the galaxy.ansible.com
+    # compromise, CI installs ONLY from the git-pinned offline manifest
+    # (deploy/ansible/requirements-git.yml with --offline --force) by default
+    # and NEVER contacts galaxy.ansible.com. If the git-pinned install fails
+    # (or times out after 900 s), the job fails loudly with no online fallback.
     #
-    # The criterion is the galaxy ENDPOINT, and it is matched by the
-    # MESSAGE SHAPES ansible-core raises for it — not by the hostname.
+    # Re-enabling the online Galaxy manifest after the incident is cleared is
+    # an explicit opt-in via ANSIBLE_GALAXY_SOURCE (default: "git"):
+    #   - "git" (default, or empty): installs deploy/ansible/requirements-git.yml
+    #     with --offline --force; never contacts galaxy.ansible.com.
+    #   - "galaxy": tries the online deploy/ansible/requirements.yml first
+    #     (bounded by timeout 900) and falls back to requirements-git.yml ONLY
+    #     on timeout (exit 124) or the ansible-core endpoint failure shapes
+    #     below. A canonical manifest broken for any other reason (404, 429 at
+    #     the artifact tier, sha256 mismatch, missing collection) fails loudly.
+    #   - Any other value fails loudly so a typo never silently picks a path.
+    #
+    # The online branch's fallback criterion is the galaxy ENDPOINT, matched by
+    # the MESSAGE SHAPES ansible-core raises for it — not by the hostname.
     # The hostname is not a safe signal: ansible-core prints the download
     # URL on its routine progress line ("Downloading <url> to ..."), so a
     # bare hostname would also match a failure that happens AFTER the
@@ -4584,7 +4595,7 @@ docs:validate:
     # names no server — so a broken canonical manifest still fails the
     # job.
     #
-    # The artifact tier has a SECOND rendering, now covered (#3270): a
+    # The artifact tier has a SECOND rendering, covered (#3270): a
     # failure inside the body transfer (a read timeout, a truncated body,
     # a reset mid-transfer, a broken pipe) is raised outside urllib's own
     # error wrapping, so ansible-core renders it as "due to the following
@@ -4595,47 +4606,54 @@ docs:validate:
     # hash mismatch is a corruption/tamper signal, the opposite of an
     # outage, and stays loud.
     #
-    # A HANGING endpoint raises nothing to match: the canonical attempt
+    # A HANGING endpoint raises nothing to match: the online attempt
     # carries a coreutils "timeout 900" bound and its exit status (124)
     # routes into the fallback branch below, the way an erroring endpoint
     # does (#3270). Exit 124 is what coreutils timeout reports for a hung
     # child — and also what a child that exits 124 on its own reports;
     # ansible-galaxy does not use that code (it exits 1 on failure), so
     # the 124 branch engages the fallback only on a genuine bound. The
-    # shapes are pinned by
-    # tests/docs-validate/check-galaxy-trigger-shapes.sh, which reads the
-    # pattern from this file and asserts each fixture both ways.
-    # The fallback installs with --offline, so its resolver never asks
-    # galaxy for anything. An incomplete fallback manifest then fails
-    # naming the requirement it could not satisfy, instead of a galaxy
-    # error that blames the outage. --force makes the command the one the
-    # operator runs: over an already-installed collection, ansible-core
-    # compares the git requirement (a commit sha) with the installed
-    # version through LooseVersion, which raises on a sha; --force skips
-    # that comparison and reinstalls the pinned release.
+    # default offline posture, switch semantics, and online-branch shapes
+    # are pinned by tests/docs-validate/check-galaxy-trigger-shapes.sh,
+    # which reads the install block and pattern from this file.
+    #
+    # The git-pinned install runs with --offline, so its resolver never asks
+    # galaxy for anything. An incomplete manifest then fails naming the
+    # requirement it could not satisfy, instead of reaching galaxy. --force
+    # skips ansible-core's LooseVersion comparison against a commit SHA when
+    # reinstalling over an already-installed collection.
     - |
-      # The fallback install exists ONCE: both failure branches (the
-      # timeout bound and the endpoint shapes) call the same function, so
-      # a flag edit cannot land in one branch and miss the other.
-      fallback_install() {
-        ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
+      if [ "${ANSIBLE_GALAXY_SOURCE:-git}" = "git" ]; then
+        timeout 900 ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml || exit $?
         MANIFEST=deploy/ansible/requirements-git.yml
-      }
-      RC=0
-      timeout 900 ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1 || RC=$?
-      if [ "$RC" -eq 0 ]; then
-        cat /tmp/collection-install.log
-        MANIFEST=deploy/ansible/requirements.yml
-      elif [ "$RC" -eq 124 ]; then
-        cat /tmp/collection-install.log
-        echo "the canonical install timed out after 900 s (a hanging endpoint raises nothing to match) - falling back to the git-pinned manifest"
-        fallback_install
-      elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])|Failed to download collection tar from .* due to the following unforeseen error: .*(timed out|bytes read, [0-9]+ more expected|Connection reset by peer|Broken pipe)" /tmp/collection-install.log; then
-        cat /tmp/collection-install.log
-        echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
-        fallback_install
+      elif [ "${ANSIBLE_GALAXY_SOURCE:-git}" = "galaxy" ]; then
+        # The fallback install exists ONCE inside the galaxy branch: both
+        # failure branches (the timeout bound and the endpoint shapes) call
+        # the same function, so a flag edit cannot land in one branch and
+        # miss the other.
+        fallback_install() {
+          ansible-galaxy collection install --offline --force -r deploy/ansible/requirements-git.yml
+          MANIFEST=deploy/ansible/requirements-git.yml
+        }
+        RC=0
+        timeout 900 ansible-galaxy collection install -r deploy/ansible/requirements.yml > /tmp/collection-install.log 2>&1 || RC=$?
+        if [ "$RC" -eq 0 ]; then
+          cat /tmp/collection-install.log
+          MANIFEST=deploy/ansible/requirements.yml
+        elif [ "$RC" -eq 124 ]; then
+          cat /tmp/collection-install.log
+          echo "the canonical install timed out after 900 s (a hanging endpoint raises nothing to match) - falling back to the git-pinned manifest"
+          fallback_install
+        elif grep -qE "Error when finding available api versions|Error when getting the collection info for|Error when getting available collection versions for|Error when getting collection version metadata for|Unknown error when attempting to call Galaxy|Failed to parse Galaxy response|Skipping Galaxy server|Failed to download collection tar from .*(urlopen error|HTTP Error 5[0-9][0-9])|Failed to download collection tar from .* due to the following unforeseen error: .*(timed out|bytes read, [0-9]+ more expected|Connection reset by peer|Broken pipe)" /tmp/collection-install.log; then
+          cat /tmp/collection-install.log
+          echo "galaxy.ansible.com is unreachable - falling back to the git-pinned manifest"
+          fallback_install
+        else
+          cat /tmp/collection-install.log
+          exit 1
+        fi
       else
-        cat /tmp/collection-install.log
+        echo "ERROR: invalid ANSIBLE_GALAXY_SOURCE='${ANSIBLE_GALAXY_SOURCE}' - expected 'git' (default) or 'galaxy'" >&2
         exit 1
       fi
       echo "$MANIFEST" > /tmp/collections-manifest
@@ -4654,13 +4672,13 @@ docs:validate:
     # never EVALUATES a lookup — it resolves module and action names (the
     # teardown.yml line above is a missing community.docker caught that
     # way) — so a lookup whose collection is missing from
-    # requirements.yml survived CI and died on the deploy host mid-run
+    # the installed manifest survived CI and died on the deploy host mid-run
     # ("The lookup plugin 'ansible.builtin.cartesian' was not found" — it
     # is only a REDIRECT to community.general.cartesian).
-    # The job's before_script installs the collections manifest (the
-    # canonical one, falling back to requirements-git.yml while galaxy is
-    # unreachable), so running the
-    # lookup here proves that install actually delivered the plugin.
+    # The job's before_script installs the collections manifest
+    # (requirements-git.yml offline by default during the galaxy.ansible.com
+    # incident, #3429; requirements.yml when ANSIBLE_GALAXY_SOURCE=galaxy),
+    # so running the lookup here proves that install delivered the plugin.
     - ansible localhost -c local -m ansible.builtin.debug -a "msg={{ lookup('ansible.builtin.cartesian', ['a'], ['b']) }}"
     # The collapsed deploy-gpu.yml carries both vendors' plays. Render the
     # GPU-node compose template in BOTH shapes to prove the Jinja
@@ -4709,12 +4727,12 @@ docs:validate:
     # The gate expressions are EXTRACTED from the playbook and the .env
     # template and rendered through a real ansible run.
     - bash tests/ansible-flags/check-flag-gates.sh
-    # The galaxy trigger's shape gate (#3270): the fallback trigger is the
-    # one place where a widened pattern turns a failure into a silent
-    # pass. The gate reads the pattern from this file (never a copy) and
-    # asserts each endpoint-failure shape matches and each loud shape
-    # (the Downloading progress line, the artifact 404/429, the sha256
-    # mismatch, a collection galaxy does not carry) stays loud.
+    # The docs:validate collection-install gate (#3270, #3429): verifies that
+    # the git-pinned offline manifest is the default ONLY install path (never
+    # contacting galaxy.ansible.com), that ANSIBLE_GALAXY_SOURCE rejects
+    # unknown values loudly, that the single ansible-core pin holds, and that
+    # the re-enabled online branch's endpoint-failure trigger still matches
+    # every endpoint shape while keeping loud shapes loud.
     - bash tests/docs-validate/check-galaxy-trigger-shapes.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -4726,6 +4744,7 @@ docs:validate:
         - "tests/docs-validate/**/*"
         - "scripts/ci/ansible-collection-gate.py"
         - "scripts/ci/test_ansible_collection_gate.py"
+        - "CHANGELOG.md"
         - "CLAUDE.md"
         - ".gitlab-ci.yml"
       when: on_success

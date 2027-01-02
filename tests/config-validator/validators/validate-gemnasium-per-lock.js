@@ -4,34 +4,42 @@
 // #3247 — gemnasium-python per-lock job contract validator.
 //
 // GitLab's gemnasium-python v1 analyzer resolves `PIP_REQUIREMENTS_FILE` as a
-// bare FILENAME against the repository root (up to `DS_MAX_DEPTH`, default 2)
-// and takes the first match in lexicographical path order. When three OPEA
-// locks shared `requirements-slim.txt`, the workaround copied locks to
-// synthetic `requirements-slim-scan*.txt` files and removed them in
-// `after_script`, minting vulnerability records under paths absent from git.
+// bare FILENAME against the repository root and takes the first match in
+// lexicographical path order. When three OPEA locks shared
+// `requirements-slim.txt`, the workaround copied locks to synthetic
+// `requirements-slim-scan*.txt` files and removed them in `after_script`,
+// minting vulnerability records under paths absent from git.
 //
 // Now that the legacy-query locks are retired (#3143/#3144), this validator
 // pins the invariants on `.gitlab-ci.yml` and the tracked tree:
-//   1. No scan-copy shim (`cp`, `GEMNASIUM_LOCK_FILE`, synthetic `*-scan*.txt`,
-//      or `after_script` cleanup) survives in per-lock bases or jobs.
-//   2. Every blocking per-lock base sets `allow_failure: false`, guards
-//      `GEMNASIUM_LOCK_DIR` and bare-filename `PIP_REQUIREMENTS_FILE`, runs
-//      `/analyzer run`, and verifies the report exists and (when findings
-//      exist) cites `$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE`.
-//   3. Every concrete `gemnasium-python*` job sets a bare-filename
-//      `PIP_REQUIREMENTS_FILE` (no directory separator, no synthetic scan name,
-//      unique across jobs).
-//   4. Every blocking per-lock job's filename is strictly unique across the
-//      tracked tree within `DS_MAX_DEPTH` and exists at
+//   1. `DS_MAX_DEPTH` is explicitly pinned to `"2"` in `.gitlab-ci.yml`
+//      matching gemnasium-python's expected search depth.
+//   2. Every custom per-lock base template extending
+//      `gemnasium-python-dependency_scanning` is blocking
+//      (`allow_failure: false`), contains no scan-copy shim (`cp`,
+//      `GEMNASIUM_LOCK_FILE`, synthetic `*-scan*.txt`, or `after_script`),
+//      uses a POSIX-sh bare-filename guard (no bashisms), runs `/analyzer run`,
+//      guards that `gl-dependency-scanning-report.json` exists, guards that an
+//      SBOM under `$GEMNASIUM_LOCK_DIR/` cites
+//      `"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"` (closing the
+//      clean-report wrong-directory hole), and verifies findings cite
 //      `$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE`.
-//   5. Every advisory `.gemnasium-agent-lock-base` job's filename exists under
-//      its service directory and sorts lexicographically first among tracked
-//      matches within `DS_MAX_DEPTH` (matching gemnasium-python's first-match
-//      resolution without re-minting GitLab vulnerability identities).
+//   3. Sub-bases extending a per-lock base do not drop `allow_failure`,
+//      `before_script`, `script`, or `after_script` guards.
+//   4. Every concrete custom `gemnasium-python*` job extends a per-lock base,
+//      never overrides `before_script`/`script`/`after_script`, sets a bare,
+//      job-unique `PIP_REQUIREMENTS_FILE`, and targets a tracked file at
+//      `$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE`.
+//   5. Across the WHOLE tracked repository (independent of `DS_MAX_DEPTH`, so
+//      even `DS_MAX_DEPTH=-1` cannot shadow a lock):
+//      - non-agent-service locks have a strictly tree-unique basename;
+//      - agent-service locks sort lexicographically first across the tree
+//        (matching gemnasium-python's first-match resolution without
+//        re-minting GitLab vulnerability identities).
 
 const path = require('path');
 
-const DEFAULT_DS_MAX_DEPTH = 2;
+const EXPECTED_DS_MAX_DEPTH = 2;
 const SYNTHETIC_SCAN_RE = /requirements-slim-scan/i;
 const AGENT_LOCK_DIR = 'components/agent-service';
 
@@ -55,10 +63,6 @@ function normalizeExtends(job) {
     return [];
   }
   return Array.isArray(job.extends) ? job.extends : [job.extends];
-}
-
-function depthOf(repoRelPath) {
-  return repoRelPath.split('/').length - 1;
 }
 
 function isTemplateKey(name) {
@@ -85,37 +89,30 @@ function resolveVariable(job, jobsMap, varName, seen = new Set()) {
   return undefined;
 }
 
-function extendsTransitively(job, jobsMap, targetName, seen = new Set()) {
+function extendsTransitively(job, jobsMap, targetNames, seen = new Set()) {
   for (const parentName of normalizeExtends(job)) {
-    if (parentName === targetName) {
+    if (targetNames.has(parentName)) {
       return true;
     }
     if (seen.has(parentName)) {
       continue;
     }
     seen.add(parentName);
-    if (extendsTransitively(jobsMap[parentName], jobsMap, targetName, seen)) {
+    if (extendsTransitively(jobsMap[parentName], jobsMap, targetNames, seen)) {
       return true;
     }
   }
   return false;
 }
 
-function parseMaxDepth(ciConfig) {
-  const raw =
-    ciConfig && ciConfig.variables && ciConfig.variables.DS_MAX_DEPTH !== undefined
-      ? ciConfig.variables.DS_MAX_DEPTH
-      : ciConfig &&
-          ciConfig.default &&
-          ciConfig.default.variables &&
-          ciConfig.default.variables.DS_MAX_DEPTH !== undefined
-        ? ciConfig.default.variables.DS_MAX_DEPTH
-        : undefined;
-  if (raw === undefined) {
-    return DEFAULT_DS_MAX_DEPTH;
+function readGlobalVariable(ciConfig, varName) {
+  if (ciConfig && ciConfig.variables && ciConfig.variables[varName] !== undefined) {
+    return ciConfig.variables[varName];
   }
-  const parsed = Number.parseInt(String(raw), 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_DS_MAX_DEPTH;
+  if (ciConfig && ciConfig.default && ciConfig.default.variables && ciConfig.default.variables[varName] !== undefined) {
+    return ciConfig.default.variables[varName];
+  }
+  return undefined;
 }
 
 /**
@@ -135,7 +132,14 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
     return { errors, checkedJobs };
   }
 
-  const maxDepth = parseMaxDepth(ciConfig);
+  const rawMaxDepth = readGlobalVariable(ciConfig, 'DS_MAX_DEPTH');
+  if (rawMaxDepth === undefined || String(rawMaxDepth).trim() !== String(EXPECTED_DS_MAX_DEPTH)) {
+    errors.push({
+      job: '<root>',
+      message: `DS_MAX_DEPTH must be explicitly pinned to "${EXPECTED_DS_MAX_DEPTH}" in global variables (got ${rawMaxDepth === undefined ? 'unset' : JSON.stringify(rawMaxDepth)})`
+    });
+  }
+
   const trackedSet = new Set(trackedPaths);
   const sortedTracked = [...trackedPaths].sort();
   const perLockBases = Object.entries(ciConfig).filter(
@@ -143,8 +147,7 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
       isTemplateKey(name) &&
       job &&
       typeof job === 'object' &&
-      normalizeExtends(job).includes('gemnasium-python-dependency_scanning') &&
-      name !== '.gemnasium-agent-lock-base'
+      normalizeExtends(job).includes('gemnasium-python-dependency_scanning')
   );
 
   if (perLockBases.length === 0) {
@@ -208,10 +211,17 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
       });
     }
 
-    if (beforeText.includes('PIP_REQUIREMENTS_FILE') && !beforeText.includes('*/*')) {
+    if (/\[\[/.test(beforeText)) {
       errors.push({
         job: baseName,
-        message: 'before_script must guard PIP_REQUIREMENTS_FILE against directory separators'
+        message: 'before_script must not use bash-only [[ conditionals (analyzer image uses POSIX/ash shell)'
+      });
+    }
+
+    if (!beforeText.includes('case ') || !beforeText.includes('*/*')) {
+      errors.push({
+        job: baseName,
+        message: 'before_script must guard PIP_REQUIREMENTS_FILE against directory separators using POSIX case */*'
       });
     }
 
@@ -229,10 +239,59 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
       });
     }
 
+    if (
+      !scriptText.includes('gl-sbom-*.cdx.json') ||
+      !scriptText.includes('"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"')
+    ) {
+      errors.push({
+        job: baseName,
+        message:
+          'script must verify an SBOM under $GEMNASIUM_LOCK_DIR/ cites "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"'
+      });
+    }
+
     if (!scriptText.includes('$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE')) {
       errors.push({
         job: baseName,
         message: 'script must verify findings cite $GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE'
+      });
+    }
+  }
+
+  // Any hidden sub-base extending a per-lock base (e.g. .gemnasium-agent-lock-base)
+  // must not override or drop the inherited guards.
+  const subBases = Object.entries(ciConfig).filter(
+    ([name, job]) =>
+      isTemplateKey(name) &&
+      !baseNames.has(name) &&
+      job &&
+      typeof job === 'object' &&
+      normalizeExtends(job).some((parent) => baseNames.has(parent))
+  );
+
+  for (const [subName, subJob] of subBases) {
+    if (subJob.allow_failure !== undefined && subJob.allow_failure !== false) {
+      errors.push({
+        job: subName,
+        message: 'must not weaken allow_failure inherited from per-lock base'
+      });
+    }
+    if (subJob.before_script !== undefined) {
+      errors.push({
+        job: subName,
+        message: 'must not override before_script (would replace base guards)'
+      });
+    }
+    if (subJob.script !== undefined) {
+      errors.push({
+        job: subName,
+        message: 'must not override script (would replace base report guards)'
+      });
+    }
+    if (subJob.after_script !== undefined) {
+      errors.push({
+        job: subName,
+        message: 'must not define after_script (scan-copy cleanup is retired)'
       });
     }
   }
@@ -249,6 +308,45 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
   );
 
   for (const [jobName, job] of pythonJobs) {
+    const isPerLockChild = extendsTransitively(job, ciConfig, baseNames);
+    if (!isPerLockChild) {
+      errors.push({
+        job: jobName,
+        message: 'must extend a blocking per-lock gemnasium-python base template so guards apply'
+      });
+      continue;
+    }
+
+    checkedJobs.push(jobName);
+
+    if (job.allow_failure !== undefined && job.allow_failure !== false) {
+      errors.push({
+        job: jobName,
+        message: 'must not weaken allow_failure inherited from per-lock base'
+      });
+    }
+
+    if (job.before_script !== undefined) {
+      errors.push({
+        job: jobName,
+        message: 'must not define before_script (would replace the base template guards)'
+      });
+    }
+
+    if (job.script !== undefined) {
+      errors.push({
+        job: jobName,
+        message: 'must not define script (would replace the base template report guards)'
+      });
+    }
+
+    if (job.after_script !== undefined) {
+      errors.push({
+        job: jobName,
+        message: 'must not define after_script (scan-copy cleanup is retired)'
+      });
+    }
+
     const reqRaw = resolveVariable(job, ciConfig, 'PIP_REQUIREMENTS_FILE');
     if (typeof reqRaw !== 'string' || reqRaw.trim() === '') {
       errors.push({
@@ -282,45 +380,6 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
       seenFilenames.set(reqRaw, jobName);
     }
 
-    const searchableMatches = sortedTracked.filter((p) => depthOf(p) <= maxDepth && path.posix.basename(p) === reqRaw);
-
-    const isPerLockChild =
-      extendsTransitively(job, ciConfig, '.gemnasium-per-lock-base') ||
-      normalizeExtends(job).some((parent) => baseNames.has(parent));
-
-    if (!isPerLockChild) {
-      const isAgentChild = extendsTransitively(job, ciConfig, '.gemnasium-agent-lock-base');
-      if (isAgentChild) {
-        const expectedPath = `${AGENT_LOCK_DIR}/${reqRaw}`;
-        if (!trackedSet.has(expectedPath)) {
-          errors.push({
-            job: jobName,
-            message: `agent-service lock "${expectedPath}" does not exist in tracked files`
-          });
-        } else if (searchableMatches[0] !== expectedPath) {
-          errors.push({
-            job: jobName,
-            message: `first-match resolution for "${reqRaw}" within DS_MAX_DEPTH=${maxDepth} picks "${searchableMatches[0]}", not "${expectedPath}"`
-          });
-        }
-      } else if (searchableMatches.length === 0) {
-        errors.push({
-          job: jobName,
-          message: `PIP_REQUIREMENTS_FILE "${reqRaw}" does not match any tracked file within DS_MAX_DEPTH=${maxDepth}`
-        });
-      }
-      continue;
-    }
-
-    checkedJobs.push(jobName);
-
-    if (job.before_script !== undefined) {
-      errors.push({
-        job: jobName,
-        message: 'must not define before_script (would replace the base template guards)'
-      });
-    }
-
     const lockDir = resolveVariable(job, ciConfig, 'GEMNASIUM_LOCK_DIR');
     if (typeof lockDir !== 'string' || lockDir.trim() === '') {
       errors.push({
@@ -339,10 +398,21 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
       continue;
     }
 
-    if (searchableMatches.length > 1) {
+    // Whole-tree basename check (depth-independent): even if DS_MAX_DEPTH is
+    // raised (e.g. -1), non-agent locks stay strictly tree-unique and
+    // agent-service locks still sort lexicographically first.
+    const allMatches = sortedTracked.filter((p) => path.posix.basename(p) === reqRaw);
+    if (lockDir === AGENT_LOCK_DIR) {
+      if (allMatches[0] !== fullPath) {
+        errors.push({
+          job: jobName,
+          message: `first-match resolution for "${reqRaw}" across repo picks "${allMatches[0]}", not "${fullPath}"`
+        });
+      }
+    } else if (allMatches.length > 1) {
       errors.push({
         job: jobName,
-        message: `PIP_REQUIREMENTS_FILE "${reqRaw}" is not unique within DS_MAX_DEPTH=${maxDepth}: matches ${searchableMatches.join(', ')}`
+        message: `PIP_REQUIREMENTS_FILE "${reqRaw}" is not unique across tracked files: matches ${allMatches.join(', ')}`
       });
     }
   }
@@ -351,6 +421,6 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
 }
 
 module.exports = {
-  DEFAULT_DS_MAX_DEPTH,
+  EXPECTED_DS_MAX_DEPTH,
   validateGemnasiumPerLock
 };

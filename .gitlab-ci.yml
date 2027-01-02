@@ -175,6 +175,9 @@ variables:
   # root and block the whole dependency-scanning job; it is not a fix for an
   # observed failure.
   DS_EXCLUDED_PATHS: "_bmad/**,_bmad-output/**,.claude/**,.agents/**"
+  # Pin DS_MAX_DEPTH explicitly so the analyzer's search bound matches
+  # gemnasium-per-lock.test.js instead of relying on an implicit default.
+  DS_MAX_DEPTH: "2"
 
 # Prevent duplicate branch+MR pipelines — first match wins
 workflow:
@@ -1383,8 +1386,10 @@ gemnasium-python-dependency_scanning:
 # per-lock job scans its real committed file IN PLACE — no scan-copy shim,
 # no after_script cleanup, and existing census verdicts keep their path
 # identity (#3247). `tests/config-validator/__tests__/gemnasium-per-lock.test.js`
-# pins that no scan-copy shim returns and every PIP_REQUIREMENTS_FILE is a
-# tree-unique bare filename within DS_MAX_DEPTH.
+# pins that no scan-copy shim returns, every PIP_REQUIREMENTS_FILE is a bare
+# filename, blocking jobs' filenames are tree-unique across the repo, and
+# shared-name locks (agent-service's requirements*.txt) resolve first-match
+# to their expected directory across the repo.
 .gemnasium-per-lock-base:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
@@ -1403,10 +1408,12 @@ gemnasium-python-dependency_scanning:
     - ': "${GEMNASIUM_LOCK_DIR:?GEMNASIUM_LOCK_DIR must be set by each job}"'
     - ': "${PIP_REQUIREMENTS_FILE:?PIP_REQUIREMENTS_FILE must be set by each job}"'
     - |
-      if [[ "$PIP_REQUIREMENTS_FILE" == */* ]]; then
-        echo "ERROR PIP_REQUIREMENTS_FILE must be a bare filename without a directory component: $PIP_REQUIREMENTS_FILE"
-        exit 1
-      fi
+      case "$PIP_REQUIREMENTS_FILE" in
+        */*)
+          echo "ERROR PIP_REQUIREMENTS_FILE must be a bare filename without a directory component: $PIP_REQUIREMENTS_FILE"
+          exit 1
+          ;;
+      esac
   # The template's own scan, spelled out so the guard can run in the SAME
   # phase. The template's script is exactly `/analyzer run` on this instance
   # (the GA migration is tracked in #2244 -- re-check this line when the
@@ -1419,9 +1426,8 @@ gemnasium-python-dependency_scanning:
   # prevent. The repo's shell gate forbids YAML tags in script items, so
   # !reference (GitLab's way to inherit a script) is not an option here.
   #
-  # The analyzer writes the report to its target directory, which the
-  # template points at the project root (upstream: the report goes to the
-  # root of the target directory, and the template expects it ONLY there).
+  # The analyzer writes gl-dependency-scanning-report.json to the project
+  # root and gl-sbom-*.cdx.json to the detected directory ($GEMNASIUM_LOCK_DIR).
   script:
     - /analyzer run
     - |
@@ -1429,13 +1435,21 @@ gemnasium-python-dependency_scanning:
         echo "ERROR the analyzer produced no dependency-scanning report - this job measured nothing"
         exit 1
       fi
+      # Prove the analyzer detected THIS directory — even when the lock has
+      # zero vulnerabilities (no "identifiers" in the DS report), an SBOM
+      # under "$GEMNASIUM_LOCK_DIR/" must exist. A wrong-directory scan
+      # writes its SBOM under the wrong directory and fails here.
+      if ! grep -qF "\"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE\"" "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json 2>/dev/null; then
+        echo "ERROR no SBOM under $GEMNASIUM_LOCK_DIR/ cites $GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE - this job measured the wrong directory"
+        exit 1
+      fi
       # The report must name the lock THIS job scanned. A report that
       # carries findings but none at this job's path means the analyzer
       # resolved its FILENAME to another lock -- "a report exists" alone
       # would pass that wrong-lock scan green, and its findings would mint
       # at a path no manifest verdict covers. A report with no findings at
-      # all (a fully clean lock) passes: it names no location, and clean is
-      # success.
+      # all (a fully clean lock) already passed the SBOM directory check
+      # above: it names no location, and clean is success.
       if grep -q '"identifiers"' gl-dependency-scanning-report.json \
          && ! grep -qF "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE" gl-dependency-scanning-report.json; then
         echo "ERROR the report carries findings but none at $GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE - this job measured the wrong lock"
@@ -7281,25 +7295,31 @@ e2e:playwright:
 # than failing the pipeline. The exact-version disclosure therefore also
 # rides the record THIRD_PARTY.md points at
 # (docs/dependencies/agent-service-dependency-evidence.json).
-# Each job passes a bare filename (no directory component): gemnasium-python
-# ignores any directory prefix and warns when one is set, and each of these
-# filenames is tree-unique within DS_MAX_DEPTH (pinned by
-# gemnasium-per-lock.test.js).
+# Inherits .gemnasium-per-lock-base (blocking, bare-filename guard, SBOM
+# directory guard, and report-path guard). Each job passes a bare filename
+# (no directory component) so gemnasium-python emits no directory-component
+# warning. Unlike requirements-slim.txt, requirements.txt and
+# requirements-test.txt are shared names across services; their paths keep
+# their existing GitLab vulnerability identities because
+# components/agent-service/ sorts lexicographically first in the tree, and
+# gemnasium-per-lock.test.js enforces that first-match order plus the
+# runtime SBOM/report-path guards.
 .gemnasium-agent-lock-base:
-  extends: gemnasium-python-dependency_scanning
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
+  extends: .gemnasium-per-lock-base
 gemnasium-python-agent-service:
   extends: .gemnasium-agent-lock-base
   variables:
+    GEMNASIUM_LOCK_DIR: "components/agent-service"
     PIP_REQUIREMENTS_FILE: "requirements.txt"
 gemnasium-python-agent-service-pydantic:
   extends: .gemnasium-agent-lock-base
   variables:
+    GEMNASIUM_LOCK_DIR: "components/agent-service"
     PIP_REQUIREMENTS_FILE: "requirements-pydantic.txt"
 gemnasium-python-agent-service-deep-agents:
   extends: .gemnasium-agent-lock-base
   variables:
+    GEMNASIUM_LOCK_DIR: "components/agent-service"
     PIP_REQUIREMENTS_FILE: "requirements-deep-agents.txt"
 # The TEST tree is scanned too: the retired gate verified it beside the
 # runtime tree, so the surviving layer carries what the retired one carried
@@ -7311,6 +7331,7 @@ gemnasium-python-agent-service-deep-agents:
 gemnasium-python-agent-service-test:
   extends: .gemnasium-agent-lock-base
   variables:
+    GEMNASIUM_LOCK_DIR: "components/agent-service"
     PIP_REQUIREMENTS_FILE: "requirements-test.txt"
 
 # The pydantic-ai runtime's lock (issue #2323): the variant's tree must stay
@@ -7708,13 +7729,18 @@ config:validate:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       # GitLab caps `rules:changes` at 50 patterns per rules:changes
-      # SECTION; this section carries 44, so a new gate's trigger may have to
+      # SECTION; this section carries 48, so a new gate's trigger may have to
       # REPLACE a broader one rather than add to it.
       changes:
         - "env"
         - "env.*"
         - "docker-compose.yaml"
         - "docker-compose.gpu.yaml"
+        # The gemnasium per-lock gate (gemnasium-per-lock.test.js) checks
+        # tracked Python lock filenames across the whole repository: adding a
+        # new service's requirements*.txt can shadow a first-match lock or
+        # break uniqueness, so it must trigger config:validate in its own MR.
+        - "**/requirements*.txt"
         # The AMD ROCm vendor axis lives in the two base compose files (env
         # values + the rocm-models profile) and in env.strixhalo — rendered
         # by no other check in the pipeline: the config suite parses

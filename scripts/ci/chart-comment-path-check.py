@@ -159,11 +159,8 @@ SCOPED_TREES = ("charts", ".claude/rules", "docs", "site/content")
 # is the pair's third spelling). The stragglers of the #3410 widening
 # join here too (#3417): the exact-path SCOPED_FILES list half-applied
 # the pair convention (only the measured READMEs were read; a new
-# CLAUDE.md / AGENTS.md beside one went unscanned). The empty row is
-# valid only through _under_name_tree - never feed this tuple to
-# _under_any, where the root row silently matches nothing. Vendored/
-# generated trees under these trees stay out through EXEMPTED_PATHS
-# below.
+# CLAUDE.md / AGENTS.md beside one went unscanned). Vendored/generated
+# trees under these trees stay out through EXEMPTED_PATHS below.
 SCOPED_NAME_TREES = (
     "",
     "components",
@@ -759,15 +756,12 @@ def _reader_for(relative):
 
 
 def _under_any(path, trees):
-    """Whether `path` sits under any of the tree prefixes."""
-    return any(path.startswith(tree + "/") for tree in trees)
-
-
-def _under_name_tree(path, tree):
-    """Whether `path` sits in a SCOPED_NAME_TREES tree: the empty tree is
-    the repo ROOT itself - the files directly at the root - and any other
-    tree is a prefix (#3417)."""
-    return path.startswith(tree + "/") if tree else "/" not in path
+    """Whether `path` sits under any of the tree prefixes. The empty tree
+    is the repo ROOT itself - the files directly at the root (#3417)."""
+    return any(
+        path.startswith(tree + "/") if tree else "/" not in path
+        for tree in trees
+    )
 
 
 def _scoped_relatives(tracked):
@@ -783,10 +777,7 @@ def _scoped_relatives(tracked):
         and (
             _under_any(path, SCOPED_TREES)
             or (
-                any(
-                    _under_name_tree(path, tree)
-                    for tree in SCOPED_NAME_TREES
-                )
+                _under_any(path, SCOPED_NAME_TREES)
                 and path.rpartition("/")[2] in SCOPED_FILENAMES
             )
         )

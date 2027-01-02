@@ -873,6 +873,25 @@ def test_an_out_of_scope_tree_is_not_scanned(tmp_path):
     assert "scripts/ci/absent-gate.py" not in _pointers(root)
 
 
+def test_a_pair_named_file_in_an_unlisted_tree_is_not_scanned(tmp_path):
+    """The empty root row must not LEAK: a pair-named file under a tree no
+    SCOPED_NAME_TREES row covers stays out. A root row that matched by
+    bare prefix ("" as a prefix of every path) would scan it."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("misc/README.md",),
+    )
+    readme = root / "misc/README.md"
+    readme.write_text(
+        "scratch: scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
 def test_an_exempted_record_tree_is_not_scanned(tmp_path):
     """A DATED RECORD inside a scoped tree is exempt (#3410): an ADR's
     pointer was true when written, and repairing it would falsify the
@@ -964,7 +983,7 @@ def test_a_straggler_tree_pair_file_is_scanned(tmp_path):
         tmp_path,
         "",
         extra_files=("deploy/ansible/AGENTS.md",),
-        top_level=("scripts", "deploy"),
+        top_level=("scripts",),
     )
     agents = root / "deploy/ansible/AGENTS.md"
     agents.write_text(
@@ -1005,7 +1024,7 @@ def test_a_straggler_tree_stays_name_scoped(tmp_path):
         tmp_path,
         "",
         extra_files=("deploy/ansible/NOTES.md",),
-        top_level=("scripts", "deploy"),
+        top_level=("scripts",),
     )
     note = root / "deploy/ansible/NOTES.md"
     note.write_text(

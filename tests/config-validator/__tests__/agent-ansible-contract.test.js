@@ -75,7 +75,7 @@ describe('the Ansible agent-tier contract', () => {
     // profile must never render.
     expect(composeProfilesBlock).toContain('--profile agent');
     expect(composeProfilesBlock).toMatch(
-      /agent_web_search_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\)\s*==\s*'1'\s*%\}--profile agent/
+      /agent_web_search_enabled\s*\|\s*default\('0',\s*true\)\s*\|\s*string\s*\|\s*trim\s*\|\s*lower\)\s*not\s+in\s+\['',\s*'false',\s*'0'\]\s*%\}--profile agent/
     );
     expect(composeProfilesBlock).not.toContain('--profile legacy-query');
     expect(composeProfilesBlock).not.toMatch(/agent_enabled/);
@@ -87,7 +87,9 @@ describe('the Ansible agent-tier contract', () => {
     // active, so a venue with okf_enabled=1 deployed every OKF surface
     // except the containers themselves.
     expect(composeProfilesBlock).toContain('--profile okf');
-    expect(composeProfilesBlock).toMatch(/okf_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
+    expect(composeProfilesBlock).toMatch(
+      /okf_enabled\s*\|\s*default\('0',\s*true\)\s*\|\s*string\s*\|\s*trim\s*\|\s*lower\)\s*not\s+in\s+\['',\s*'false',\s*'0'\s*\]/
+    );
   });
 
   it('passes the profile list to BOTH compose invocations', () => {

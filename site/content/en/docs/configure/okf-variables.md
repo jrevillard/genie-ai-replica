@@ -18,7 +18,7 @@ machine has spare capacity.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OKF_ENABLED` | `0` (parked) | `1` runs the full OKF stack; `0` parks every OKF surface. Must be `0` or `1`. |
+| `OKF_ENABLED` | `0` (parked) | `1` runs the full OKF stack; `0` parks every OKF surface. In `.env` it must be `0` or `1`; the Ansible flag `okf_enabled` also accepts `true` / `false`, quoted or not. |
 
 With the flag **parked** (`0`):
 
@@ -38,8 +38,9 @@ With the flag **on** (`1`) everything described on this page and in the
 {{% alert title="Deployments that use OKF must set the flag" color="warning" %}}
 The default is parked. If your deployment uses OKF Studio, set
 `OKF_ENABLED=1` in `.env` (Compose) or `okf_enabled: "1"` in your Ansible
-`group_vars` — otherwise the stack comes up parked after an upgrade and the
-OKF tabs and containers will be absent. On plain Compose the containers also
+`group_vars` (the Ansible flag also accepts the YAML-idiomatic boolean
+`okf_enabled: true`, quoted or not) — otherwise the stack comes up parked
+after an upgrade and the OKF tabs and containers will be absent. On plain Compose the containers also
 sit behind the `okf` profile (`docker compose --profile okf up -d` — the same
 convention as the observability stack); Docker Swarm ignores profiles and
 scales on the variable instead. Changing the value requires recreating the

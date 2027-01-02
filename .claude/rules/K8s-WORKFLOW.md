@@ -346,7 +346,7 @@ and CI fails the pipeline when the copy drifts from the source:
 | Copy | Source | Re-sync |
 |---|---|---|
 | `charts/genieai-assets/files/genie-realm.yaml` | `configs/keycloak/genie-realm.yaml` | copy it over |
-| `charts/genieai-assets/files/observability/dashboards/**` + `alerting/alert-rules.yml` | `configs/grafana/provisioning/` | `make chart-dashboards` |
+| `charts/genieai-assets/files/observability/dashboards/**` + `charts/genieai-assets/files/observability/alerting/alert-rules.yml` | `configs/grafana/provisioning/` | `make chart-dashboards` |
 | `charts/genieai-assets/files/keycloak-themes.tgz` | `configs/keycloak/themes` | `make keycloak-theme` |
 
 The assets live in the `genieai-assets` cargo chart, not in the

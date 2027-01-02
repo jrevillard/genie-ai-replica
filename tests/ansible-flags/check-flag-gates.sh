@@ -12,7 +12,7 @@
 # probe/heal command class: it EXTRACTS the gate expressions from deploy.yml
 # and env.j2 (never copies them — a copy would drift exactly the way the
 # original bug did), renders them through a real ansible run, and asserts
-# that a quoted value and an unquoted value gate IDENTICALLY. It also
+# that a quoted, an unquoted and a boolean value gate IDENTICALLY. It also
 # renders the compose-profile list and runs the validation play that refuses
 # a value the gates cannot interpret.
 #
@@ -30,7 +30,7 @@
 # listed in NOT_A_FLAG below — adding one there is a reviewed decision,
 # because it removes that comparison from the coverage check. A gate that
 # reads a NORMALISED flag against an UNQUOTED integer literal (`== 1`) is
-# dead in both spellings and fails the run outright.
+# dead in every spelling and fails the run outright.
 #
 # The agent secrets' vault assert is proven here too (section 7): its two
 # conditions are extracted from the task and rendered for a null, an empty,
@@ -54,8 +54,32 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=18
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 3, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2, "rocm_pooling": 2}'
+EXPECTED_EXPRESSIONS=21
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "rocm_pooling": 2}'
+
+# The flags whose domain ACCEPTS the boolean spelling — every one of its
+# four forms: the capitalised form a YAML boolean takes and the lowercase
+# form a quoted one takes, in both polarities. The probe derives the set
+# from the deployment's own patterns, so a pattern that stopped accepting
+# them (a dropped `(?i)`, a narrowed pattern) would drop its flag OUT of
+# the boolean probe: the third spelling would no longer be probed for that
+# flag, and the script would stay green while the play refused the
+# operator's YAML boolean. The set is PINNED for the same reason
+# EXPECTED_EXPRESSIONS is: a flag that leaves the boolean probe is a
+# reviewed decision, not a derivation.
+#
+# The pin is TWO-SIDED: a pinned flag must keep accepting every boolean
+# spelling (the removal direction), and no other flag may accept even one
+# of them (the addition direction — a COUNT whose domain accepts a boolean
+# reads "false" as not-zero, i.e. ON).
+EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "rocm_pooling"]'
+
+# The flag -> variable rows this script renders, and how many cases each
+# table carries (row renders, validation-table verdicts). PINNED for the
+# same reason: a coupling that is deleted, or a table row that is dropped,
+# narrows the coverage SILENTLY — the gate would stay green over a defect
+# it no longer probes.
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12]}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -134,8 +158,8 @@ def operand_of(expr, op_end):
 def flag_subjects(expr):
     """The flag variables this expression gates on, and any of them a
     comparison reads against an UNQUOTED integer literal. After the
-    normalisation the flag is a STRING, so `== 1` is dead in both
-    spellings — the gate renders the same answer whatever the operator
+    normalisation the flag is a STRING, so `== 1` is dead in every
+    spelling — the gate renders the same answer whatever the operator
     wrote, which is the defect this script exists to close."""
     out = []
     dead = []
@@ -278,7 +302,7 @@ for line in open(envj2).read().split("\n"):
         take(envj2, m.group(2))
 
 # a gate that reads a NORMALISED flag against an unquoted integer literal is
-# dead in both spellings — the normalisation always produces a string, so
+# dead in every spelling — the normalisation always produces a string, so
 # `== 1` never matches and the gate takes its else-branch whatever the
 # operator wrote. That is the silent-wrong-branch class itself.
 dead = []
@@ -288,7 +312,7 @@ for entry in found:
             dead.append("%s (%s)" % (subject, entry["expr"][:80]))
 if dead:
     sys.exit("a gate compares a NORMALISED flag against an unquoted integer literal "
-             "— dead in both spellings: %s. Quote the literal. (A gate that "
+             "— dead in every spelling: %s. Quote the literal. (A gate that "
              "normalises with `| int` is live with an unquoted literal — do not "
              "convert it to this spelling; refactor the gate or document an "
              "exception.)" % "; ".join(dead))
@@ -298,7 +322,7 @@ with open(tmp + "/expressions.json", "w") as fh:
 with open(tmp + "/flags.json", "w") as fh:
     json.dump(sorted(flags), fh)
 with open(tmp + "/domains.json", "w") as fh:
-    json.dump(sorted(validation_domains.keys()), fh)
+    json.dump(validation_domains, fh)
 with open(tmp + "/profiles.j2", "w") as fh:
     fh.write(profile_block if profile_block.endswith("\n") else profile_block + "\n")
 with open(tmp + "/validate.yml", "w") as fh:
@@ -372,23 +396,23 @@ PYEOF
 #    flag alone at 1 (the rest at 0). One flag at a time is what an OR-ed
 #    expression needs: with every flag at 1, one leg of
 #    `okf_enabled or agent_web_search_enabled` always masks the other.
-#    The probe runs twice — the quoted and the unquoted spelling — and the
-#    two must render EXACTLY the same.
+#    The probe runs once per spelling — the quoted, the unquoted and the
+#    boolean one — and the three must render EXACTLY the same.
 # ---------------------------------------------------------------------------
 # The probe playbook is GENERATED: each extracted expression is embedded in
 # the template SOURCE (an expression handed to a loop as an ITEM would be
-# rendered as its source text, and the two spellings would then compare
+# rendered as its source text, and the three renderings would then compare
 # equal no matter what the gate decided), and the per-case values bind the
 # DERIVED flag set — a gate on a new flag must be probed like the others.
-python3 - "$TMP" <<'PYEOF'
-import json, os, sys
+python3 - "$TMP" "$EXPECTED_SWITCHES" <<'PYEOF'
+import json, os, re, sys
 tmp = sys.argv[1]
 expressions = json.load(open(tmp + "/expressions.json"))
 flags = json.load(open(tmp + "/flags.json"))
 
 # the probe playbook: each extracted expression is embedded in the template
 # SOURCE (an expression handed to a loop as an ITEM would be rendered as its
-# source text, and the two spellings would then compare equal no matter what
+# source text, and the three renderings would then compare equal no matter what
 # the gate decided), and the per-case values bind the DERIVED flag set — a
 # gate on a new flag must be probed like the others.
 lines = [
@@ -420,20 +444,131 @@ with open(os.path.join(tmp, "probe.yml"), "w") as fh:
 # the case matrix: the whole flag set at 1, the whole set at 0, and each
 # flag alone at 1 (the rest at 0) — one flag at a time is what an OR-ed
 # expression needs, or one leg always masks the other.
-for spelling in ("quoted", "unquoted"):
+# The BOOLEAN spelling is the YAML-idiomatic one the operator writes unquoted
+# (`okf_enabled: true`): the validation play accepts it for the switches
+# (#3362), so every gate has to read it the way it reads the 1/0 pair. A
+# COUNT is not a switch — the boolean spelling is not a count and the
+# validation play refuses it there — so the count flags keep their integer
+# spelling in that case.
+domains = json.load(open(os.path.join(tmp, "domains.json")))
+# A switch is a flag whose domain pattern accepts the BOOLEAN spelling — the
+# capitalised form a YAML boolean takes and the lowercase form a quoted one
+# takes, in BOTH polarities: a domain that accepts one and refuses the
+# other refuses the operator's YAML boolean just as surely. The validation
+# play stringifies the value before matching it, so the pattern is tested
+# against exactly those forms. A flag that stopped accepting them (a
+# dropped `(?i)`, a narrowed pattern) would otherwise drop OUT of the
+# boolean probe — the third spelling would no longer be probed for that
+# flag, and the script would stay green while the play refused the
+# operator's YAML boolean. The set is therefore PINNED: it must equal the
+# census, and a flag that leaves it fails the gate loudly.
+BOOLEAN_SPELLINGS = ("True", "False", "true", "false")
+# A flag whose domain accepts EVERY boolean spelling is a switch. A flag
+# whose domain accepts even ONE of them can already be written as a boolean
+# by the operator, so a COUNT that accepts one is the hazard the added
+# direction names: its gate reads "false" as not-zero, i.e. ON. The two
+# sets answer different questions and must not be collapsed into one.
+switches = set(f for f in flags
+               if all(re.match(domains[f]["pattern"], spelling)
+                      for spelling in BOOLEAN_SPELLINGS))
+switches_any = set(f for f in flags
+                    if any(re.match(domains[f]["pattern"], spelling)
+                           for spelling in BOOLEAN_SPELLINGS))
+expected_switches = set(json.loads(sys.argv[2]))
+if switches != expected_switches or switches_any != expected_switches:
+    removed = sorted(expected_switches - switches)
+    added = sorted(switches_any - expected_switches)
+    problems = []
+    if removed:
+        problems.append(
+            "%s no longer accepts EVERY boolean spelling (the capitalised form "
+            "a YAML boolean takes and the lowercase form a quoted one takes, in "
+            "both polarities) — the deployment refuses at least one spelling "
+            "the operator can write (the quoted lowercase form and/or the "
+            "operator's YAML boolean), and this census alone would not notice: "
+            "restore the domain's acceptance of every spelling, or, if the "
+            "flag's domain accepts NO boolean spelling any more, remove it "
+            "from EXPECTED_SWITCHES as a reviewed decision"
+            % ", ".join(removed))
+    if added:
+        problems.append(
+            "%s accepts the boolean spelling now — if it is a switch, add it to "
+            "EXPECTED_SWITCHES; if it is a count, narrow the domain back, a "
+            "boolean is not a count (a count read through `!= '0'` reads "
+            "\"false\" as ON)" % ", ".join(added))
+    sys.exit("FAIL: the switch set drifted: " + "; ".join(problems))
+for spelling in ("quoted", "unquoted", "boolean"):
     def value(flag, on):
-        return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
+        if spelling == "quoted":
+            return "1" if on else "0"
+        if spelling == "unquoted":
+            return 1 if on else 0
+        return (True if on else False) if flag in switches else (1 if on else 0)
     cases = []
     for on_all in (True, False):
         cases.append({f: value(f, on_all) for f in flags})
     for flag in flags:
         cases.append({f: value(f, f == flag) for f in flags})
+    if spelling == "quoted":
+        # The FIRST spelling must be REAL: the quoted matrix binds STRINGS —
+        # the spelling the deployment's own group_vars ship. Binding anything
+        # else (the integers, the booleans) would turn this matrix into a
+        # copy of another spelling.
+        for case in cases:
+            for f in flags:
+                if not isinstance(case[f], str):
+                    sys.exit("the quoted case matrix binds %r for %s — the "
+                             "spelling is a copy of another" % (case[f], f))
+        # Its VALUES are pinned too, not only its type: the quoted matrix is
+        # the REFERENCE the other two are compared against, so a matrix that
+        # drifted to another string spelling would make all three agree and
+        # hide the defect the cross-spelling comparison exists to catch.
+        for index, case in enumerate(cases):
+            for f in flags:
+                if index == 0:
+                    want = "1"
+                elif index == 1:
+                    want = "0"
+                else:
+                    want = "1" if f == flags[index - 2] else "0"
+                if case[f] != want:
+                    sys.exit("the quoted case matrix binds %r for %s in case %d "
+                             "(expected %r) — the reference spelling the other "
+                             "two are compared against has drifted"
+                             % (case[f], f, index, want))
+    if spelling == "unquoted":
+        # The second spelling must be REAL: the unquoted matrix binds
+        # INTEGERS. Binding the quoted STRINGS would turn this matrix into a
+        # copy of the quoted one — a copy renders DIFFERENT results per case
+        # (so the vacuity check cannot see it) and renders the same as the
+        # quoted one (so the equality check skips it): the script would stay
+        # green while claiming an unquoted spelling it no longer probes.
+        for case in cases:
+            for f in flags:
+                if isinstance(case[f], bool) or not isinstance(case[f], int):
+                    sys.exit("the unquoted case matrix binds %r for %s — the "
+                             "spelling is a copy of another" % (case[f], f))
+    if spelling == "boolean":
+        # The third spelling must be REAL: a boolean for the switches, an
+        # integer for the counts. Neutralising the boolean branch would
+        # turn this matrix into a copy of the quoted one — the script would
+        # stay green while claiming a third spelling it no longer probes.
+        for case in cases:
+            for f in flags:
+                if f in switches:
+                    ok = isinstance(case[f], bool)
+                else:
+                    ok = isinstance(case[f], int) and not isinstance(case[f], bool)
+                if not ok:
+                    sys.exit("the boolean case matrix binds %r for %s — a switch "
+                             "must be a boolean and a count an integer"
+                             % (case[f], f))
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
 PYEOF
 
-for spelling in quoted unquoted; do
+for spelling in quoted unquoted boolean; do
   ansible-playbook -i localhost, "$TMP/probe.yml" -e "@$TMP/cases-$spelling.json" \
     > "$TMP/probe-$spelling.log" 2>&1 ||
     { tail -20 "$TMP/probe-$spelling.log" >&2; fail "probe run ($spelling) failed"; }
@@ -443,54 +578,72 @@ done
 # results, and each flag-alone case must differ from the all-zero case —
 # a flag whose value never reaches its own expressions would render the
 # same whatever the gate decided.
-python3 - "$TMP/out-quoted.txt" <<'PYEOF'
+python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
 import json, sys
-cases = json.loads(open(sys.argv[1]).read())
-if len(set(cases)) < 2:
-    print("FAIL: every probe case rendered the same result — the per-case flag "
-          "values do not reach the expressions", file=sys.stderr)
-    sys.exit(1)
 flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
-for i, flag in enumerate(flags):
-    alone = cases[2 + i]
-    zero = cases[1]
-    if alone == zero:
-        print("FAIL: setting %s alone does not change any gate result — the flag "
-              "never reaches the expressions that gate on it" % flag, file=sys.stderr)
+for path in sys.argv[1:]:
+    cases = json.loads(open(path).read())
+    if len(cases) != 2 + len(flags):
+        print("FAIL: the probe matrix holds %d cases (expected %d) — the per-case "
+              "flag values do not reach the expressions" % (len(cases), 2 + len(flags)),
+              file=sys.stderr)
         sys.exit(1)
+    if len(set(cases)) < 2:
+        print("FAIL: every probe case rendered the same result — the per-case flag "
+              "values do not reach the expressions", file=sys.stderr)
+        sys.exit(1)
+    for i, flag in enumerate(flags):
+        alone = cases[2 + i]
+        zero = cases[1]
+        if alone == zero:
+            print("FAIL: setting %s alone does not change any gate result — the flag "
+                  "never reaches the expressions that gate on it" % flag, file=sys.stderr)
+            sys.exit(1)
 PYEOF
 
-if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" <<'PYEOF'
+if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
 import json, sys
-quoted = json.loads(open(sys.argv[1]).read())
-unquoted = json.loads(open(sys.argv[2]).read())
-if quoted == unquoted:
-    sys.exit(0)
-print("--- the gate results differ between the quoted and the unquoted spelling ---",
-      file=sys.stderr)
-if len(quoted) != len(unquoted):
-    print("  case counts differ: %d vs %d" % (len(quoted), len(unquoted)), file=sys.stderr)
-for index, (a, b) in enumerate(zip(quoted, unquoted)):
-    if a == b:
+spellings = {name: json.loads(open(path).read())
+             for name, path in zip(("quoted", "unquoted", "boolean"), sys.argv[1:4])}
+quoted = spellings["quoted"]
+for name, other in spellings.items():
+    if name == "quoted":
         continue
-    print("  case %d:" % (index + 1), file=sys.stderr)
-    for line, (x, y) in enumerate(zip(a.splitlines(), b.splitlines()), 1):
-        if x != y:
-            print("    expression %d: quoted %r vs unquoted %r" % (line, x, y), file=sys.stderr)
-sys.exit(1)
+    if quoted == other:
+        continue
+    print("--- the gate results differ between the quoted and the %s spelling ---" % name,
+          file=sys.stderr)
+    if len(quoted) != len(other):
+        print("  case counts differ: %d vs %d" % (len(quoted), len(other)), file=sys.stderr)
+    for index, (a, b) in enumerate(zip(quoted, other)):
+        if a == b:
+            continue
+        print("  case %d:" % (index + 1), file=sys.stderr)
+        a_lines, b_lines = a.splitlines(), b.splitlines()
+        if len(a_lines) != len(b_lines):
+            print("    expression count differs: %d vs %d" % (len(a_lines), len(b_lines)), file=sys.stderr)
+        for line, (x, y) in enumerate(zip(a_lines, b_lines), 1):
+            if x != y:
+                print("    expression %d: quoted %r vs %s %r" % (line, x, name, y), file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
 PYEOF
 then
-  fail "a gate reads the flag's raw type — the quoted and the unquoted value do not gate identically"
+  fail "a gate reads the flag's raw type — the quoted, the unquoted and the boolean spelling do not gate identically"
 fi
 
 # ---------------------------------------------------------------------------
 # 3. The compose-profile list: the okf profile must follow okf_enabled
-#    (in BOTH spellings, #2465), the agent profile must follow
+#    (in every spelling, #2465), the agent profile must follow
 #    agent_web_search_enabled (the optional searxng / pii-service pair),
 #    the opea profile must be absent when deploy_opea is 0 (in BOTH
 #    spellings — the unquoted 0 used to leave the profile ON), and the
 #    retired legacy-query profile must never render (the legacy family is
 #    deleted, #3142).
+#    The switch flags are probed in a THIRD spelling — the YAML boolean the
+#    operator writes unquoted (`okf_enabled: true`), which the validation
+#    play accepts for the switches (#3362): the profile must follow the flag
+#    whichever spelling the operator wrote.
 # ---------------------------------------------------------------------------
 cat > "$TMP/profile.yml" <<YAML
 - name: GENIE.AI compose-profile render
@@ -517,16 +670,31 @@ python3 - "$TMP" <<'PYEOF'
 import json, os, sys
 tmp = sys.argv[1]
 cases = []
-for spelling in ("quoted", "unquoted"):
+for spelling in ("quoted", "unquoted", "boolean"):
     def value(on):
-        return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
+        # the boolean spelling is the YAML-idiomatic one the operator writes
+        # unquoted (`okf_enabled: true`): the validation play accepts it for
+        # the switches (#3362), so the profile list must read it the way the
+        # .env rows do — the profile follows the flag, whichever spelling
+        # the operator wrote.
+        if spelling == "quoted":
+            return "1" if on else "0"
+        if spelling == "unquoted":
+            return 1 if on else 0
+        return True if on else False
+    def count_value(on):
+        # a count is not a switch: the boolean spelling is not a count, so
+        # the count flag keeps its integer spelling in every case.
+        if spelling == "quoted":
+            return "1" if on else "0"
+        return 1 if on else 0
     for name, (okf_on, opea_on, websearch_on) in (("okf-on", (True, True, False)),
                                                    ("okf-off", (False, True, False)),
                                                    ("opea-off", (False, False, False)),
                                                    ("websearch-on", (False, True, True))):
-        cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
+        cases.append({"name": name + ("" if spelling == "quoted" else "-" + spelling),
                       "okf_enabled": value(okf_on),
-                      "deploy_opea": value(opea_on),
+                      "deploy_opea": count_value(opea_on),
                       "agent_web_search_enabled": value(websearch_on),
                       "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
@@ -537,23 +705,23 @@ ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" 
   > "$TMP/profile.log" 2>&1 ||
   { tail -20 "$TMP/profile.log" >&2; fail "profile render failed"; }
 
-for case in okf-on-quoted okf-on-unquoted; do
+for case in okf-on-quoted okf-on-unquoted okf-on-boolean; do
   grep -q -- "--profile okf" "$TMP/profile-$case.txt" ||
     fail "the okf profile is missing with okf_enabled=1 ($case)"
 done
-for case in okf-off-quoted okf-off-unquoted; do
+for case in okf-off-quoted okf-off-unquoted okf-off-boolean; do
   grep -q -- "--profile okf" "$TMP/profile-$case.txt" &&
     fail "the okf profile is present with okf_enabled=0 ($case)"
 done
-for case in opea-off-quoted opea-off-unquoted; do
+for case in opea-off-quoted opea-off-unquoted opea-off-boolean; do
   grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
     fail "the opea profile is present with deploy_opea=0 ($case)"
 done
-for case in websearch-on-quoted websearch-on-unquoted; do
+for case in websearch-on-quoted websearch-on-unquoted websearch-on-boolean; do
   grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
     fail "the agent profile is missing with agent_web_search_enabled=1 ($case)"
 done
-for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt; do
+for file in "$TMP"/profile-*-quoted.txt "$TMP"/profile-*-unquoted.txt "$TMP"/profile-*-boolean.txt; do
   base=$(basename "$file")
   case "$base" in
     profile-websearch-on-*) ;;
@@ -637,25 +805,35 @@ check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling ma
   # The cases are read into a file BEFORE the generator runs: the generator
   # reads its own program from stdin, so it cannot also read the cases there.
   cat > "$TMP/env-row-cases.txt"
-  python3 - "$ENVJ2" "$TMP" "$flag" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
-import json, os, sys, yaml
+  python3 - "$ENVJ2" "$TMP" "$flag" "$variable" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
+import json, os, re, sys, yaml
 
-envj2, tmp, flag, cases_file = sys.argv[1:5]
+envj2, tmp, flag, variable, cases_file = sys.argv[1:6]
 lines = open(envj2).read().split("\n")
 start = None
+# The row is the line that EMITS the variable and reads the flag. It may
+# open a block (`{% if ... %}KEY=...` — the whole block is rendered) or be
+# a single inline row (`KEY={{ ... }}` — rendered on its own).
 for i, line in enumerate(lines):
-    if "{% if" in line and flag in line and not line.strip().startswith("#"):
+    stripped = line.strip()
+    if stripped.startswith("#"):
+        continue
+    m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=", stripped)
+    if m and m.group(1) == variable and flag in stripped:
         start = i
         break
 if start is None:
     sys.exit("could not find the %s row in %s" % (flag, envj2))
 block = []
-for line in lines[start:]:
-    block.append(line)
-    if "{% endif %}" in line:
-        break
+if "{% if" in lines[start]:
+    for line in lines[start:]:
+        block.append(line)
+        if "{% endif %}" in line:
+            break
+    else:
+        sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
 else:
-    sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
+    block = [lines[start]]
 row = os.path.join(tmp, flag + "_row.j2")
 with open(row, "w") as fh:
     fh.write("\n".join(block) + "\n")
@@ -716,7 +894,8 @@ PYEOF
     fi
     [ "$verdict" = "-" ] || judged=$((judged + 1))
   done < "$TMP/env-row-cases.psv"
-  echo "  $flag: $rendered row renders and $judged validation-table verdicts asserted"
+  echo "  $flag -> $variable: $rendered row renders and $judged validation-table verdicts asserted"
+  echo "$flag->$variable $rendered $judged" >> "$TMP/couplings.txt"
 }
 
 # The accepted spellings, the boolean ones FIRST: they are the ones the old
@@ -762,6 +941,148 @@ a quoted 0|"0"|false|accept
 an empty string|""|absent|refuse
 an unknown value|"maybe"|true|refuse
 CASES
+
+# ---------------------------------------------------------------------------
+# 6b. The canonical 0/1 rows (#3362): okf_enabled, enable_observability and
+#     agent_web_search_enabled are SWITCHES the compose side reads as a
+#     replica count and the services read as `=== '1'`. A YAML boolean the
+#     operator wrote unquoted (`okf_enabled: true`) reaches the template as
+#     a BOOLEAN, and Jinja rendered it "True" — a spelling no consumer reads
+#     as on. The rows must emit the canonical 1/0 whatever the operator
+#     wrote, and the PII_SERVICE_ENABLED derivation must read the SAME
+#     spelling as the row it derives from (a flag and its derivation that
+#     disagree park the sidecar while the tier is up).
+#     The rows are extracted from env.j2 and rendered through a real ansible
+#     run, and the validation table is judged on the same values.
+# ---------------------------------------------------------------------------
+check_env_row okf_enabled OKF_ENABLED \
+  "the compose replica count and the backend's strict '1' read the canonical spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
+# An unset flag keeps the deployment's own default (0).
+an unset flag|unset|0|-
+# The table refuses what the row is never asked to render.
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+check_env_row enable_observability ENABLE_OBSERVABILITY \
+  "the observability SDKs compare against '1', so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+check_env_row agent_web_search_enabled AGENT_WEB_SEARCH_ENABLED \
+  "the compose replica count reads the canonical spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+# The DERIVED row: the pii-service runs when EITHER consumer needs it, so
+# the derivation must read the SAME canonical spelling the rows it derives
+# from emit — a flag and its derivation that disagree park the sidecar
+# while the tier is up (#3362). The helper binds ONE flag (the other
+# consumer stays off), which is exactly the agreement to pin.
+check_env_row okf_enabled PII_SERVICE_ENABLED \
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+# The SAME derivation, read from its OTHER leg: the helper binds one flag
+# at a time, so the coupling above pins the okf leg's spelling and this
+# one pins the agent leg's. A derivation that reads one leg canonically
+# and the other raw parks the sidecar while the tier is up — and the raw
+# leg is the one a mutation hides, because the other leg's cases still
+# pass.
+check_env_row agent_web_search_enabled PII_SERVICE_ENABLED \
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
+an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+# The COUPLINGS are pinned like the expressions: the flag -> variable rows
+# this script renders, and the size of each table. Deleting a coupling, or
+# dropping the rows that pin a spelling, narrows the coverage in silence —
+# the gate stays green over a defect it no longer probes.
+python3 - "$TMP/couplings.txt" "$EXPECTED_COUPLINGS" <<'PYEOF'
+import json, sys
+seen = {}
+for line in open(sys.argv[1]):
+    name, rendered, judged = line.split()
+    seen[name] = [int(rendered), int(judged)]
+expected = json.loads(sys.argv[2])
+diffs = []
+for name in sorted(set(expected) | set(seen)):
+    want, got = expected.get(name), seen.get(name)
+    if want == got:
+        continue
+    if want is None:
+        diffs.append("%s is not pinned (it rendered %d rows / %d verdicts)"
+                     % (name, got[0], got[1]))
+    elif got is None:
+        diffs.append("%s is absent (pinned %d rows / %d verdicts)"
+                     % (name, want[0], want[1]))
+    else:
+        diffs.append("%s renders %d rows / %d verdicts (pinned %d / %d)"
+                     % (name, got[0], got[1], want[0], want[1]))
+if diffs:
+    print("FAIL: the coupling census drifted — %s. Update EXPECTED_COUPLINGS in "
+          "this header with the change." % "; ".join(diffs), file=sys.stderr)
+    sys.exit(1)
+PYEOF
 
 # ---------------------------------------------------------------------------
 # 7. The agent secrets' vault assert. The agent tier is always on and its
@@ -838,8 +1159,8 @@ if verdicts != expected:
              "explicitly, never by reading its type or trusting `| default('')`." % (verdicts, expected))
 PYEOF
 
-echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
-echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
+echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted, the unquoted and the boolean spelling (every flag alone and in bulk);"
+echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (every spelling);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
 echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings;"

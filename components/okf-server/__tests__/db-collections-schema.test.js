@@ -27,6 +27,20 @@ describe('the migrate tier carries the OKF schema okf-server demands', () => {
     }
   });
 
+  test('the fair-claim lost-ack adopt probe is index-backed (#3392)', () => {
+    // The probe filters `worker_claimed_by.nonce == <uuid>` — an un-indexed
+    // subattribute full-scans okf_concepts_meta INSIDE the serialized claim
+    // gate, stalling every lane for the scan duration. The declared index
+    // must exist (removal from both schema sides would otherwise pass the
+    // transcription guard silently) and must be sparse: the claim is
+    // transient, so most rows carry worker_claimed_by == null and a
+    // non-sparse index would spend its entries on null keys.
+    const nonceIdx = INDEXES.okf_concepts_meta.find((i) => i.fields.includes('worker_claimed_by.nonce'));
+    expect(nonceIdx).toBeDefined();
+    expect(nonceIdx.type).toBe('persistent');
+    expect(nonceIdx.sparse).toBe(true);
+  });
+
   test('the TTL index declares the shape ArangoDB reports (sparse, non-unique)', () => {
     // ArangoDB normalizes EVERY TTL index as sparse: true, unique: false
     // (IndexFactory::enhanceJsonIndexTtl). assertSchema compares the whole

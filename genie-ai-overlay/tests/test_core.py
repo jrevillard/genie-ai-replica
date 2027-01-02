@@ -605,6 +605,18 @@ class TestArangoDBDataprepRequestFromDocRepo:
         req = ArangoDBDataprepRequestFromDocRepo()
         assert req is not None
 
+    def test_bundle_file_id_carries_the_mirror_target(self):
+        """#1721: the kick names the bundle doc the concept was ingested from —
+        the mirror target is exact, never the repo's NEWEST bundle doc."""
+        req = ArangoDBDataprepRequestFromDocRepo(bundle_file_id="bundle-1")
+        assert req.bundle_file_id == "bundle-1"
+
+    def test_bundle_file_id_defaults_to_none(self):
+        """Absent = legacy ingest (no bundle) — the mirror falls back to the
+        newest-doc resolution."""
+        req = ArangoDBDataprepRequestFromDocRepo()
+        assert req.bundle_file_id is None
+
     def test_opea_passthrough_defaults_forwarded_to_super(self):
         received = {}
         original_init = ArangoDBDataprepRequestFromDocRepo.__bases__[0].__init__

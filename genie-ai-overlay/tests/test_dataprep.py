@@ -2762,6 +2762,91 @@ class TestWriteIngestionLog:
         session.post.assert_called_once()
 
 
+class TestBundleLogMirrorTarget:
+    """The mirror targets the EXACT bundle the drain belongs to (#1721 + #1772).
+
+    The kick carries the bundle doc's file_id (the import stored the bundle
+    BEFORE the concepts became claimable), so _bundle_log_url must use it
+    directly — no newest-doc lookup (a concurrent import of the same repo
+    would cross the mirrors, #1721) and no per-write GET (#1772)."""
+
+    @pytest.mark.asyncio
+    async def test_explicit_bundle_file_id_is_used_without_a_lookup(self):
+        dp = create_dataprep()
+        dp._current_bundle_file_id = "bundle-9"
+        session = MagicMock()
+        url = await dp._bundle_log_url(session, "concept-a", {})
+        assert url is not None and url.endswith("/api/files/bundle-9/ingestion-log")
+        session.get.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_request_bound_ctx_bundle_file_id_is_used_without_a_lookup(self):
+        dp = create_dataprep()
+        dp._current_bundle_file_id = None
+        input_mock = MagicMock()
+        input_mock.bundle_file_id = "bundle-ctx"
+        token = dp_module._INGEST_CTX.set(
+            {
+                "input": input_mock,
+                "repo_id": "repo-1",
+                "okf_graph_hint": True,
+                "bundle_cache": {},
+                "name_cache": {},
+            }
+        )
+        try:
+            session = MagicMock()
+            url = await dp._bundle_log_url(session, "concept-a", {})
+            assert url is not None and url.endswith("/api/files/bundle-ctx/ingestion-log")
+            session.get.assert_not_called()
+        finally:
+            dp_module._INGEST_CTX.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_ctx_bound_without_a_bundle_id_never_reads_the_singleton_stash(self):
+        """A ctx-bound ingest whose input carries NO bundle_file_id (a legacy
+        OKF row, a non-OKF ingest) must NOT fall through to the per-ingest
+        stash: under parallel ingest the stash can carry a CONCURRENT
+        ingest's bundle id — the same cross-mirror leak #1721 closes (the
+        ctx-wins ruling of 2026-10-29 for repo_id)."""
+        dp = create_dataprep()
+        dp._current_bundle_file_id = "leak-bundle"  # a concurrent ingest's value
+        input_mock = MagicMock()
+        input_mock.bundle_file_id = None
+        token = dp_module._INGEST_CTX.set(
+            {
+                "input": input_mock,
+                "repo_id": "repo-1",
+                "okf_graph_hint": True,
+                "bundle_cache": {},
+                "name_cache": {},
+            }
+        )
+        try:
+            # The resolution fallback answers None (no bundle queryable) —
+            # what matters is that the lookup RAN: the stash was skipped.
+            resp_ctx = _mock_aiohttp_response(status=200, json_data={"data": []})
+            session = _mock_aiohttp_session("get", resp_ctx)
+            url = await dp._bundle_log_url(session, "concept-a", {})
+            assert url is None
+            session.get.assert_called_once()
+        finally:
+            dp_module._INGEST_CTX.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_no_bundle_file_id_falls_back_to_the_newest_doc_lookup(self):
+        """A legacy ingest (no bundle id on the request) keeps today's
+        behavior: resolve by (repo_id, is_bundle=true), cache the positive."""
+        dp = create_dataprep()
+        dp._current_bundle_file_id = None
+        dp._current_repo_id = "repo-1"
+        resp_ctx = _mock_aiohttp_response(status=200, json_data={"data": [{"file_id": "bundle-resolved"}]})
+        session = _mock_aiohttp_session("get", resp_ctx)
+        url = await dp._bundle_log_url(session, "concept-a", {})
+        assert url is not None and url.endswith("/api/files/bundle-resolved/ingestion-log")
+        assert dp._bundle_file_id_cache["concept-a"] == "bundle-resolved"
+
+
 class TestFetchAllLabels:
     """Tests for _fetch_all_labels()."""
 
@@ -3239,6 +3324,20 @@ class TestDocRepoIngestPayload:
 
         payload = DocRepoIngestPayload(**self._payload(chunkOverlap=150))
         assert payload.chunkOverlap == 150
+
+    def test_bundle_file_id_optional_default_none(self):
+        """#1721: the OKF kick names the bundle doc the concept was ingested
+        from; absent = legacy ingest (mirror falls back to the lookup)."""
+        from dataprep.genieai_dataprep_microservice import DocRepoIngestPayload
+
+        payload = DocRepoIngestPayload(**self._payload())
+        assert payload.bundleFileId is None
+
+    def test_bundle_file_id_accepts_override(self):
+        from dataprep.genieai_dataprep_microservice import DocRepoIngestPayload
+
+        payload = DocRepoIngestPayload(**self._payload(bundleFileId="bundle-7"))
+        assert payload.bundleFileId == "bundle-7"
 
     @contextlib.contextmanager
     def _ingest_mocks(self, tasks=None):

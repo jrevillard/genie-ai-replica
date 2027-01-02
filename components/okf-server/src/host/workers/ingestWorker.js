@@ -304,6 +304,11 @@ const CLAIM_KEEP_FIELDS = [
   'body',
   'ingest_labels',
   'bundle_version',
+  // #1721: the doc-repo file_id of the bundle THIS concept was imported
+  // from — the mirror target identity. The kick + the worker's own mirror
+  // use it; without it they would resolve the repo's NEWEST bundle doc and
+  // a concurrent import of the same repo would cross the mirrors.
+  'bundle_file_id',
   'updated_at',
   'last_good_index_at',
   'reindex_retry',
@@ -1394,11 +1399,11 @@ async function claimNextJobFair(db) {
   // The lost-ack adopt (#1551): shared by BOTH fused-statement attempts —
   // the first and the 1200 retry — so a commit whose ack died on either arm
   // is recognized by its nonce and adopted instead of ghosting.
-  // COST NOTE (extracted to #3392): the probe is UNSCOPED (the statement's
-  // snapshot aborted with the ack, so the row is unknown) — it full-scans
-  // okf_concepts_meta on an un-indexed subattribute while the serialized
-  // claim gate is held. Rare (lost acks only) and the alternative needs
-  // schema work; measured before touching, per #3392.
+  // COST (fixed by #3392): the probe is UNSCOPED (the statement's snapshot
+  // aborted with the ack, so the row is unknown) and probes by the nonce
+  // alone — the persistent index on worker_claimed_by.nonce (sparse; the
+  // migrate tier owns it) serves the equality filter, so a lost ack no
+  // longer full-scans the collection inside the serialized claim gate.
   const adoptOrThrow = async (token, cause) => {
     const adopted = await _adoptOwnStamp(db, token);
     if (!adopted) throw cause;
@@ -1621,13 +1626,20 @@ async function waitForTerminal(db, repoId, conceptId, windowMs) {
 // ZIP's file_id, with the concept_id embedded in the message — the UI's
 // bundle-zip panel then shows the per-concept ingest progress (Started /
 // Ingested / Ingestion Error).
-// The bundle id is resolved FRESH on every call — one cheap doc-repo GET (the
-// lookup dataprep itself does per log write). No process-lifetime cache: a
-// cached "first answer" outlives re-imports, and keeping it coherent needs an
-// invalidation protocol every bundle-store site must remember (the stale doc
-// then receives the drain's verdicts and never leaves 'Pending' — the #1709
-// symptom). Resolving per call leaves nothing to invalidate, so a new bundle
-// store site cannot reintroduce the bug by forgetting a call.
+// The bundle id: per-concept verdict sites carry the EXACT doc the drain
+// belongs to (the job's bundle_file_id, #1721) — no resolution at all, so
+// the per-write doc-repo GET the resolution paid (#1772) is gone where it
+// mattered. Only the sites WITHOUT the drain's bundle id resolve FRESH per
+// call — the repo-level warnings (drain-settle, progress-refresh, the
+// cycle-failure sweep) and the reaper/deleted-repo dead-letters (their
+// scans project no bundle_file_id) — one cheap doc-repo GET each (the
+// lookup dataprep itself does per log write). No process-lifetime
+// cache: a cached "first answer" outlives re-imports, and keeping it
+// coherent needs an invalidation protocol every bundle-store site must
+// remember (the stale doc then receives the drain's verdicts and never
+// leaves 'Pending' — the #1709 symptom). Resolving per call leaves nothing
+// to invalidate, so a new bundle-store site cannot reintroduce the bug by
+// forgetting a call.
 
 async function getBundleFileId(repoId) {
   // The bundle zip is the only doc-repo artifact with is_bundle=true for the repo.
@@ -1645,12 +1657,15 @@ async function getBundleFileId(repoId) {
 }
 
 /** Best-effort ingestion-log mirror — never fatal to the worker (a doc-repo
- * hiccup must not block chunking). Errors are logged + swallowed. */
-async function writeBundleIngestionLog(repoId, conceptId, level, stage, message) {
+ * hiccup must not block chunking). Errors are logged + swallowed.
+ * bundleFileId — when the caller knows the drain's exact bundle doc
+ * (job.bundle_file_id, #1721) it is used as-is; absent, the repo's newest
+ * bundle doc is resolved fresh (the repo-level fallback above). */
+async function writeBundleIngestionLog(repoId, conceptId, level, stage, message, bundleFileId) {
   try {
-    const bundleFileId = await getBundleFileId(repoId);
+    const targetBundleFileId = bundleFileId || (await getBundleFileId(repoId));
     await authedAxios.post(
-      `${config.documentRepository.url}/api/files/${encodeURIComponent(bundleFileId)}/ingestion-log`,
+      `${config.documentRepository.url}/api/files/${encodeURIComponent(targetBundleFileId)}/ingestion-log`,
       { level, stage, message: `[${conceptId}] ${message}` },
       { timeout: 10000 }
     );
@@ -1844,6 +1859,13 @@ async function _processOneJob() {
     const startedAt = Date.now();
     const conceptId = job.concept_id;
     const fileId = conceptId; // the concept_id is the dataprep fileId (content-keyed)
+    // This job's mirror: every per-concept verdict site funnels here, so
+    // none can forget the drain's exact bundle doc (#1721) and silently
+    // degrade to the newest-doc resolution. The repo-level sites
+    // (drain-settle, refresh, sweeps) keep the raw writeBundleIngestionLog
+    // — they have no job.
+    const mirror = (level, stage, message) =>
+      writeBundleIngestionLog(job.repo_id, conceptId, level, stage, message, job.bundle_file_id);
 
     // 0b. STALE-RECLAIM LIVENESS PROBE (review 2026-10-15): a row whose previous
     //    claim timed out may still have a LIVE dataprep task — a claim past its
@@ -1915,13 +1937,7 @@ async function _processOneJob() {
       logger.warn(`Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}`, {
         concept_id: conceptId
       });
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'WARN',
-        'System',
-        `${intent} failed (aborting cycle, will retry): ` + err.message
-      );
+      mirror('WARN', 'System', `${intent} failed (aborting cycle, will retry): ` + err.message);
       const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
         last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
         next_attempt_after: nextAttemptAfter(job.ingest_attempts)
@@ -1930,7 +1946,7 @@ async function _processOneJob() {
       // from the release itself (the lost lease, named with the row), and
       // the operator-facing bundle log gets its own row here.
       if (release !== 'landed') {
-        writeBundleIngestionLog(job.repo_id, conceptId, 'WARN', 'System', releaseOutcome(release));
+        mirror('WARN', 'System', releaseOutcome(release));
       }
       return { outcome: 'retract_failed', concept_id: conceptId };
     }
@@ -1960,6 +1976,10 @@ async function _processOneJob() {
           fileLabels: Array.isArray(job.ingest_labels) ? job.ingest_labels : [],
           graphName: job.graph_name || `OKF_${job.repo_id}`,
           bundleVersion: job.bundle_version != null ? job.bundle_version : null,
+          // #1721: the exact mirror target rides the kick (see
+          // writeBundleIngestionLog); null on legacy rows → dataprep keeps
+          // the newest-doc resolution.
+          bundleFileId: job.bundle_file_id != null ? job.bundle_file_id : null,
           conceptId,
           // EXPLICIT callback identity (David, 2026-08-31): born-right graph
           // names carry repo name+version — dataprep must never parse the
@@ -2052,7 +2072,7 @@ async function _processOneJob() {
         concept_id: conceptId,
         error: err.message
       });
-      writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', 'dataprep kick failed: ' + err.message);
+      mirror('ERROR', 'System', 'dataprep kick failed: ' + err.message);
       const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
         last_worker_error: `dataprep POST failed: ${err.message}`.slice(0, 500),
         // CLEAR the claim (live-fixed 2026-09-03): the touch above moves
@@ -2069,7 +2089,7 @@ async function _processOneJob() {
       // with the real cause — not the dataprep error), and the operator-
       // facing bundle log gets its own row here.
       if (release !== 'landed') {
-        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
+        mirror('ERROR', 'System', releaseOutcome(release));
       }
       return { outcome: 'error', concept_id: conceptId, error: err.message };
     }
@@ -2079,13 +2099,7 @@ async function _processOneJob() {
       // preserves the reaper's attempt accounting for it.
       const parked = kick.status >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
       logger.error('Ingest worker: dataprep rejected', { concept_id: conceptId, status: kick.status });
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'ERROR',
-        'System',
-        'dataprep rejected the concept (status ' + kick.status + ')'
-      );
+      mirror('ERROR', 'System', 'dataprep rejected the concept (status ' + kick.status + ')');
       const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
         last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
         ...(parked ? { next_attempt_after: parked } : {})
@@ -2095,7 +2109,7 @@ async function _processOneJob() {
       // with the real cause — not the dataprep status), and the operator-
       // facing bundle log gets its own row here.
       if (release !== 'landed') {
-        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
+        mirror('ERROR', 'System', releaseOutcome(release));
       }
       return { outcome: 'error', concept_id: conceptId, error: `dataprep status ${kick.status}` };
     }
@@ -2246,21 +2260,13 @@ async function _processOneJob() {
     // the System start/complete lines) already mirror to the bundle zip;
     // a worker "completed" entry would duplicate them.
     if (outcome === 'failed') {
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
+      mirror(
         'ERROR',
         'System',
         'Concept ingestion failed: ' + terminal.status + (terminal.last_error ? ' — ' + terminal.last_error : '')
       );
     } else if (outcome === 'timeout') {
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'WARN',
-        'System',
-        `Concept ingestion timed out (${Math.round(window / 1000)}s window)`
-      );
+      mirror('WARN', 'System', `Concept ingestion timed out (${Math.round(window / 1000)}s window)`);
     }
     auditService
       .writeAudit({

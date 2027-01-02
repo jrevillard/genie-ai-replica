@@ -2232,9 +2232,7 @@ describe('the mirror targets the EXACT bundle the drain belongs to (issues #1721
   function programKickFailure(row) {
     programQueries([row]);
     authedAxios.post.mockResolvedValueOnce({ status: 200 }); // WS5 retract OK
-    authedAxios.post.mockRejectedValue(
-      Object.assign(new Error('dataprep down'), { response: { status: 503 } })
-    );
+    authedAxios.post.mockRejectedValue(Object.assign(new Error('dataprep down'), { response: { status: 503 } }));
   }
   const flush = () => new Promise((r) => setImmediate(r));
 

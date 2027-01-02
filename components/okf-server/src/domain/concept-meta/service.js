@@ -378,7 +378,12 @@ function createConceptMetaService(deps) {
    * (e.g. { conformance_issues }) merged onto the doc.
    * @param {string} repo_id — required (falsy rejected: a repo-wide lookup hazard)
    * @param {object} parsed — parseConcept output (or a minimal {concept_id})
-   * @param {object} [opts] { bundle_version?, patch?: object }
+   * @param {object} [opts] { bundle_version?, bundle_file_id?, patch?: object }
+   *   bundle_file_id (#1721) — the doc-repo file_id of the bundle zip the
+   *   concept was imported from (the drain's exact mirror target). A FULL
+   *   upsert of an existing row without it nulls the field; every caller
+   *   that re-enqueues an imported concept must thread it (the import and
+   *   the split operation do; patch-only callers are unaffected).
    * @returns {Promise<{action: 'created'|'updated', doc: object}>}
    */
   async function upsertConceptMeta(repo_id, parsed, opts = {}) {

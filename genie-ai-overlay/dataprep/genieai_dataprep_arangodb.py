@@ -2740,14 +2740,17 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # #1721: the EXACT mirror target, carried by the kick — the import
         # stored the bundle BEFORE the concepts became claimable, so the id
         # is authoritative. No doc-repo GET, no cache: a concurrent import of
-        # the same repo can never cross the mirrors. Read from the
-        # request-local ctx first (parallel-ingest), then the legacy
-        # per-ingest stash.
+        # the same repo can never cross the mirrors. The request ctx is
+        # AUTHORITATIVE when bound (the 2026-10-29 ctx-wins ruling for
+        # repo_id): a ctx whose input carries no bundle_file_id (a legacy
+        # OKF row, a non-OKF ingest) must NOT fall through to the singleton
+        # stash — under parallel ingest that stash can carry a CONCURRENT
+        # ingest's bundle id, the same cross-mirror leak #1721 closes. The
+        # stash serves only the ctx-less legacy readers (the stragglers).
         ctx = _INGEST_CTX.get()
-        explicit_bundle_file_id = None
         if ctx is not None:
             explicit_bundle_file_id = getattr(ctx.get("input"), "bundle_file_id", None)
-        if not explicit_bundle_file_id:
+        else:
             explicit_bundle_file_id = getattr(self, "_current_bundle_file_id", None)
         if explicit_bundle_file_id:
             return f"{DOCUMENT_REPOSITORY_URL}/api/files/{explicit_bundle_file_id}/ingestion-log"

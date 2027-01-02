@@ -22,7 +22,9 @@ const { escapeRegExp } = require('./js-files');
 
 /** The fence-delimiter line model, ONE definition for the whole module:
  * ``` and ~~~ line starts (up to three spaces of indent), each delimiter
- * a run of at least three of one character type. */
+ * a run of at least three of one character type. Consume only via
+ * `match`/`matchAll` — both leave `lastIndex` at 0; a `.test()` or
+ * `.exec()` caller would carry state across calls. */
 const FENCE_LINE_RE = /^ {0,3}(?:`{3,}|~{3,})/gm;
 
 /** Whether `at` sits inside an open fenced code block: the fence
@@ -39,7 +41,7 @@ const FENCE_LINE_RE = /^ {0,3}(?:`{3,}|~{3,})/gm;
  * where CommonMark would pair fences by type and length — a
  * pathological-document-only approximation (#3423); the gated
  * documents carry no such shape, and the pairing-aware detector
- * extraction is tracked as the #3189 consolidation. Line-anchored on
+ * extraction is tracked in #3189. Line-anchored on
  * purpose: an inline ``` or ~~~ inside a prose line is not a fence
  * delimiter, and the hand-maintained docs the gates read never write
  * one. A 4-space-indented fence is not recognized on purpose: in

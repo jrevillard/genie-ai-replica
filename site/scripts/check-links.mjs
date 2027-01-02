@@ -814,8 +814,8 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (matched.includes('...') || matched.includes('…')) continue;
     const raw = matched.replace(/[.,;:]+$/, '');
     if (isSourcePlaceholder(text, m.index + m[0].length)) continue;
-    // A `..` segment is left alone; the claims block fails its own rows for
-    // the same path (#3416).
+    // A `..` segment — literal or percent-encoded — is left alone; the
+    // claims block fails its own rows for the same path (#3416, #3421).
     if (escapesRepoRoot(raw.split('/'))) continue;
     // `src/...` or a bare `shared/lib/...` inside another component's path
     // (e.g. gov-chat-frontend) is not a repository-relative path.
@@ -844,8 +844,8 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (raw.includes('...') || raw.includes('node_modules')) continue;
     const segments = raw.split('/');
     if (!namesRootEntry(segments)) continue;
-    // A `..` segment is left alone; the claims block fails its own rows for
-    // the same path (#3416).
+    // A `..` segment — literal or percent-encoded — is left alone; the
+    // claims block fails its own rows for the same path (#3416, #3421).
     if (escapesRepoRoot(segments)) continue;
     // A bare name in prose that is a directory of the root (`site:1313`,
     // `charts:0.2.149`) is a port or a version, never a line reference. A pin
@@ -877,8 +877,8 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (path.includes('...') || path.includes('node_modules')) continue;
     const segments = path.split('/');
     if (!namesRootEntry(segments)) continue;
-    // A `..` segment is left alone; the claims block fails its own rows for
-    // the same path (#3416).
+    // A `..` segment — literal or percent-encoded — is left alone; the
+    // claims block fails its own rows for the same path (#3416, #3421).
     if (escapesRepoRoot(segments)) continue;
     // With no pin spec the shared entry reports exactly the one claim this
     // shape makes: the file exists (a directory target is silently fine).
@@ -1151,8 +1151,8 @@ for (const file of files) {
     }
     // The first-segment gate misses a mid-path escape: join(REPO_ROOT, raw)
     // collapses `docs/../../secret.txt` onto a file outside the tree. No
-    // legitimate claim row needs `..`, so any interior segment fails the row
-    // (#3412 fix review).
+    // legitimate claim row needs `..` — literal or percent-encoded — so any
+    // such interior segment fails the row (#3412 fix review, #3421).
     if (escapesRepoRoot(segments)) {
       claim.reason = 'the pin path escapes the repository root';
       pinClaims.push(claim);

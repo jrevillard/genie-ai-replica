@@ -56,8 +56,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=24
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "email_secure": 1, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2, "translation_cache": 1}'
+EXPECTED_EXPRESSIONS=20
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 2, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "email_secure": 1, "enable_observability": 3, "okf_enabled": 2, "rocm_pooling": 2, "translation_cache": 1}'
 
 # The flags whose domain ACCEPTS the boolean spelling — every one of its
 # four forms: the capitalised form a YAML boolean takes and the lowercase
@@ -74,7 +74,12 @@ EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certb
 # spelling (the removal direction), and no other flag may accept even one
 # of them (the addition direction — a COUNT whose domain accepts a boolean
 # reads "false" as not-zero, i.e. ON).
-EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "email_secure", "enable_observability", "okf_enabled", "okf_topic_link_enabled", "rocm_pooling", "translation_cache"]'
+# okf_topic_link_enabled left this census with #3411: its row's switch now
+# lives inside the flag01 macro, so the flag is no longer among the
+# extracted gate expressions the boolean probe embeds — its spelling
+# contract is the domain row plus its render coupling (see
+# EXPECTED_RENDERED_ONLY).
+EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "email_secure", "enable_observability", "okf_enabled", "rocm_pooling", "translation_cache"]'
 
 # The flags whose domain accepts a WORD form (`yes`, `no`, `on`, `off`).
 # A raw literal gate misreads every one of them the same way it misreads
@@ -111,8 +116,12 @@ EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10, "37f815fec91f8d
 # remove), and a flag listed here must never gain a gate — then it joins
 # EXPECTED_PER_FLAG and leaves this list. email_secure left this list when
 # its env.j2 row gained the canonical-vocabulary expression (#3390), which
-# is exactly the move this list's own contract names.
-EXPECTED_RENDERED_ONLY='[]'
+# is exactly the move this list's own contract names — and
+# okf_topic_link_enabled made the REVERSE move (#3411): its row's switch
+# now lives inside the flag01 macro, the extractor sees no comparison to
+# census, and its spelling contract is the domain row plus its render
+# coupling (12 spellings through a real ansible run).
+EXPECTED_RENDERED_ONLY='["okf_topic_link_enabled"]'
 
 # The accepted-value PATTERNS are pinned verbatim (#3409): the pattern IS
 # the accepted-value vocabulary the play enforces, and the probe never
@@ -138,11 +147,13 @@ except ImportError:
 deploy, envj2, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 ANSIBLE_DIR = os.path.dirname(deploy)
 
-# Jinja/Ansible words that are not variables.
+# Jinja/Ansible words that are not variables. flag01 is the env.j2 switch
+# macro's NAME (a callable, #3411), not a variable: the census reads the
+# flags a call names, not the callee.
 STOP = {"and", "or", "not", "in", "if", "else", "is", "defined", "default", "string",
         "trim", "length", "bool", "int", "match", "item", "key", "value", "pattern",
         "accepted", "hostvars", "inventory_hostname", "search", "regex_search", "none",
-        "true", "false", "vars", "results", "stat", "exists", "count"}
+        "true", "false", "vars", "results", "stat", "exists", "count", "flag01"}
 
 # Variables a gate may compare against 0/1 without being a deployment flag.
 NOT_A_FLAG = set()
@@ -581,6 +592,16 @@ VOCAB = {
                      "the quoted integers for a count",
     },
 }
+
+# The env.j2 macro definitions, verbatim and in file order (#3411): the
+# probe and the row checks render row fragments STANDALONE, and a row that
+# calls a template macro needs the macro carried with it — a fragment
+# without its macro does not render.
+MACRO_RE = re.compile(r"\{%-?\s*macro\s.*?\{%-?\s*endmacro\s*-?%\}", re.S)
+
+
+def macros_of(envj2_text):
+    return [m.group(0) for m in MACRO_RE.finditer(envj2_text)]
 PYEOF
 
 # ---------------------------------------------------------------------------
@@ -597,7 +618,7 @@ PYEOF
 # rendered as its source text, and the three renderings would then compare
 # equal no matter what the gate decided), and the per-case values bind the
 # DERIVED flag set — a gate on a new flag must be probed like the others.
-python3 - "$TMP" "$EXPECTED_SWITCHES" "$EXPECTED_WORD_ACCEPTORS" <<'PYEOF'
+python3 - "$TMP" "$ENVJ2" "$EXPECTED_SWITCHES" "$EXPECTED_WORD_ACCEPTORS" <<'PYEOF'
 import json, os, re, sys
 
 sys.path.insert(0, sys.argv[1])
@@ -611,7 +632,9 @@ flags = json.load(open(tmp + "/flags.json"))
 # SOURCE (an expression handed to a loop as an ITEM would be rendered as its
 # source text, and the three renderings would then compare equal no matter what
 # the gate decided), and the per-case values bind the DERIVED flag set — a
-# gate on a new flag must be probed like the others.
+# gate on a new flag must be probed like the others. The template's macro
+# definitions are carried verbatim ahead of the expressions: a row may call
+# one (#3411), and a fragment without its macro does not render.
 lines = [
     "- name: GENIE.AI profile-gate probe",
     "  hosts: localhost",
@@ -626,6 +649,8 @@ lines = [
     "      vars:",
     "        rendered: |",
 ]
+for macro in gc.macros_of(open(sys.argv[2]).read()):
+    lines.extend("          " + macro_line for macro_line in macro.split("\n"))
 lines += ["          {{ %s }}" % e["expr"] for e in expressions]
 lines += ['        %s: "{{ item.%s }}"' % (f, f) for f in flags]
 lines += [
@@ -666,7 +691,7 @@ switches = gc.switches_all(flags, domains)
 # direction names: its gate reads "false" as not-zero, i.e. ON. The two
 # sets answer different questions and must not be collapsed into one.
 switches_any = gc.switches_any(flags, domains)
-expected_switches = set(json.loads(sys.argv[2]))
+expected_switches = set(json.loads(sys.argv[3]))
 def fail_drift(census, removed, added, removed_msg, added_msg):
     """The shared two-way set-drift skeleton: a pin must hold in BOTH
     directions, and each direction names its own reviewed remedy."""
@@ -706,7 +731,7 @@ if switches != expected_switches or switches_any != expected_switches:
 word_acceptors = set(f for f in flags
                      if any(re.match(domains[f]["pattern"], spelling)
                             for spelling in gc.WORD_SPELLINGS))
-expected_word_acceptors = set(json.loads(sys.argv[3]))
+expected_word_acceptors = set(json.loads(sys.argv[4]))
 if word_acceptors != expected_word_acceptors:
     fail_drift(
         "word-form acceptor set",
@@ -1041,7 +1066,11 @@ check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling ma
 import hashlib, json, os, re, sys, yaml
 
 envj2, tmp, flag, variable, cases_file = sys.argv[1:6]
-lines = open(envj2).read().split("\n")
+sys.path.insert(0, tmp)
+import gate_common as gc
+
+text = open(envj2).read()
+lines = text.split("\n")
 start = None
 # The row is the line that EMITS the variable and reads the flag. It may
 # open a block (`{% if ... %}KEY=...` — the whole block is rendered) or be
@@ -1116,8 +1145,11 @@ if "{% if" in lines[start]:
 else:
     block = [lines[start]]
 row = os.path.join(tmp, flag + "_row.j2")
+# The row fragment renders STANDALONE: a row that calls a template macro
+# (#3411) needs the macro carried with it, or the render fails on an
+# unknown callable.
 with open(row, "w") as fh:
-    fh.write("\n".join(block) + "\n")
+    fh.write("\n".join(gc.macros_of(text)) + "\n" + "\n".join(block) + "\n")
 
 # One render task per rendered case, the flag written as a YAML literal.
 tasks = []

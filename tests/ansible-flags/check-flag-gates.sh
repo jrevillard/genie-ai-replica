@@ -56,8 +56,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=22
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2}'
+EXPECTED_EXPRESSIONS=24
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "email_secure": 1, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2, "translation_cache": 1}'
 
 # The flags whose domain ACCEPTS the boolean spelling — every one of its
 # four forms: the capitalised form a YAML boolean takes and the lowercase
@@ -74,14 +74,34 @@ EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certb
 # spelling (the removal direction), and no other flag may accept even one
 # of them (the addition direction — a COUNT whose domain accepts a boolean
 # reads "false" as not-zero, i.e. ON).
-EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "okf_topic_link_enabled", "rocm_pooling"]'
+EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "email_secure", "enable_observability", "okf_enabled", "okf_topic_link_enabled", "rocm_pooling", "translation_cache"]'
+
+# The flags whose domain accepts a WORD form (`yes`, `no`, `on`, `off`).
+# A raw literal gate misreads every one of them the same way it misreads
+# a boolean: a COUNT gate reads any word form as not-zero, i.e. ON
+# (`deploy_opea: no` would raise the OPEA tier the operator meant off).
+# The shipped count domains match none of them; a domain that matches one
+# must be a word-vocabulary switch whose row maps the words canonically
+# (`translation_cache` reads on/off, `email_secure` reads the
+# true/false pair), and the set is PINNED both ways like the switches:
+# a pinned flag must keep accepting its word forms, and no other flag
+# may start accepting one (#3388).
+EXPECTED_WORD_ACCEPTORS='["email_secure", "translation_cache"]'
 
 # The flag -> variable rows this script renders, and how many cases each
 # table carries (row renders, validation-table verdicts). PINNED for the
 # same reason: a coupling that is deleted, or a table row that is dropped,
 # narrows the coverage SILENTLY — the gate would stay green over a defect
 # it no longer probes.
-EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12], "email_secure->EMAIL_SECURE": [8, 10]}'
+#
+# The third element is a digest of each table's CONTENT: sha256 over the
+# `value|row|table` triples of its cases, in file order (the labels are
+# prose and are excluded). The size pin alone cannot see a SAME-COUNT
+# substitution — swapping a capital-`True` case for a lowercase one keeps
+# the row and verdict counts and the gate green while the table no longer
+# exercises the capital spelling (#3388); the digest turns any value, row
+# or table verdict change into a mismatch.
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10, "37f815fec91f8d0cbc6df882698fd2facc00735d1c1f038cc9bc543ab718ef63"], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10, "b0be5d6ba6dbc3f989966d6762c10deb3bf34d6f1a6c4e84c6821cb046397928"], "okf_enabled->OKF_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "enable_observability->ENABLE_OBSERVABILITY": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12, "25559412ecbb46ca01bc67f3564a3779190897819a297da7512df5d1abf76f34"], "translation_cache->TRANSLATION_CACHE": [17, 16, "9be2dc9b1cd1c0f4152567aef0522a10e6b9003972b518c2943ad7c2bfb47498"], "email_secure->EMAIL_SECURE": [17, 16, "7a5d44fa5f44a4a534fdba9b2720dc9ffd988fdd5eb7057c73fad87c787963cb"]}'
 
 # The flags the template RENDERS and the validation play validates, but no
 # playbook gate reads — a .env-only flag (#3408). Its spelling contract is
@@ -89,15 +109,17 @@ EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streamin
 # to it. PINNED both ways like the switch set: an ungated domain entry must
 # be listed here (a rendered-only flag, or the domain row is dead weight to
 # remove), and a flag listed here must never gain a gate — then it joins
-# EXPECTED_PER_FLAG and leaves this list.
-EXPECTED_RENDERED_ONLY='["email_secure"]'
+# EXPECTED_PER_FLAG and leaves this list. email_secure left this list when
+# its env.j2 row gained the canonical-vocabulary expression (#3390), which
+# is exactly the move this list's own contract names.
+EXPECTED_RENDERED_ONLY='[]'
 
 # The accepted-value PATTERNS are pinned verbatim (#3409): the pattern IS
 # the accepted-value vocabulary the play enforces, and the probe never
 # writes a widened spelling — a pattern that grew to admit one ("off",
 # which the off-list gates read as ON) or shrank to refuse an accepted one
 # moves the contract in silence. Update EXPECTED_PATTERNS with the change.
-EXPECTED_PATTERNS='{"agent_web_search_enabled": "(?i)^(true|false|1|0)$", "certbot_replicas": "^[0-9]+$", "certbot_staging": "(?i)^(true|false|1|0)$", "chat_streaming_enabled": "(?i)^(true|false|1|0)$", "deploy_opea": "^[0-9]+$", "email_secure": "(?i)^(true|false)$", "enable_observability": "(?i)^(true|false|1|0)$", "okf_enabled": "(?i)^(true|false|1|0)$", "okf_topic_link_enabled": "(?i)^(true|false|1|0)$", "rocm_pooling": "(?i)^(true|false|1|0)$"}'
+EXPECTED_PATTERNS='{"agent_web_search_enabled": "(?i)^(true|false|1|0)$", "certbot_replicas": "^[0-9]+$", "certbot_staging": "(?i)^(true|false|1|0)$", "chat_streaming_enabled": "(?i)^(true|false|1|0)$", "deploy_opea": "^[0-9]+$", "email_secure": "(?i)^(true|false|1|0|yes|no|on|off)$", "enable_observability": "(?i)^(true|false|1|0)$", "okf_enabled": "(?i)^(true|false|1|0)$", "okf_topic_link_enabled": "(?i)^(true|false|1|0)$", "rocm_pooling": "(?i)^(true|false|1|0)$", "translation_cache": "(?i)^(true|false|1|0|yes|no|on|off)$"}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -458,7 +480,7 @@ PYEOF
 # rendered as its source text, and the three renderings would then compare
 # equal no matter what the gate decided), and the per-case values bind the
 # DERIVED flag set — a gate on a new flag must be probed like the others.
-python3 - "$TMP" "$EXPECTED_SWITCHES" <<'PYEOF'
+python3 - "$TMP" "$EXPECTED_SWITCHES" "$EXPECTED_WORD_ACCEPTORS" <<'PYEOF'
 import json, os, re, sys
 tmp = sys.argv[1]
 expressions = json.load(open(tmp + "/expressions.json"))
@@ -529,28 +551,61 @@ switches_any = set(f for f in flags
                     if any(re.match(domains[f]["pattern"], spelling)
                            for spelling in BOOLEAN_SPELLINGS))
 expected_switches = set(json.loads(sys.argv[2]))
-if switches != expected_switches or switches_any != expected_switches:
-    removed = sorted(expected_switches - switches)
-    added = sorted(switches_any - expected_switches)
+def fail_drift(census, removed, added, removed_msg, added_msg):
+    """The shared two-way set-drift skeleton: a pin must hold in BOTH
+    directions, and each direction names its own reviewed remedy."""
     problems = []
     if removed:
-        problems.append(
-            "%s no longer accepts EVERY boolean spelling (the capitalised form "
-            "a YAML boolean takes and the lowercase form a quoted one takes, in "
-            "both polarities) — the deployment refuses at least one spelling "
-            "the operator can write (the quoted lowercase form and/or the "
-            "operator's YAML boolean), and this census alone would not notice: "
-            "restore the domain's acceptance of every spelling, or, if the "
-            "flag's domain accepts NO boolean spelling any more, remove it "
-            "from EXPECTED_SWITCHES as a reviewed decision"
-            % ", ".join(removed))
+        problems.append(removed_msg % ", ".join(removed))
     if added:
-        problems.append(
-            "%s accepts the boolean spelling now — if it is a switch, add it to "
-            "EXPECTED_SWITCHES; if it is a count, narrow the domain back, a "
-            "boolean is not a count (a count read through `!= '0'` reads "
-            "\"false\" as ON)" % ", ".join(added))
-    sys.exit("FAIL: the switch set drifted: " + "; ".join(problems))
+        problems.append(added_msg % ", ".join(added))
+    if problems:
+        sys.exit("FAIL: the %s drifted: " % census + "; ".join(problems))
+
+
+if switches != expected_switches or switches_any != expected_switches:
+    fail_drift(
+        "switch set",
+        sorted(expected_switches - switches),
+        sorted(switches_any - expected_switches),
+        "%s no longer accepts EVERY boolean spelling (the capitalised form "
+        "a YAML boolean takes and the lowercase form a quoted one takes, in "
+        "both polarities) — the deployment refuses at least one spelling "
+        "the operator can write (the quoted lowercase form and/or the "
+        "operator's YAML boolean), and this census alone would not notice: "
+        "restore the domain's acceptance of every spelling, or, if the "
+        "flag's domain accepts NO boolean spelling any more, remove it "
+        "from EXPECTED_SWITCHES as a reviewed decision",
+        "%s accepts the boolean spelling now — if it is a switch, add it to "
+        "EXPECTED_SWITCHES; if it is a count, narrow the domain back, a "
+        "boolean is not a count (a count read through `!= '0'` reads "
+        "\"false\" as ON)")
+# The word forms are the OTHER vocabulary a raw literal gate misreads the
+# way it misreads a boolean: a COUNT gate reads any word form as
+# not-zero, i.e. ON (#3388) — `deploy_opea: no` would raise the OPEA tier
+# the operator meant off, with nothing failing. A domain that matches a
+# word form must be a word-vocabulary switch whose row maps the words
+# canonically, and that set is PINNED both ways: a pinned flag must keep
+# accepting its word forms, and no other flag may start accepting one.
+WORD_SPELLINGS = ("yes", "no", "on", "off")
+word_acceptors = set(f for f in flags
+                     if any(re.match(domains[f]["pattern"], spelling)
+                            for spelling in WORD_SPELLINGS))
+expected_word_acceptors = set(json.loads(sys.argv[3]))
+if word_acceptors != expected_word_acceptors:
+    fail_drift(
+        "word-form acceptor set",
+        sorted(expected_word_acceptors - word_acceptors),
+        sorted(word_acceptors - expected_word_acceptors),
+        "%s no longer accepts its word forms (yes / no / on / off) — the "
+        "row's vocabulary contract narrowed without a reviewed census "
+        "change: restore the domain's acceptance, or remove the flag "
+        "from EXPECTED_WORD_ACCEPTORS as a reviewed decision",
+        "%s accepts a word form now — a COUNT that accepts a word form "
+        "reads it as not-zero, i.e. ON; narrow the domain back, or, if "
+        "the flag is a word-vocabulary switch whose row maps the words "
+        "canonically, add it to EXPECTED_WORD_ACCEPTORS as a reviewed "
+        "decision")
 for spelling in ("quoted", "unquoted", "boolean", "quoted-word"):
     def value(flag, on):
         if spelling == "quoted":
@@ -923,7 +978,7 @@ check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling ma
   # reads its own program from stdin, so it cannot also read the cases there.
   cat > "$TMP/env-row-cases.txt"
   python3 - "$ENVJ2" "$TMP" "$flag" "$variable" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
-import json, os, re, sys, yaml
+import hashlib, json, os, re, sys, yaml
 
 envj2, tmp, flag, variable, cases_file = sys.argv[1:6]
 lines = open(envj2).read().split("\n")
@@ -1007,12 +1062,14 @@ with open(row, "w") as fh:
 # One render task per rendered case, the flag written as a YAML literal.
 tasks = []
 judged = 0
+triples = []
 for index, line in enumerate(open(cases_file).read().splitlines()):
     if not line.strip() or line.startswith("#"):
         continue
     label, value, expected, verdict = line.split("|")
     out, extra = "-", "-"
     judged += verdict != "-"
+    triples.append("|".join((value, expected, verdict)))
     if expected != "-":
         out = os.path.join(tmp, "%s-row-%d.txt" % (flag, index))
         task = {"name": "Render the row: " + label,
@@ -1030,6 +1087,13 @@ with open(os.path.join(tmp, flag + "-row.yml"), "w") as fh:
 # An empty table would leave nothing to assert, and the check would pass.
 if not tasks or not judged:
     sys.exit("the %s case table renders nothing or judges nothing — the gate would assert nothing" % flag)
+# The coupling census pins each table's SIZE and this digest pins its
+# CONTENT — the value|row|table triples of the exact rows this generator
+# judged, in file order (the labels are prose, excluded). One filter, one
+# place: the digest comes from the rows the generator read, never from a
+# second pass over the raw file (#3388).
+with open(os.path.join(tmp, flag + "-digest.txt"), "w") as fh:
+    fh.write(hashlib.sha256(("\n".join(triples) + "\n").encode()).hexdigest() + "\n")
 PYEOF
   ansible-playbook -i localhost, "$TMP/$flag-row.yml" > "$TMP/env-row.log" 2>&1 ||
     { tail -20 "$TMP/env-row.log" >&2; fail "the $flag row render failed"; }
@@ -1060,8 +1124,14 @@ PYEOF
     fi
     [ "$verdict" = "-" ] || judged=$((judged + 1))
   done < "$TMP/env-row-cases.psv"
+  # The coupling census pins each table's SIZE; the digest pins its
+  # CONTENT (written by the generator python above, from the exact rows
+  # it judged). A same-count substitution changes the digest, not the
+  # size (#3388).
+  local digest
+  digest=$(cat "$TMP/$flag-digest.txt")
   echo "  $flag -> $variable: $rendered row renders and $judged validation-table verdicts asserted"
-  echo "$flag->$variable $rendered $judged" >> "$TMP/couplings.txt"
+  echo "$flag->$variable $rendered $judged $digest" >> "$TMP/couplings.txt"
 }
 
 # The accepted spellings, the boolean ones FIRST: they are the ones the old
@@ -1198,31 +1268,66 @@ an unreadable word|"yes"|-|refuse
 an empty string|""|1|refuse
 CASES
 
-# The RENDERED-ONLY row (#3408): email_secure is a .env-only flag — the row
-# is rendered and validated, but no playbook gate reads it, so its spelling
-# contract is the domain row plus this check (the coupling census still
-# pins it, and requires one coupling per pinned rendered-only flag). The
-# vocabulary is the boolean words only, for now: 1 / 0 and the QUOTED
-# words render values its two consumers disagree about (the Keycloak
-# realm's YAML `ssl:` reads 1 as true, Java's Boolean.parseBoolean reads it
-# as false), so the table refuses them by name until the row learns the
-# wider mapping (#3390). An unquoted yes / no is a YAML boolean and is
-# accepted, rendering the canonical true / false.
+# ---------------------------------------------------------------------------
+# 6c. The canonical TRANSLATION_CACHE and EMAIL_SECURE rows (#3389, #3390):
+#     the same class as the switches above, on rows flag never covered. The
+#     translation row rendered the group var raw: a YAML boolean `false`
+#     fell through the row's own default and rendered ON where the operator
+#     wrote off, while `true` rendered "True", a spelling the backend's
+#     `=== 'on'` reads as OFF. The email row rendered whatever the operator
+#     wrote lower-cased, and its two consumers (the realm's `ssl:` and the
+#     compose SMTP pin) disagree on every spelling but the literal
+#     `true`/`false`. The rows now render the vocabulary their consumers
+#     read — the word forms map by their YAML-1.1 reading — and the
+#     validation play refuses every other spelling (both flags are in
+#     profile_flag_domains). email_secure came here FROM the rendered-only
+#     list (#3408): this table IS the wider mapping that table's comment
+#     deferred to, so the 1 / 0 / quoted-word spellings it refused now
+#     render the canonical pair and the flag reads them through the gate
+#     census.
+# ---------------------------------------------------------------------------
+check_env_row translation_cache TRANSLATION_CACHE \
+  "the backend compares against the fixed on/off vocabulary, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|on|accept
+a quoted true|"true"|on|accept
+an unquoted integer 1|1|on|accept
+a quoted 1|"1"|on|accept
+an unquoted boolean false|false|off|accept
+a quoted false|"false"|off|accept
+an unquoted integer 0|0|off|accept
+a quoted 0|"0"|off|accept
+a quoted capital True|"True"|on|accept
+a quoted capital False|"False"|off|accept
+a quoted yes|"yes"|on|accept
+a quoted no|"no"|off|accept
+a quoted on|"on"|on|accept
+a quoted off|"off"|off|accept
+# An unset flag renders the documented default (on), like an emptied one.
+an unset flag|unset|on|-
+# The table refuses what the row is never asked to interpret.
+an unreadable value|"maybe"|on|refuse
+an empty string|""|on|refuse
+CASES
+
 check_env_row email_secure EMAIL_SECURE \
-  "the realm's ssl and the compose SMTP pin read the lowercase spelling, so anything else changes what the deployment does" <<'CASES'
+  "the realm's ssl: and the compose SMTP pin share only the true/false pair, so anything else makes the two consumers disagree" <<'CASES'
+an unset flag|unset|false|-
 an unquoted boolean true|true|true|accept
 a quoted true|"true"|true|accept
+an unquoted integer 1|1|true|accept
+a quoted 1|"1"|true|accept
 an unquoted boolean false|false|false|accept
 a quoted false|"false"|false|accept
+an unquoted integer 0|0|false|accept
+a quoted 0|"0"|false|accept
 a quoted capital True|"True"|true|accept
 a quoted capital False|"False"|false|accept
-# An unset or an empty flag renders the documented default (false).
-an unset flag|unset|false|-
+a quoted yes|"yes"|true|accept
+a quoted no|"no"|false|accept
+a quoted on|"on"|true|accept
+a quoted off|"off"|false|accept
+an unreadable value|"maybe"|true|refuse
 an empty string|""|false|refuse
-# The spellings the two consumers disagree about are refused by name (#3390).
-an unquoted integer 1|1|-|refuse
-a quoted 1|"1"|-|refuse
-an unreadable word|"yes"|-|refuse
 CASES
 
 # The COUPLINGS are pinned like the expressions: the flag -> variable rows
@@ -1233,8 +1338,8 @@ python3 - "$TMP/couplings.txt" "$EXPECTED_COUPLINGS" "$EXPECTED_RENDERED_ONLY" <
 import json, sys
 seen = {}
 for line in open(sys.argv[1]):
-    name, rendered, judged = line.split()
-    seen[name] = [int(rendered), int(judged)]
+    name, rendered, judged, digest = line.split()
+    seen[name] = [int(rendered), int(judged), digest]
 expected = json.loads(sys.argv[2])
 # A pinned rendered-only flag must carry a row check: a domain entry whose
 # value nothing renders is dead enforcement, and a check_env_row coupling
@@ -1258,9 +1363,14 @@ for name in sorted(set(expected) | set(seen)):
     elif got is None:
         diffs.append("%s is absent (pinned %d rows / %d verdicts)"
                      % (name, want[0], want[1]))
-    else:
+    elif (want[0], want[1]) != (got[0], got[1]):
         diffs.append("%s renders %d rows / %d verdicts (pinned %d / %d)"
                      % (name, got[0], got[1], want[0], want[1]))
+    else:
+        diffs.append("%s renders the pinned %d rows / %d verdicts over a DIFFERENT "
+                     "case set — the same-count substitution the size pin cannot "
+                     "see: digest %s (pinned %s)"
+                     % (name, got[0], got[1], got[2], want[2]))
 if diffs:
     print("FAIL: the coupling census drifted — %s. Update EXPECTED_COUPLINGS in "
           "this header with the change." % "; ".join(diffs), file=sys.stderr)
@@ -1349,4 +1459,6 @@ echo "OK: the validation play refuses an uninterpretable or empty value, naming 
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
 echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings;"
 echo "OK: the chat_streaming_enabled row renders the canonical lowercase value under every spelling (booleans included), and the validation table agrees with it;"
+echo "OK: the translation_cache row renders the on/off vocabulary the backend reads under every accepted spelling (booleans, word forms and capitals included), and the validation table agrees with it;"
+echo "OK: the email_secure row renders the true/false pair both SMTP consumers share under every accepted spelling (word forms included), and the validation table agrees with it;"
 echo "OK: the agent-secret vault assert refuses an unset, a null, an empty and a blank secret and accepts a usable one (rendered through ansible)."

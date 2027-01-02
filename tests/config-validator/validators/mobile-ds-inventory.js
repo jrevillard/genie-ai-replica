@@ -3,11 +3,12 @@
 'use strict';
 
 const { trackedFiles } = require('./tracked-files');
-const { claim, section, fencedBlock } = require('./doc-claims');
 
-/** The error-message prefix: every thrown error names the gate that owns
- * the reading, so the two ds-inventory gates' failures stay distinct. */
+// The gate's own prefix, bound once into the shared machinery: every
+// thrown error names the gate that owns the reading, so the two
+// ds-inventory gates' failures stay distinct.
 const GATE = 'mobile-ds-inventory';
+const { claim, section, fencedBlock } = require('./doc-claims')(GATE);
 
 /**
  * The readers behind the mobile-ds-inventory gate (#3239).
@@ -53,23 +54,17 @@ function mobileClaudeMdClaims(text, doc) {
   // the section is anchored through its parent. The first
   // `lib/design_system/` occurrence in the FILE could also be an earlier
   // prose cross-reference: every lookup stays inside the sliced region.
-  const region = section(section(text, '## Design System', doc, GATE), '### Architecture', doc, GATE);
-  const sketchMatch = claim(region, /lib\/design_system\//, 'the design-system sketch line', doc, GATE);
+  const region = section(section(text, '## Design System', doc), '### Architecture', doc);
+  const sketchMatch = claim(region, /lib\/design_system\//, 'the design-system sketch line', doc);
   // The sketch is the fenced block that CARRIES the marker line — the
   // first ``` of the section is not necessarily this block's. One window:
   // the listing is a SUFFIX of the claimed block, from the components/
   // entry to the closing fence.
-  const block = fencedBlock(region, sketchMatch.index, doc, GATE);
+  const block = fencedBlock(region, sketchMatch.index, doc);
   // The tree-drawing prefix class carries [ \t] — NOT \s: \s includes
   // newlines, so a greedy prefix run could start the match on an earlier
   // line and widen the harvest window above the components/ entry.
-  const componentsLine = claim(
-    block,
-    /^[│├└ \t─]*components\/\s*$/m,
-    'the sketch "components/" subtree line',
-    doc,
-    GATE
-  );
+  const componentsLine = claim(block, /^[│├└ \t─]*components\/\s*$/m, 'the sketch "components/" subtree line', doc);
   const listing = block.slice(componentsLine.index);
   // The harvest accepts any primitive file name: `ds_` is the tree's
   // naming convention, not the census contract — a primitive that drops
@@ -77,7 +72,7 @@ function mobileClaudeMdClaims(text, doc) {
   // would leave the gate permanently red.
   const sketchListed = Array.from(listing.matchAll(/[A-Za-z0-9_-]+\.dart/g), (m) => m[0]);
   if (sketchListed.length === 0) {
-    throw new Error(`mobile-ds-inventory [${doc}]: no listed primitives under the sketch "components/" subtree`);
+    throw new Error(`${GATE} [${doc}]: no listed primitives under the sketch "components/" subtree`);
   }
   return { sketchListed };
 }
@@ -93,8 +88,7 @@ function mobileDocClaims(text, doc) {
     text,
     /^\| Design system primitives \(`lib\/design_system\/components\/`\) \|\s*\*\*(\d+)\*\*\s*\| `([^`]+)` \|/m,
     'Snapshot Design system primitives row',
-    doc,
-    GATE
+    doc
   );
   const snapshotCount = Number(snapshotRow[1]);
   const snapshotNames = snapshotRow[2]
@@ -102,14 +96,14 @@ function mobileDocClaims(text, doc) {
     .map((name) => name.trim())
     .filter(Boolean);
   if (snapshotNames.length === 0) {
-    throw new Error(`mobile-ds-inventory [${doc}]: the Snapshot primitives row names no primitives`);
+    throw new Error(`${GATE} [${doc}]: the Snapshot primitives row names no primitives`);
   }
-  const primitives = section(text, '### Primitives', doc, GATE);
+  const primitives = section(text, '### Primitives', doc);
   // Same naming-convention note as the sketch harvest: the table cell may
   // carry any primitive file name, not only a `ds_`-prefixed one.
   const primitivesFiles = Array.from(primitives.matchAll(/^\| `([A-Za-z0-9_-]+\.dart)` \|/gm), (m) => m[1]);
   if (primitivesFiles.length === 0) {
-    throw new Error(`mobile-ds-inventory [${doc}]: no Primitives table rows`);
+    throw new Error(`${GATE} [${doc}]: no Primitives table rows`);
   }
   return { snapshotCount, snapshotNames, primitivesFiles };
 }

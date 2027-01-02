@@ -577,6 +577,20 @@ const namesRootEntry = (segments) => ROOT_ENTRIES.has(segments[0]);
  * exactly like the literal spelling.
  */
 const escapesRepoRoot = (segments) => segments.some((segment) => segment.replace(/%2e/gi, '.') === '..');
+/**
+ * Decode the percent-encoded spellings of the SINGLE dot segment (`%2e`,
+ * any case) of a scanned path before it is resolved against the tree
+ * (#3422). A router decodes them too and then collapses the resulting `.`
+ * — GitLab serves `docs/%2e/secret.txt` as `docs/secret.txt` — and the
+ * literal spelling reaches that file because path.join collapses a literal
+ * `.`. Decoding here gives both spellings the same checked path; the
+ * reports keep the spelling the document wrote. The escape refusal is NOT
+ * here: a single dot never leaves the tree, so `escapesRepoRoot` stays
+ * escape-only (#3421) and its own decode refuses the encoded `..` forms
+ * before any join runs — every caller below gates with it first, which is
+ * what keeps a decoded `..` out of these joins.
+ */
+const decodeEncodedDots = (path) => path.replace(/%2e/gi, '.');
 // The project's path on its GitLab host: a blob link is read as a path of this
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.
@@ -823,11 +837,15 @@ function checkSourcePaths(file, lineNo, text, spans) {
     const isBareShared = raw.startsWith('shared/lib/');
     const previous = text.slice(Math.max(0, m.index - 2), m.index);
     if ((isBackendRelative || isBareShared) && /[A-Za-z0-9_-]\/$/.test(previous)) continue;
+    // Resolve the decoded spelling (#3422): the router serves `x/%2e/y` as
+    // `x/y`, and the literal `x/./y` reaches the same file — one checked
+    // path for both spellings.
+    const resolved = decodeEncodedDots(raw);
     const full = isBackendRelative
-      ? join(BACKEND_ROOT, raw)
+      ? join(BACKEND_ROOT, resolved)
       : isBareShared
-        ? join(REPO_ROOT, 'components', raw)
-        : join(REPO_ROOT, raw);
+        ? join(REPO_ROOT, 'components', resolved)
+        : join(REPO_ROOT, resolved);
     checkSourcePath(report, raw, full, m[2]);
   }
   for (const m of text.matchAll(PINNED_REPO_PATH)) {
@@ -854,7 +872,8 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (raw === m[1] && !raw.includes('/') && sourceStat(join(REPO_ROOT, raw))?.isDirectory()) {
       continue;
     }
-    checkSourcePath(report, raw, join(REPO_ROOT, raw), m[2]);
+    // The decoded spelling resolves like the literal `.` the join folds (#3422).
+    checkSourcePath(report, raw, join(REPO_ROOT, decodeEncodedDots(raw)), m[2]);
   }
   // An anchorless blob link to this project (no line pin) still claims the
   // file: the file must exist in the tree. Every match that carries a line
@@ -882,7 +901,7 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (escapesRepoRoot(segments)) continue;
     // With no pin spec the shared entry reports exactly the one claim this
     // shape makes: the file exists (a directory target is silently fine).
-    checkSourcePath(report, path, join(REPO_ROOT, path), undefined);
+    checkSourcePath(report, path, join(REPO_ROOT, decodeEncodedDots(path)), undefined);
   }
   // A labeled blob link to this project whose LABEL carries a line pin
   // states that pin twice — in the label and in the #L anchor (#3378).  Prose
@@ -1159,8 +1178,9 @@ for (const file of files) {
       continue;
     }
     // Existence and range are the source-path scan's ladder — delegate to it
-    // so the two can never disagree — and add only the content check.
-    const full = join(REPO_ROOT, raw);
+    // so the two can never disagree — and add only the content check. The
+    // decoded spelling resolves like the literal `.` the join folds (#3422).
+    const full = join(REPO_ROOT, decodeEncodedDots(raw));
     checkSourcePath(
       (_path, reason) => {
         claim.reason = reason;

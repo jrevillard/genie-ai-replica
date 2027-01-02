@@ -467,6 +467,123 @@ if missing:
 PYEOF
 
 # ---------------------------------------------------------------------------
+# 1b. The shared gate library: the spelling vocabulary is defined ONCE
+#     (#3414) — the case-matrix generator binds from it, the bash run loop,
+#     the two result blocks and the compose-profile matrix all read it, so
+#     a spelling added or dropped moves one table instead of five
+#     hand-held tuples. Generation and assertion stay separate per the
+#     gate's own mutation-gate doctrine: bind writes the case values,
+#     real/expect judge them, and the implementations are deliberately
+#     distinct lambdas so a corrupted bind cannot confirm itself.
+# ---------------------------------------------------------------------------
+cat > "$TMP/gate_common.py" <<'PYEOF'
+"""Shared library for check-flag-gates.sh's python blocks.
+
+The spelling vocabulary (#3414): SPELLING_NAMES is the ONE list of probe
+spellings; VOCAB names, per spelling and per flag class, what a real
+binding of that spelling looks like and what a correct one carries.
+"""
+
+import re
+
+# The capitalised form a YAML boolean takes and the lowercase form a quoted
+# one takes, in both polarities.
+BOOLEAN_SPELLINGS = ("True", "False", "true", "false")
+# The word forms — the other vocabulary a raw literal gate misreads the
+# same way it misreads a boolean: as not-zero, i.e. ON (#3388).
+WORD_SPELLINGS = ("yes", "no", "on", "off")
+
+# The probe spellings, in run order. `quoted` is the REFERENCE the others
+# are compared against.
+SPELLING_NAMES = ("quoted", "unquoted", "boolean", "quoted-word")
+REFERENCE_SPELLING = "quoted"
+# The compose-profile matrix runs the subset whose values bind directly
+# into the profile render (no word forms there).
+PROFILE_SPELLINGS = ("quoted", "unquoted", "boolean")
+
+# A switch is a flag whose domain accepts every boolean spelling; a COUNT
+# accepts none — the boolean spelling is not a count, and a count read
+# through `!= '0'` reads "false" as ON.
+SWITCH = "switch"
+COUNT = "count"
+
+
+def switches_all(flags, domains):
+    """Flags whose domain pattern accepts EVERY boolean spelling."""
+    return {f for f in flags
+            if all(re.match(domains[f]["pattern"], s) for s in BOOLEAN_SPELLINGS)}
+
+
+def switches_any(flags, domains):
+    """Flags whose domain pattern accepts even ONE boolean spelling."""
+    return {f for f in flags
+            if any(re.match(domains[f]["pattern"], s) for s in BOOLEAN_SPELLINGS)}
+
+
+# Per spelling, per class —
+#   bind:      what the GENERATOR writes for a case (on = the flag's intent)
+#   real:      the ASSERTER's own predicate for "this is really spelling S"
+#   expect:    the value a correct binding of that intent carries
+#   real_desc: the failure-message description of a real binding
+# bind and real/expect are separate lambdas ON PURPOSE (mutation-gate
+# doctrine): a bind that drifts stops matching the independent expect.
+#
+# Why each spelling must be REAL (the copy-of-another class):
+# - quoted: the strings the deployment's own group_vars ship — the REFERENCE.
+# - unquoted: the integers; binding the quoted strings would turn this
+#   matrix into a copy of the quoted one — a copy renders DIFFERENT results
+#   per case (so the vacuity check cannot see it) and renders the same as
+#   the quoted one (so the equality check skips it).
+# - boolean: a boolean for a switch, an integer that is not a boolean for a
+#   count — the YAML-idiomatic spelling the operator writes unquoted.
+# - quoted-word: the quoted capital WORD forms whose correct reading
+#   depends on the gate's `| lower` normalization — under the other three
+#   spellings a dropped `| lower` renders identically (a boolean False
+#   reaches the gate falsy, where default() answers for it), so this is
+#   the only spelling that probes the normalization (#3409).
+VOCAB = {
+    "quoted": {
+        "bind": {SWITCH: lambda on: "1" if on else "0",
+                 COUNT: lambda on: "1" if on else "0"},
+        "real": {SWITCH: lambda v: isinstance(v, str),
+                 COUNT: lambda v: isinstance(v, str)},
+        "expect": {SWITCH: lambda on: "1" if on else "0",
+                   COUNT: lambda on: "1" if on else "0"},
+        "real_desc": "a string",
+    },
+    "unquoted": {
+        "bind": {SWITCH: lambda on: 1 if on else 0,
+                 COUNT: lambda on: 1 if on else 0},
+        "real": {SWITCH: lambda v: isinstance(v, int) and not isinstance(v, bool),
+                 COUNT: lambda v: isinstance(v, int) and not isinstance(v, bool)},
+        "expect": {SWITCH: lambda on: 1 if on else 0,
+                   COUNT: lambda on: 1 if on else 0},
+        "real_desc": "an integer that is not a boolean",
+    },
+    "boolean": {
+        "bind": {SWITCH: lambda on: True if on else False,
+                 COUNT: lambda on: 1 if on else 0},
+        "real": {SWITCH: lambda v: isinstance(v, bool),
+                 COUNT: lambda v: isinstance(v, int) and not isinstance(v, bool)},
+        "expect": {SWITCH: lambda on: True if on else False,
+                   COUNT: lambda on: 1 if on else 0},
+        "real_desc": "a boolean for a switch, an integer that is not a "
+                     "boolean for a count",
+    },
+    "quoted-word": {
+        "bind": {SWITCH: lambda on: "True" if on else "False",
+                 COUNT: lambda on: "1" if on else "0"},
+        "real": {SWITCH: lambda v: v in ("True", "False"),
+                 COUNT: lambda v: v in ("1", "0")},
+        "expect": {SWITCH: lambda on: "True" if on else "False",
+                   COUNT: lambda on: "1" if on else "0"},
+        "real_desc": "the quoted capital words (True/False) for a switch, "
+                     "the quoted integers for a count",
+    },
+}
+PYEOF
+
+# ---------------------------------------------------------------------------
 # 2. The probe: one ansible run renders EVERY extracted expression under
 #    EVERY case — the whole flag set at 1, the whole set at 0, and each
 #    flag alone at 1 (the rest at 0). One flag at a time is what an OR-ed
@@ -482,6 +599,10 @@ PYEOF
 # DERIVED flag set — a gate on a new flag must be probed like the others.
 python3 - "$TMP" "$EXPECTED_SWITCHES" "$EXPECTED_WORD_ACCEPTORS" <<'PYEOF'
 import json, os, re, sys
+
+sys.path.insert(0, sys.argv[1])
+import gate_common as gc
+
 tmp = sys.argv[1]
 expressions = json.load(open(tmp + "/expressions.json"))
 flags = json.load(open(tmp + "/flags.json"))
@@ -538,18 +659,13 @@ domains = json.load(open(os.path.join(tmp, "domains.json")))
 # flag, and the script would stay green while the play refused the
 # operator's YAML boolean. The set is therefore PINNED: it must equal the
 # census, and a flag that leaves it fails the gate loudly.
-BOOLEAN_SPELLINGS = ("True", "False", "true", "false")
+switches = gc.switches_all(flags, domains)
 # A flag whose domain accepts EVERY boolean spelling is a switch. A flag
 # whose domain accepts even ONE of them can already be written as a boolean
 # by the operator, so a COUNT that accepts one is the hazard the added
 # direction names: its gate reads "false" as not-zero, i.e. ON. The two
 # sets answer different questions and must not be collapsed into one.
-switches = set(f for f in flags
-               if all(re.match(domains[f]["pattern"], spelling)
-                      for spelling in BOOLEAN_SPELLINGS))
-switches_any = set(f for f in flags
-                    if any(re.match(domains[f]["pattern"], spelling)
-                           for spelling in BOOLEAN_SPELLINGS))
+switches_any = gc.switches_any(flags, domains)
 expected_switches = set(json.loads(sys.argv[2]))
 def fail_drift(census, removed, added, removed_msg, added_msg):
     """The shared two-way set-drift skeleton: a pin must hold in BOTH
@@ -587,10 +703,9 @@ if switches != expected_switches or switches_any != expected_switches:
 # word form must be a word-vocabulary switch whose row maps the words
 # canonically, and that set is PINNED both ways: a pinned flag must keep
 # accepting its word forms, and no other flag may start accepting one.
-WORD_SPELLINGS = ("yes", "no", "on", "off")
 word_acceptors = set(f for f in flags
                      if any(re.match(domains[f]["pattern"], spelling)
-                            for spelling in WORD_SPELLINGS))
+                            for spelling in gc.WORD_SPELLINGS))
 expected_word_acceptors = set(json.loads(sys.argv[3]))
 if word_acceptors != expected_word_acceptors:
     fail_drift(
@@ -606,37 +721,31 @@ if word_acceptors != expected_word_acceptors:
         "the flag is a word-vocabulary switch whose row maps the words "
         "canonically, add it to EXPECTED_WORD_ACCEPTORS as a reviewed "
         "decision")
-for spelling in ("quoted", "unquoted", "boolean", "quoted-word"):
+for spelling in gc.SPELLING_NAMES:
     def value(flag, on):
-        if spelling == "quoted":
-            return "1" if on else "0"
-        if spelling == "unquoted":
-            return 1 if on else 0
-        if spelling == "quoted-word":
-            # The quoted capital WORD forms the .env rows must absorb: the
-            # spellings whose correct reading depends on the gate's
-            # `| lower` normalization. A count has no word form and keeps
-            # the quoted integers.
-            return ("True" if on else "False") if flag in switches else ("1" if on else "0")
-        return (True if on else False) if flag in switches else (1 if on else 0)
+        cls = gc.SWITCH if flag in switches else gc.COUNT
+        return gc.VOCAB[spelling]["bind"][cls](on)
     cases = []
     for on_all in (True, False):
         cases.append({f: value(f, on_all) for f in flags})
     for flag in flags:
         cases.append({f: value(f, f == flag) for f in flags})
-    if spelling == "quoted":
-        # The FIRST spelling must be REAL: the quoted matrix binds STRINGS —
-        # the spelling the deployment's own group_vars ship. Binding anything
-        # else (the integers, the booleans) would turn this matrix into a
-        # copy of another spelling.
-        for case in cases:
-            for f in flags:
-                if not isinstance(case[f], str):
-                    sys.exit("the quoted case matrix binds %r for %s — the "
-                             "spelling is a copy of another" % (case[f], f))
-        # Its SIZE is pinned too (#3405): the value pin below reads the flag
-        # set by position, so a matrix whose size drifted compares the wrong
-        # cases — or tracebacks — instead of being named as a size drift.
+    # The spelling must be REAL — the matrix binds the spelling it claims,
+    # never a copy of another one (the copy classes are spelled out in the
+    # gate_common vocabulary).
+    for case in cases:
+        for f in flags:
+            cls = gc.SWITCH if f in switches else gc.COUNT
+            if not gc.VOCAB[spelling]["real"][cls](case[f]):
+                sys.exit("the %s case matrix binds %r for %s — a real %s binding "
+                         "is %s; the spelling is a copy of another"
+                         % (spelling, case[f], f, cls,
+                            gc.VOCAB[spelling]["real_desc"]))
+    if spelling == gc.REFERENCE_SPELLING:
+        # The REFERENCE spelling's SIZE is pinned (#3405): the value pin
+        # below reads the flag set by position, so a matrix whose size
+        # drifted compares the wrong cases — or tracebacks — instead of
+        # being named as a size drift.
         if len(cases) != 2 + len(flags):
             sys.exit("the quoted case matrix holds %d cases (expected %d = 2 + "
                      "the flag set: all-on, all-off, and each flag alone) — the "
@@ -658,69 +767,31 @@ for spelling in ("quoted", "unquoted", "boolean", "quoted-word"):
                              "(expected %r) — the reference spelling the other "
                              "three are compared against has drifted"
                              % (case[f], f, index + 1, want))
-    if spelling == "unquoted":
-        # The second spelling must be REAL: the unquoted matrix binds
-        # INTEGERS. Binding the quoted STRINGS would turn this matrix into a
-        # copy of the quoted one — a copy renders DIFFERENT results per case
-        # (so the vacuity check cannot see it) and renders the same as the
-        # quoted one (so the equality check skips it): the script would stay
-        # green while claiming an unquoted spelling it no longer probes.
-        for case in cases:
-            for f in flags:
-                if isinstance(case[f], bool) or not isinstance(case[f], int):
-                    sys.exit("the unquoted case matrix binds %r for %s — the "
-                             "spelling is a copy of another" % (case[f], f))
-    if spelling == "boolean":
-        # The third spelling must be REAL: a boolean for the switches, an
-        # integer for the counts. Neutralising the boolean branch would
-        # turn this matrix into a copy of the quoted one — the script would
-        # stay green while claiming a third spelling it no longer probes.
-        for case in cases:
-            for f in flags:
-                if f in switches:
-                    ok = isinstance(case[f], bool)
-                else:
-                    ok = isinstance(case[f], int) and not isinstance(case[f], bool)
-                if not ok:
-                    sys.exit("the boolean case matrix binds %r for %s — a switch "
-                             "must bind a boolean and a count an integer that is "
-                             "not a boolean"
-                             % (case[f], f))
-    if spelling == "quoted-word":
-        # The fourth spelling must be REAL (#3409): the capital word forms
-        # whose correct reading depends on the gate's `| lower`
-        # normalization. Binding the quoted integers would turn this matrix
-        # into a copy of the quoted one — and the normalization would go
-        # unprobed, because under the other three spellings a dropped
-        # `| lower` renders identically (a boolean False reaches the gate
-        # falsy, where default() answers for it).
-        for case in cases:
-            for f in flags:
-                want = ("True", "False") if f in switches else ("1", "0")
-                if case[f] not in want:
-                    sys.exit("the quoted-word case matrix binds %r for %s — "
-                             "the spelling binds the quoted capital words for "
-                             "the switches and the quoted integers for the "
-                             "counts" % (case[f], f))
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
 PYEOF
 
-for spelling in quoted unquoted boolean quoted-word; do
+# The spelling list comes from the shared vocabulary (#3414) — the
+# generator, this run loop and the two result blocks below read ONE table.
+SPELLING_NAMES=$(python3 -c "import sys; sys.path.insert(0, '$TMP'); import gate_common; print(' '.join(gate_common.SPELLING_NAMES))")
+for spelling in $SPELLING_NAMES; do
   ansible-playbook -i localhost, "$TMP/probe.yml" -e "@$TMP/cases-$spelling.json" \
     > "$TMP/probe-$spelling.log" 2>&1 ||
     { tail -20 "$TMP/probe-$spelling.log" >&2; fail "probe run ($spelling) failed"; }
 done
 
+OUT_ARGS=""
+for spelling in $SPELLING_NAMES; do OUT_ARGS="$OUT_ARGS $TMP/out-$spelling.txt"; done
+
 # The probe must not be vacuous: the cases have to render DIFFERENT
 # results, and each flag-alone case must differ from the all-zero case —
 # a flag whose value never reaches its own expressions would render the
 # same whatever the gate decided.
-python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" "$TMP/out-quoted-word.txt" <<'PYEOF'
+python3 - "$TMP/flags.json" $OUT_ARGS <<'PYEOF'
 import json, sys
-flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
-for path in sys.argv[1:]:
+flags = json.load(open(sys.argv[1]))
+for path in sys.argv[2:]:
     cases = json.loads(open(path).read())
     if len(cases) != 2 + len(flags):
         print("FAIL: the probe matrix holds %d cases (expected %d) — the per-case "
@@ -740,19 +811,24 @@ for path in sys.argv[1:]:
             sys.exit(1)
 PYEOF
 
-if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" "$TMP/out-quoted-word.txt" <<'PYEOF'
+if ! python3 - "$TMP" $OUT_ARGS <<'PYEOF'
 import json, re, sys
+
+sys.path.insert(0, sys.argv[1])
+import gate_common as gc
+
 # The spelling NAME comes from the file convention (out-<spelling>.txt), not
 # a hand-held tuple: a spelling added to the run loop and to the invocations
 # below is then compared without touching a name tuple, instead of being
-# silently truncated away by a hard count.
+# silently truncated away by a hard count. The REFERENCE spelling comes
+# from the shared vocabulary.
 spellings = {}
-for path in sys.argv[1:]:
+for path in sys.argv[2:]:
     name = re.search(r"out-([\w-]+)\.txt$", path).group(1)
     spellings[name] = json.loads(open(path).read())
-quoted = spellings["quoted"]
+quoted = spellings[gc.REFERENCE_SPELLING]
 for name, other in spellings.items():
-    if name == "quoted":
+    if name == gc.REFERENCE_SPELLING:
         continue
     if quoted == other:
         continue
@@ -813,61 +889,45 @@ YAML
 
 python3 - "$TMP" <<'PYEOF'
 import json, os, sys
+
+sys.path.insert(0, sys.argv[1])
+import gate_common as gc
+
 tmp = sys.argv[1]
+# Which of the profile flags is a switch comes from the SAME derivation the
+# probe uses — the domains table, not a name-keyed branch (#3414): a second
+# count flag joins the matrix without touching this block.
+profile_flags = ("okf_enabled", "deploy_opea", "agent_web_search_enabled")
+domains = json.load(open(os.path.join(tmp, "domains.json")))
+switches = gc.switches_all(profile_flags, domains)
 cases = []
-for spelling in ("quoted", "unquoted", "boolean"):
-    def value(on):
-        # the boolean spelling is the YAML-idiomatic one the operator writes
-        # unquoted (`okf_enabled: true`): the validation play accepts it for
-        # the switches (#3362), so the profile list must read it the way the
-        # .env rows do — the profile follows the flag, whichever spelling
-        # the operator wrote.
-        if spelling == "quoted":
-            return "1" if on else "0"
-        if spelling == "unquoted":
-            return 1 if on else 0
-        return True if on else False
-    def count_value(on):
-        # a count is not a switch: the boolean spelling is not a count, so
-        # the count flag keeps its integer spelling in every case.
-        if spelling == "quoted":
-            return "1" if on else "0"
-        return 1 if on else 0
+for spelling in gc.PROFILE_SPELLINGS:
     for name, (okf_on, opea_on, websearch_on) in (("okf-on", (True, True, False)),
                                                    ("okf-off", (False, True, False)),
                                                    ("opea-off", (False, False, False)),
                                                    ("websearch-on", (False, True, True))):
-        case = {"name": name + ("" if spelling == "quoted" else "-" + spelling),
-                "okf_enabled": value(okf_on),
-                "deploy_opea": count_value(opea_on),
-                "agent_web_search_enabled": value(websearch_on),
+        intents = {"okf_enabled": okf_on, "deploy_opea": opea_on,
+                   "agent_web_search_enabled": websearch_on}
+        case = {"name": name + ("" if spelling == gc.REFERENCE_SPELLING else "-" + spelling),
                 "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))}
+        for flag, on in intents.items():
+            cls = gc.SWITCH if flag in switches else gc.COUNT
+            case[flag] = gc.VOCAB[spelling]["bind"][cls](on)
         # The bindings are PINNED like the probe matrix's (#3409): a binding
         # that drifted to another spelling renders exactly like the quoted
         # one, and the profile checks lose their third spelling in silence.
-        # The quoted spelling binds STRINGS, the unquoted INTEGERS, the
-        # boolean a BOOLEAN for the switches — a count is not a switch and
-        # stays an integer in every spelling.
-        for flag, on in (("okf_enabled", okf_on), ("deploy_opea", opea_on),
-                         ("agent_web_search_enabled", websearch_on)):
+        # The real/expect predicates come from the shared vocabulary, not
+        # from the generator that wrote the binding.
+        for flag, on in intents.items():
+            cls = gc.SWITCH if flag in switches else gc.COUNT
+            vocab = gc.VOCAB[spelling]
             bound = case[flag]
-            if spelling == "quoted":
-                ok = isinstance(bound, str) and bound == ("1" if on else "0")
-            elif spelling == "unquoted":
-                ok = (isinstance(bound, int) and not isinstance(bound, bool)
-                      and bound == (1 if on else 0))
-            elif flag == "deploy_opea":
-                # a count is not a switch: it keeps its integer spelling
-                ok = (isinstance(bound, int) and not isinstance(bound, bool)
-                      and bound == (1 if on else 0))
-            else:
-                ok = bound is (True if on else False)
-            if not ok:
-                sys.exit("the profile case matrix binds %r for %s in %s-%s — the "
-                         "spelling is a copy of another (quoted binds strings, "
-                         "unquoted integers, boolean booleans for the switches; "
-                         "a count is an integer in every spelling)"
-                         % (bound, flag, name, spelling))
+            if not vocab["real"][cls](bound) or bound != vocab["expect"][cls](on):
+                sys.exit("the profile case matrix binds %r for %s in %s-%s — a "
+                         "real %s binding is %s carrying %r; the spelling is a "
+                         "copy of another"
+                         % (bound, flag, name, spelling, cls, vocab["real_desc"],
+                            vocab["expect"][cls](on)))
         cases.append(case)
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
     json.dump({"cases": cases}, fh)

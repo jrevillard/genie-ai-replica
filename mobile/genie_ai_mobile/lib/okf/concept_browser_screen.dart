@@ -60,7 +60,7 @@ const int _previewRunWidth = 500;
     return (text: body, truncated: false);
   }
   final fenced = _fencedCodeRanges(body);
-  final inline = _inlineLiteralRanges(body);
+  final inline = _inlineLiteralRanges(body, _maxPreviewChars);
   final buffer = StringBuffer();
   int run = 0;
   // The body characters the preview keeps — the breaks the preview inserts
@@ -172,16 +172,34 @@ bool _insideRanges(List<(int, int)> ranges, int offset) {
 ///    span AT an escaped backtick, CommonMark having no escapes there),
 ///  - a newline inside a `<…>` destination does not end the region (the
 ///    reader refuses the link — CommonMark forbids the break),
-///  - the label backscan is bracket-blind across blocks and code spans
-///    (an unmatched `[` in an earlier paragraph, or inside a closed span,
-///    opens a region the reader would not).
+///  - a `<` followed by a letter opens a region to its `>` whenever one
+///    exists, so prose comparisons like `List<String>` over-exempt when
+///    the bracket balances (the reader may parse them as text),
+///  - the label backscan is bracket-blind across BLOCKS (an unmatched
+///    `[` in an earlier paragraph opens a region the reader would not);
+///    it is code-span-AWARE — brackets inside a span the scan already
+///    closed are literal ([`x]`y](dest) parses as a link and exempts).
 /// Under-exemption — breaking a run the reader kept literal — is the
 /// corruption class, and the label scan closes it (escaped and nested
 /// labels included, see [_hasLinkLabelBefore]).
-List<(int, int)> _inlineLiteralRanges(String body) {
+///
+/// [limit] bounds the scan: the consumer never consults offsets at or
+/// past it ([_boundedPreview] stops buffering there), so scanning a
+/// ceiling-size body past it would be pure waste — and worse, an
+/// unclosed shape's close search would walk the whole remaining body
+/// per opener (k unclosed runs of distinct widths = O(k·n), measured
+/// 10 s on a 2M body). A region whose opener sits inside the window but
+/// whose closer does not is recorded to the window edge — every
+/// consulted offset inside it stays exempt.
+List<(int, int)> _inlineLiteralRanges(String body, int limit) {
   final ranges = <(int, int)>[];
+  final codeSpans = <(int, int)>[];
   const backtick = 0x60;
   const backslash = 0x5C;
+  // Per backtick-run width: the earliest position a failed close search
+  // proved to hold no closer, so a later run of the same width skips the
+  // re-walk.
+  final spanlessFrom = <int, int>{};
   // The highest boundary proven to hold NO unescaped `[`: a failed label
   // backscan walked [floor, close) and found none, so the next backscan
   // never re-walks that stretch — the whole pass stays amortized-linear
@@ -189,23 +207,76 @@ List<(int, int)> _inlineLiteralRanges(String body) {
   // every backscan re-walk the same text: measured quadratic, ~35 s on a
   // 250k body — the exact freeze this module exists to prevent).
   var floor = 0;
+  final end = limit > 0 && limit < body.length ? limit : body.length;
   var i = 0;
-  while (i < body.length) {
+  while (i < end) {
     final unit = body.codeUnitAt(i);
     if (unit == backslash) {
       // An escape pair is two literal characters — the escaped backtick
-      // or bracket behind it is never a delimiter.
-      i += 2;
+      // or bracket behind it is never a delimiter. CommonMark escapes
+      // apply only before ASCII punctuation: before anything else the
+      // backslash is literal and the next char keeps its own meaning
+      // (skipping `\ ` made a bare destination swallow the space that
+      // ends it, exempting the prose run behind it).
+      if (_isAsciiPunct(_charOrNul(body, i + 1))) {
+        i += 2;
+      } else {
+        i++;
+      }
+      continue;
+    }
+    if (unit == 0x3C /* < */ &&
+        i + 1 < end &&
+        _isAsciiLetter(body.codeUnitAt(i + 1))) {
+      // An autolink (`<scheme:…>`) or a raw HTML tag: the reader carries
+      // the shape verbatim, so its content is literal to the closing
+      // `>` — quoted attribute values may hold one, a nested `<` makes
+      // the whole shape prose.
+      var j = i + 1;
+      var quote = 0;
+      var nested = false;
+      while (j < end) {
+        final u = body.codeUnitAt(j);
+        if (quote != 0) {
+          if (u == quote) quote = 0;
+        } else if (u == 0x22 || u == 0x27) {
+          quote = u;
+        } else if (u == 0x3C) {
+          nested = true;
+          break;
+        } else if (u == 0x3E /* > */ ) {
+          break;
+        }
+        j++;
+      }
+      if (!nested && j < end) {
+        ranges.add((i, j + 1));
+        i = j + 1;
+        continue;
+      }
+      // Unterminated (or nested) at the window edge: the reader MIGHT
+      // close it beyond the window — the window tail stays exempt.
+      if (!nested) {
+        ranges.add((i, end));
+      }
+      i++;
       continue;
     }
     if (unit == backtick) {
       final open = i;
-      while (i < body.length && body.codeUnitAt(i) == backtick) {
+      while (i < end && body.codeUnitAt(i) == backtick) {
         i++;
       }
       final n = i - open;
+      final barrenFrom = spanlessFrom[n] ?? 0;
+      if (open + n >= barrenFrom && barrenFrom > 0) {
+        // A previous search of this width already proved the tail holds
+        // no closer — this run stays unclosed.
+        continue;
+      }
       var j = i;
-      while (j < body.length) {
+      var closed = false;
+      while (j < end) {
         if (body.codeUnitAt(j) == backslash) {
           j += 2; // an escaped backtick cannot close the span
           continue;
@@ -215,20 +286,30 @@ List<(int, int)> _inlineLiteralRanges(String body) {
           continue;
         }
         final closeStart = j;
-        while (j < body.length && body.codeUnitAt(j) == backtick) {
+        while (j < end && body.codeUnitAt(j) == backtick) {
           j++;
         }
         if (j - closeStart == n) {
-          ranges.add((open, j));
+          codeSpans.add((open, j));
+          closed = true;
           break;
+        }
+      }
+      if (!closed) {
+        spanlessFrom[n] = open + n;
+        if (j >= end) {
+          // The shape may close beyond the window: the window tail after
+          // the opener stays exempt (the reader reads it as span
+          // content).
+          codeSpans.add((open, end));
         }
       }
       continue;
     }
     if (unit == 0x5D /* ] */ &&
-        i + 1 < body.length &&
+        i + 1 < end &&
         body.codeUnitAt(i + 1) == 0x28 /* ( */ ) {
-      final hasLabel = _hasLinkLabelBefore(body, i, floor);
+      final hasLabel = _hasLinkLabelBefore(body, i, floor, codeSpans);
       if (!hasLabel) {
         // The backscan proved [floor, i) holds no label opener — later
         // backscans need not walk it again.
@@ -236,12 +317,19 @@ List<(int, int)> _inlineLiteralRanges(String body) {
       }
       if (hasLabel) {
         var j = i + 2;
-        final angle = j < body.length && body.codeUnitAt(j) == 0x3C /* < */;
+        final angle = j < end && body.codeUnitAt(j) == 0x3C /* < */;
         var depth = 1;
-        while (j < body.length) {
+        while (j < end) {
           final u = body.codeUnitAt(j);
           if (u == backslash) {
-            j += 2; // the escaped character is destination content
+            // CommonMark escapes only precede ASCII punctuation: before
+            // anything else the backslash is literal and the space that
+            // follows still ENDS a bare destination.
+            if (_isAsciiPunct(_charOrNul(body, j + 1))) {
+              j += 2;
+            } else {
+              j++;
+            }
             continue;
           }
           if (angle) {
@@ -260,7 +348,15 @@ List<(int, int)> _inlineLiteralRanges(String body) {
           }
           j++;
         }
-        if (angle ? j < body.length : j < body.length && depth == 0) {
+        if (j >= end) {
+          // The shape may close beyond the window: the window tail after
+          // the opener stays exempt (the reader may read it as a live
+          // destination).
+          ranges.add((i + 2, end));
+          i = end;
+          continue;
+        }
+        if (angle || depth == 0) {
           // The closer rides the range: a break right before it would sit
           // inside the destination too. The `](<` opener stays outside —
           // none of it is alnum, so the run counter resets there anyway.
@@ -274,8 +370,23 @@ List<(int, int)> _inlineLiteralRanges(String body) {
     }
     i++;
   }
+  // Code spans ride the same return: the consumer treats them as literal
+  // exactly like the destination shapes.
+  ranges.addAll(codeSpans);
   return ranges;
 }
+
+bool _isAsciiPunct(int unit) =>
+    (unit >= 0x21 && unit <= 0x2F) ||
+    (unit >= 0x3A && unit <= 0x40) ||
+    (unit >= 0x5B && unit <= 0x60) ||
+    (unit >= 0x7B && unit <= 0x7E);
+
+bool _isAsciiLetter(int unit) =>
+    (unit >= 0x41 && unit <= 0x5A) || (unit >= 0x61 && unit <= 0x7A);
+
+int _charOrNul(String body, int at) =>
+    at < body.length ? body.codeUnitAt(at) : 0;
 
 /// Whether the `]` at [close] opens a CommonMark inline link/image
 /// destination: the bracket must be unescaped and a `[label` must sit
@@ -288,11 +399,24 @@ List<(int, int)> _inlineLiteralRanges(String body) {
 /// its run bound).
 ///
 /// [floor] is the boundary the caller has already proven to hold no
-/// unescaped `[` (a prior failed backscan's start): both backward loops
-/// stop there instead of at 0, which is what keeps the caller's whole
-/// pass amortized-linear — a `](` fragment sharing a long `[`-free
-/// prefix with others must not re-walk that prefix for each occurrence.
-bool _hasLinkLabelBefore(String body, int close, int floor) {
+/// unescaped `[` (a prior failed backscan's start): all three backward
+/// walks — the main scan, the balanced-pair skip, and the [escaped]
+/// backslash count — stop there instead of at 0, which is what keeps
+/// the caller's whole pass amortized-linear — a `](` fragment sharing a
+/// long `[`-free prefix with others must not re-walk that prefix for
+/// each occurrence.
+///
+/// [codeSpans] are the spans the caller's forward pass already closed:
+/// brackets inside one are LITERAL (CommonMark parses no inline
+/// constructs there, and the reader resolves [`x]`y](dest) as a real
+/// link), so both loops step over span positions instead of taking
+/// their brackets for label delimiters.
+bool _hasLinkLabelBefore(
+  String body,
+  int close,
+  int floor,
+  List<(int, int)> codeSpans,
+) {
   // Odd backslashes behind a bracket mean the bracket is escaped.
   bool escaped(int at) {
     var slashes = 0;
@@ -306,6 +430,10 @@ bool _hasLinkLabelBefore(String body, int close, int floor) {
 
   var j = close - 1;
   while (j >= floor) {
+    if (_insideRanges(codeSpans, j)) {
+      j--; // literal content inside a closed span, keep scanning
+      continue;
+    }
     final unit = body.codeUnitAt(j);
     if (unit == 0x5D /* ] */ ) {
       if (escaped(j)) {
@@ -321,6 +449,10 @@ bool _hasLinkLabelBefore(String body, int close, int floor) {
       // as a link for the reader).
       var k = j - 1;
       while (k >= floor) {
+        if (_insideRanges(codeSpans, k)) {
+          k--; // literal content inside a closed span
+          continue;
+        }
         if (body.codeUnitAt(k) == 0x5C) {
           k--;
           continue;

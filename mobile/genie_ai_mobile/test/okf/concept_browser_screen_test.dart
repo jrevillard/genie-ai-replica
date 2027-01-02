@@ -471,6 +471,65 @@ void main() {
     expect(rendered.contains(run), isFalse, reason: 'prose run got a break');
   });
 
+  testWidgets('an autolink destination is never broken by the preview bound', (
+    tester,
+  ) async {
+    // Global review round 2: `<scheme:…>` autolinks are literal regions
+    // too — the reader carries the URL verbatim, so a soft space inside
+    // one corrupts exactly the data #2114 says must survive.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n<$url>\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('an inline HTML tag is never broken by the preview bound', (
+    tester,
+  ) async {
+    // Raw HTML rides the body verbatim (the no-HTML extension keeps it
+    // from EXECUTING, not from displaying) — a soft space inside an
+    // attribute's base64 blob rewrites the text the reader is shown.
+    final run = 'A' * 1200;
+    final body =
+        'Intro\n\n<img src="data:image/png;base64,$run">\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains('base64,$run'));
+  });
+
+  testWidgets('a label carrying a code span still exempts its destination', (
+    tester,
+  ) async {
+    // Global review round 2: brackets inside a code span are literal —
+    // the bundled reader parses [`x]`y](dest) as a real link, but the
+    // backscan took the span's `]` for a real inner closer, consumed the
+    // label's opener and answered false → the bound broke the URL.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n[`x]`y]($url)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('an escape before whitespace does not extend a destination', (
+    tester,
+  ) async {
+    // CommonMark escapes apply only before ASCII punctuation: `\ ` is a
+    // literal backslash and the space still ENDS a bare destination —
+    // the reader renders prose, so the run after it must stay bound.
+    // The scanner skipped the space as an escape pair and closed on a
+    // later `)`, exempting prose (over-exemption the divergence list did
+    // not name).
+    final run = 'A' * 1200;
+    final body = 'Intro\n\n[a](b\\ $run)x)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(
+      rendered.contains(run),
+      isFalse,
+      reason: 'escaped-space prose run got a break',
+    );
+  });
+
   testWidgets('a ]( … ) with no link label is not a literal region', (
     tester,
   ) async {

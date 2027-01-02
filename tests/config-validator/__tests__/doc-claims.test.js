@@ -77,6 +77,15 @@ describe('doc-claims section (#3418: fence-aware heading scan)', () => {
     expect(summary).not.toContain('a sample line from the README');
   });
 
+  it('throws when every anchor candidate is fence content and no real heading exists', () => {
+    // The exhaustion path of the fence-aware anchor scan: every match is
+    // skipped as fence content, so the marker names no reachable section.
+    const onlyInFence = ['```bash', '## Summary', '```', '', 'prose only'].join('\n');
+    expect(() => section(onlyInFence, '## Summary', DOC)).toThrow(
+      /test-gate \[fixture\.md\]: no section matching ## Summary/
+    );
+  });
+
   it('runs the section to end of file when no same-level heading follows', () => {
     const tail = '## Only\n\ncontent\n\n### a deeper heading stays inside';
     expect(section(tail, '## Only', DOC)).toBe(tail);

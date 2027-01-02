@@ -1,6 +1,7 @@
 // lib/i18n/locales/ru.dart
 
 const Map<String, dynamic> ruLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "Афганистан",
     "AL": "Албания",
@@ -304,6 +305,7 @@ const Map<String, dynamic> ruLocale = {
         "Предпросмотр обрезан — документ длиннее, чем можно показать здесь.",
     "okfSourceUnavailable": "Этот источник недоступен для просмотра.",
     "documentOpenError": "Не удалось открыть документ",
+    "errorUpdatingConversation": "Не удалось обновить чат",
     "tab": {
       "all": "Все чаты",
       "folders": "Папки",
@@ -590,6 +592,7 @@ const Map<String, dynamic> ruLocale = {
     "deleteAccountTitle": "Удалить аккаунт",
   },
   "userProfile": {
+    "noFileSelected": "Файл не выбран",
     "title": "Профиль пользователя",
     "privacyInfo":
         "Предоставляя больше информации, вы получите более точные и полезные ответы от чат-бота. Пожалуйста, ознакомьтесь с нашей",
@@ -1021,6 +1024,7 @@ const Map<String, dynamic> ruLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'Добро пожаловать! Чем я могу помочь вам сегодня?',
     "sourcesBarLabel": "Связанные источники ({n})",
     "sourceUnavailable": "Этот источник недоступен для просмотра.",
     "okfOriginMissing":

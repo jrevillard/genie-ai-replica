@@ -530,14 +530,25 @@ class _MainScreenState extends State<MainScreen> {
               Positioned(
                 left: 0,
                 top: 0, // Adjacent to Navbar
-                child: _BinderTab(
-                  isLeft: true,
-                  color: _isOnline ? binderColor : ThemeManager().tokens.muted,
-                  onTap: _isOnline
-                      ? () => Scaffold.of(context).openDrawer()
-                      : () {
-                          debugPrint("Drawer disabled (Offline)");
-                        },
+                // #1677: the tabs overlay the body Stack, BELOW the
+                // Scaffold — `Scaffold.of(context)` walked up from this
+                // build context (the Scaffold's ancestor) and never found
+                // it, so every tab tap threw and the drawer stayed shut
+                // (the edge swipe masked the dead path). The Builder
+                // hands the closure a context UNDER the Scaffold, which
+                // is the lookup Scaffold.of can resolve.
+                child: Builder(
+                  builder: (tabContext) => _BinderTab(
+                    isLeft: true,
+                    color: _isOnline
+                        ? binderColor
+                        : ThemeManager().tokens.muted,
+                    onTap: _isOnline
+                        ? () => Scaffold.of(tabContext).openDrawer()
+                        : () {
+                            debugPrint("Drawer disabled (Offline)");
+                          },
+                  ),
                 ),
               ),
 
@@ -546,10 +557,12 @@ class _MainScreenState extends State<MainScreen> {
               Positioned(
                 right: 0,
                 top: 0, // Adjacent to Navbar
-                child: _BinderTab(
-                  isLeft: false,
-                  color: binderColor,
-                  onTap: () => Scaffold.of(context).openEndDrawer(),
+                child: Builder(
+                  builder: (tabContext) => _BinderTab(
+                    isLeft: false,
+                    color: binderColor,
+                    onTap: () => Scaffold.of(tabContext).openEndDrawer(),
+                  ),
                 ),
               ),
           ],

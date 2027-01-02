@@ -1,6 +1,7 @@
 // lib/i18n/locales/pt.dart
 
 const Map<String, dynamic> ptLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "Afeganistão",
     "AL": "Albânia",
@@ -307,6 +308,7 @@ const Map<String, dynamic> ptLocale = {
         "A pré-visualização está truncada — o documento é mais longo do que pode ser exibido aqui.",
     "okfSourceUnavailable": "Esta fonte não está disponível para visualização.",
     "documentOpenError": "Não foi possível abrir o documento",
+    "errorUpdatingConversation": "Não foi possível atualizar a conversa",
     "tab": {
       "all": "Todos os Chats",
       "folders": "Pastas",
@@ -595,6 +597,7 @@ const Map<String, dynamic> ptLocale = {
     "deleteAccountTitle": "Excluir Conta",
   },
   "userProfile": {
+    "noFileSelected": "Nenhum arquivo selecionado",
     "title": "Perfil do Usuário",
     "privacyInfo":
         "Ao fornecer mais informações, você obterá respostas mais precisas e significativas do chatbot. Por favor, revise nossa",
@@ -1026,6 +1029,7 @@ const Map<String, dynamic> ptLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'Bem-vindo! Como posso ajudá-lo hoje?',
     "sourcesBarLabel": "Fontes relacionadas ({n})",
     "sourceUnavailable": "Esta fonte não está disponível para visualização.",
     "okfOriginMissing":

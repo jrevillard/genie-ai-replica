@@ -425,6 +425,71 @@ void main() {
     expect(rendered, contains(blob));
   });
 
+  testWidgets('an inline code span is never broken by the preview bound', (
+    tester,
+  ) async {
+    // #2114: a code span's content is parsed LITERALLY by the markdown
+    // reader — a soft space inside `sha256=<600 hex chars>` corrupts the
+    // checksum the user copies from the rendered document. The span is a
+    // literal region like a fenced block: its runs stay whole.
+    final blob = 'A' * 1200;
+    final body = 'Intro\n\n`sha256=$blob`\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered, contains('sha256=$blob'));
+  });
+
+  testWidgets('a link destination is never broken by the preview bound', (
+    tester,
+  ) async {
+    // #2114: the `]( … )` destination is parsed LITERALLY too — a soft
+    // space inside a long URL is a broken URL and the image never loads.
+    final blob = 'A' * 1200;
+    final url = 'https://cdn/x/$blob.png';
+    final body = 'Intro\n\n![c]($url)\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('a long prose run outside literal regions is still broken', (
+    tester,
+  ) async {
+    // The defence itself: one unbroken run in PROSE is what makes the
+    // markdown inline parser backtrack quadratically, so the soft space
+    // must keep firing there — exempting the literal regions must not
+    // disable the bound.
+    final run = 'A' * 1200;
+    final body = 'Intro\n\n$run tail\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered.contains(run), isFalse, reason: 'prose run got a break');
+  });
+
   testWidgets('a single-paragraph body still renders exactly one chunk', (
     tester,
   ) async {

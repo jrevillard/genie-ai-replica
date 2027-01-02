@@ -1,6 +1,7 @@
 // lib/i18n/locales/en.dart
 
 const Map<String, dynamic> enLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "Afghanistan",
     "AL": "Albania",
@@ -310,6 +311,7 @@ const Map<String, dynamic> enLocale = {
         "The preview is truncated — the document is longer than can be shown here.",
     "okfSourceUnavailable": "This source is not available to view.",
     "documentOpenError": "Could not open the document",
+    "errorUpdatingConversation": "Could not update the conversation",
     "tab": {
       "all": "All Chats",
       "folders": "Folders",
@@ -594,6 +596,7 @@ const Map<String, dynamic> enLocale = {
     "deleteAccountTitle": "Delete Account",
   },
   "userProfile": {
+    "noFileSelected": "No file selected",
     "title": "User Profile",
     "privacyInfo":
         "By providing more information, you'll get more accurate and meaningful responses from the chatbot. Please review our",
@@ -1022,6 +1025,7 @@ const Map<String, dynamic> enLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'Welcome! How can I assist you today?',
     "sourcesBarLabel": "Related sources ({n})",
     "sourceUnavailable": "This source is not available to view.",
     "okfOriginMissing":

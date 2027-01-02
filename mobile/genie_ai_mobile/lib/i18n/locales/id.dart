@@ -1,6 +1,7 @@
 // lib/i18n/locales/id.dart
 
 const Map<String, dynamic> idLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "Afganistan",
     "AL": "Albania",
@@ -304,6 +305,7 @@ const Map<String, dynamic> idLocale = {
         "Pratinjau dipotong — dokumen lebih panjang dari yang dapat ditampilkan di sini.",
     "okfSourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
     "documentOpenError": "Gagal membuka dokumen",
+    "errorUpdatingConversation": "Gagal memperbarui obrolan",
     "tab": {
       "all": "Semua Obrolan",
       "folders": "Folder",
@@ -589,6 +591,7 @@ const Map<String, dynamic> idLocale = {
     "deleteAccountTitle": "Hapus Akun",
   },
   "userProfile": {
+    "noFileSelected": "Tidak ada file yang dipilih",
     "title": "Profil Pengguna",
     "privacyInfo":
         "Dengan memberikan lebih banyak informasi, Anda akan mendapatkan respons yang lebih akurat dan bermakna dari chatbot. Silakan tinjau kami",
@@ -1019,6 +1022,8 @@ const Map<String, dynamic> idLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage':
+        'Selamat datang! Bagaimana saya bisa membantu Anda hari ini?',
     "sourcesBarLabel": "Sumber terkait ({n})",
     "sourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
     "okfOriginMissing": "Dokumen sumber ini tidak ada di repositori dokumen.",

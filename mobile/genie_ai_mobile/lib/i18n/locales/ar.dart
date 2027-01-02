@@ -1,6 +1,7 @@
 // lib/i18n/locales/ar.dart
 
 const Map<String, dynamic> arLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "أفغانستان",
     "AL": "ألبانيا",
@@ -301,6 +302,7 @@ const Map<String, dynamic> arLocale = {
     "okfConceptTruncated": "المعاينة مقطوعة — المستند أطول مما يمكن عرضه هنا.",
     "okfSourceUnavailable": "هذا المصدر غير متاح للعرض.",
     "documentOpenError": "تعذر فتح المستند",
+    "errorUpdatingConversation": "تعذر تحديث المحادثة",
     "tab": {
       "all": "كل المحادثات",
       "folders": "المجلدات",
@@ -586,6 +588,7 @@ const Map<String, dynamic> arLocale = {
     "deletionFailed": "فشل الحذف",
   },
   "userProfile": {
+    "noFileSelected": "لم يتم اختيار أي ملف",
     "title": "ملف المستخدم",
     "privacyInfo":
         "من خلال تقديم المزيد من المعلومات، ستحصل على ردود أكثر دقة وفائدة من روبوت الدردشة. يرجى مراجعة",
@@ -1011,6 +1014,7 @@ const Map<String, dynamic> arLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'مرحباً! كيف يمكنني مساعدتك اليوم؟',
     "sourcesBarLabel": "مصادر ذات صلة ({n})",
     "sourceUnavailable": "هذا المصدر غير متاح للعرض.",
     "okfOriginMissing": "هذا المستند المصدر غير موجود في مستودع المستندات.",

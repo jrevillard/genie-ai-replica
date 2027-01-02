@@ -37,7 +37,9 @@ const int _maxPreviewChars = 20000;
 /// One unbroken run (a base64 blob, a hex digest, a long identifier) is
 /// what makes the markdown inline parser backtrack quadratically: on the
 /// pinned markdown version, 20 000 characters in one run cost ~1.4 s on
-/// the UI thread, the same characters broken every 500 cost ~4 ms.
+/// the UI thread, the same characters broken every 500 cost ~4 ms. A run
+/// inside a LITERAL region (fenced block, inline code span, link
+/// destination) is exempt — see [_inlineLiteralRanges].
 const int _previewRunWidth = 500;
 
 /// The body the pane shows: the concept's markdown, bounded, and whether
@@ -58,6 +60,7 @@ const int _previewRunWidth = 500;
     return (text: body, truncated: false);
   }
   final fenced = _fencedCodeRanges(body);
+  final inline = _inlineLiteralRanges(body);
   final buffer = StringBuffer();
   int run = 0;
   // The body characters the preview keeps — the breaks the preview inserts
@@ -74,14 +77,19 @@ const int _previewRunWidth = 500;
       continue;
     }
     run++;
-    // A FENCED code block is never broken: its content is copied verbatim
-    // (a base64 blob or a hex digest broken by a soft space decodes to
-    // nothing, and the truncation notice does not say the preview rewrote
-    // it). The run continues across the block, so the prose after it is
-    // still broken when it needs it.
+    // A LITERAL region is never broken. A fenced block's content is
+    // copied verbatim (a base64 blob or a hex digest broken by a soft
+    // space decodes to nothing, and the truncation notice does not say
+    // the preview rewrote it); an inline code span's checksum or a link
+    // destination's URL corrupted the same way is the data the user
+    // copies (#2114). The parser reads all three literally — an unbroken
+    // run inside them costs no backtracking, so leaving them whole keeps
+    // the renderer fast. The run continues across the region, so the
+    // prose after it is still broken when it needs it.
     if (run >= _previewRunWidth &&
         buffer.length < _maxPreviewChars &&
-        !_insideFence(fenced, i)) {
+        !_insideRanges(fenced, i) &&
+        !_insideRanges(inline, i)) {
       buffer.write(' ');
       run = 0;
     }
@@ -132,12 +140,86 @@ List<(int, int)> _fencedCodeRanges(String body) {
   return ranges;
 }
 
-/// Whether the offset sits inside one of the fenced code blocks.
-bool _insideFence(List<(int, int)> ranges, int offset) {
+/// Whether the offset sits inside one of the given ranges.
+bool _insideRanges(List<(int, int)> ranges, int offset) {
   for (final range in ranges) {
     if (offset >= range.$1 && offset < range.$2) return true;
   }
   return false;
+}
+
+/// The inline literal regions' ranges — CommonMark code spans (a backtick
+/// run closed by a run of the SAME length) and inline link/image
+/// destinations (the `]( … )` run: bare destinations end at whitespace,
+/// balanced parens nest) — as (start, end) offsets into the body.
+///
+/// Their content is parsed LITERALLY by the markdown reader, so the
+/// preview must not alter it (#2114: a soft space inside a code span's
+/// checksum or a link's URL corrupts exactly the data the user copies).
+/// A reader that never closes is not a region: an unmatched backtick run
+/// or a destination without its `)` stays prose, and its runs still get
+/// the bound's break.
+List<(int, int)> _inlineLiteralRanges(String body) {
+  final ranges = <(int, int)>[];
+  const backtick = 0x60;
+  var i = 0;
+  while (i < body.length) {
+    final unit = body.codeUnitAt(i);
+    if (unit == backtick) {
+      final open = i;
+      while (i < body.length && body.codeUnitAt(i) == backtick) {
+        i++;
+      }
+      final n = i - open;
+      var j = i;
+      while (j < body.length) {
+        if (body.codeUnitAt(j) != backtick) {
+          j++;
+          continue;
+        }
+        final closeStart = j;
+        while (j < body.length && body.codeUnitAt(j) == backtick) {
+          j++;
+        }
+        if (j - closeStart == n) {
+          ranges.add((open, j));
+          break;
+        }
+      }
+      continue;
+    }
+    if (unit == 0x5D /* ] */ &&
+        i + 1 < body.length &&
+        body.codeUnitAt(i + 1) == 0x28 /* ( */ ) {
+      var j = i + 2;
+      var depth = 1;
+      while (j < body.length) {
+        final u = body.codeUnitAt(j);
+        if (u == 0x28) {
+          depth++;
+        } else if (u == 0x29) {
+          depth--;
+          if (depth == 0) break;
+        } else if (u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D) {
+          break; // whitespace ends a bare destination
+        }
+        j++;
+      }
+      if (j < body.length && depth == 0) {
+        // The closing paren rides the range: a break right before it
+        // would sit inside the destination too. The `](` opener stays
+        // outside — neither bracket is alnum, so the run counter resets
+        // there either way.
+        ranges.add((i + 2, j + 1));
+        i = j + 1;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return ranges;
 }
 
 bool _isAlnum(int unit) =>

@@ -1,6 +1,7 @@
 // lib/i18n/locales/bn.dart
 
 const Map<String, dynamic> bnLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "আফগানিস্তান",
     "AL": "আলবেনিয়া",
@@ -303,6 +304,7 @@ const Map<String, dynamic> bnLocale = {
     "okfConceptTruncated": "প্রিভিউ সীমিত — নথি এখানে দেখানোর চেয়ে দীর্ঘ।",
     "okfSourceUnavailable": "এই উৎসটি দেখার জন্য উপলব্ধ নয়।",
     "documentOpenError": "ডকুমেন্ট খোলা যায়নি",
+    "errorUpdatingConversation": "কথোপকথন আপডেট করা যায়নি",
     "tab": {
       "all": "সব চ্যাট",
       "folders": "ফোল্ডারগুলো",
@@ -594,6 +596,7 @@ const Map<String, dynamic> bnLocale = {
     "deleteAccountTitle": "অ্যাকাউন্ট মুছে ফেলুন",
   },
   "userProfile": {
+    "noFileSelected": "কোনো ফাইল নির্বাচন করা হয়নি",
     "title": "ইউজার প্রোফাইল",
     "privacyInfo":
         "আরও তথ্য প্রদান করার মাধ্যমে, আপনি চ্যাটবট থেকে আরও নির্ভুল এবং অর্থবহ প্রতিক্রিয়া পাবেন। অনুগ্রহ করে আমাদের পর্যালোচনা করুন",
@@ -1024,6 +1027,7 @@ const Map<String, dynamic> bnLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'স্বাগতম! আজ আমি কিভাবে আপনাকে সাহায্য করতে পারি?',
     "sourcesBarLabel": "সম্পর্কিত উৎসসমূহ ({n})",
     "sourceUnavailable": "এই উৎসটি দেখার জন্য উপলব্ধ নয়।",
     "okfOriginMissing": "এই সোর্স ডকুমেন্টটি ডকুমেন্ট রিপোজিটরিতে নেই।",

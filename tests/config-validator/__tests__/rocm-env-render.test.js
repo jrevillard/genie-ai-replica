@@ -606,6 +606,24 @@ describeRender('env rows the ansible gate cannot see (#3408)', () => {
     expect(variable(off, 'ENABLE_OBSERVABILITY')).toBe('0');
     expect(variable(off, 'GRAFANA_ADMIN_USER')).toBeNull();
   });
+
+  test('PII_SERVICE_ENABLED derives the OR of okf_enabled and agent_web_search_enabled', () => {
+    // check-flag-gates.sh binds one flag at a time, so the two-flag OR
+    // derivation needs a two-flag behavioral render: either consumer alone
+    // enables the sidecar, both together enable it, and neither keeps it off.
+    const cases = [
+      ['true', 'false', '1', '0', '1'],
+      ['false', 'true', '0', '1', '1'],
+      ['true', 'true', '1', '1', '1'],
+      ['false', 'false', '0', '0', '0']
+    ];
+    for (const [okf, web, wantOkf, wantWeb, wantPii] of cases) {
+      const text = renderCase('nvidia', 'env', [`okf_enabled=${okf}`, `agent_web_search_enabled=${web}`]);
+      expect(variable(text, 'OKF_ENABLED')).toBe(wantOkf);
+      expect(variable(text, 'AGENT_WEB_SEARCH_ENABLED')).toBe(wantWeb);
+      expect(variable(text, 'PII_SERVICE_ENABLED')).toBe(wantPii);
+    }
+  });
 });
 
 describeRender('Empty-string group-var fallback gate — observability block (#3359)', () => {

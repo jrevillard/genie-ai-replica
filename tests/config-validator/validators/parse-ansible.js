@@ -19,9 +19,11 @@ const DEFAULT_RE = /\|\s*default\('([^']*)'(?:\s*,\s*true\s*)?\)/;
 // falsy YAML 0 is a meaningful value, so it cannot carry default(_, true).
 // The guard's else literal IS the documented default.
 const GUARD_RE = /\bis defined\b.*\belse\s+'([^']*)'/;
-// A default expression that is itself Jinja (inline conditionals etc.) —
-// parity checks skip these; presence is still enforced.
-const JINJA_EXPR_RE = /[~?]|gpu_node_host|is defined|is not/;
+// A default expression that is itself Jinja (inline conditionals, macro calls
+// like `{{ flag01(...) }}`, etc.) — parity checks skip these; presence is
+// still enforced. Anchored to `{{ <ident>(` so built-in filters like
+// `| default('x', true)` stay literal defaults.
+const JINJA_EXPR_RE = /[~?]|gpu_node_host|is defined|is not|\{\{\s*[a-z_][a-z0-9_]*\(/;
 
 /**
  * @param {string} j2Text raw env.j2 content

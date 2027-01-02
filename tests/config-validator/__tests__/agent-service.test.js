@@ -559,16 +559,14 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // at "" renders the working endpoint, not the EMPTY value that (with
     // jinja's default firing on undefined only) used to flip this line.
     expect(envJ2).toMatch(/PII_SERVICE_URL=\{\{ pii_service_url \| default\('http:\/\/pii-service:8000', true\) \}\}/);
-    // The switch contract (lowercase normalisation + off-list, empty = 0)
-    // is NAMED by the flag01 macro since #3411; the render contract per
-    // spelling is owned by tests/ansible-flags/check-flag-gates.sh's
-    // coupling table.
-    expect(envJ2).toMatch(/AGENT_WEB_SEARCH_ENABLED=\{\{ flag01\(agent_web_search_enabled\) \}\}/);
-    // The DERIVATION, not a passthrough: the pii service runs when EITHER
-    // consumer needs it — the OKF pillar or the agent's web search.
-    expect(envJ2).toMatch(
-      /PII_SERVICE_ENABLED=\{\{ '1' if flag01\(okf_enabled\) == '1' or flag01\(agent_web_search_enabled\) == '1' else '0' \}\}/
-    );
+    // Key-row presence here (no brittle Jinja-body source greps): the
+    // canonical spelling contract for AGENT_WEB_SEARCH_ENABLED is owned by
+    // tests/ansible-flags/check-flag-gates.sh's coupling table, and the
+    // two-flag OR derivation for PII_SERVICE_ENABLED (okf_enabled OR
+    // agent_web_search_enabled) is behaviorally rendered in
+    // tests/config-validator/__tests__/rocm-env-render.test.js.
+    expect(envJ2).toMatch(/^AGENT_WEB_SEARCH_ENABLED=/m);
+    expect(envJ2).toMatch(/^PII_SERVICE_ENABLED=/m);
 
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     expect(groupVars).toMatch(/^agent_web_search_enabled: "0"$/m);

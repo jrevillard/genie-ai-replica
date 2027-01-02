@@ -1619,14 +1619,12 @@ describe('Configuration Validation Suite', () => {
 
     test('env.j2 renders OKF_ENABLED (default 0) and all.yml pins okf_enabled 0', () => {
       expect(ansibleVars.OKF_ENABLED).toBeDefined();
-      // Since #3411 the row is `{{ flag01(okf_enabled) }}`: the default-0
-      // contract is NAMED by the flag01 macro (empty_default='0' is the
-      // macro's default), and the parser sees no literal default any more.
-      // The unset and emptied renders are pinned per spelling by
-      // tests/ansible-flags/check-flag-gates.sh's coupling table
-      // (`an unset flag|unset|0|-`) and the rocm-env-render suite (an
-      // emptied flag renders 0).
-      expect(ansibleVars.OKF_ENABLED.default).toBeNull();
+      // Since #3411 the row is `{{ flag01(okf_enabled) }}`: a macro-derived
+      // row is classified honestly as defaultIsJinja === true rather than
+      // opting out as a missing-default literal; its unset/empty/null default-0
+      // render contract is pinned by tests/ansible-flags/check-flag-gates.sh
+      // (`an unset flag|unset|0|-`) and rocm-env-render.test.js.
+      expect(ansibleVars.OKF_ENABLED.defaultIsJinja).toBe(true);
       expect(allVarsYml).toMatch(/^okf_enabled: "0"$/m);
     });
   });

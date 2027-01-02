@@ -106,7 +106,7 @@ EXPECTED_WORD_ACCEPTORS='["email_secure", "translation_cache"]'
 # the row and verdict counts and the gate green while the table no longer
 # exercises the capital spelling (#3388); the digest turns any value, row
 # or table verdict change into a mismatch.
-EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10, "37f815fec91f8d0cbc6df882698fd2facc00735d1c1f038cc9bc543ab718ef63"], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [12, 11, "ccce8d12f526eb9a2377adc7335de3c52e478dd6c521f5f38b2b237794d15a58"], "okf_enabled->OKF_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "enable_observability->ENABLE_OBSERVABILITY": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12, "25559412ecbb46ca01bc67f3564a3779190897819a297da7512df5d1abf76f34"], "translation_cache->TRANSLATION_CACHE": [17, 16, "9be2dc9b1cd1c0f4152567aef0522a10e6b9003972b518c2943ad7c2bfb47498"], "email_secure->EMAIL_SECURE": [17, 16, "7a5d44fa5f44a4a534fdba9b2720dc9ffd988fdd5eb7057c73fad87c787963cb"]}'
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10, "37f815fec91f8d0cbc6df882698fd2facc00735d1c1f038cc9bc543ab718ef63"], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [13, 12, "3d2d991eab9a212c370452d2e4cb925934d5f856251ddfbd63cf47a0a0e73218"], "okf_enabled->OKF_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "enable_observability->ENABLE_OBSERVABILITY": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12, "7ddafcc25e2c35b9b71ef6c1e43586513f8100292c0ac923bb657855dafee91b"], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [14, 14, "1f6de67fefe7e561396534ffcbe8ae3c3b59a3765fd0bf900eff1ae2d3d26c5c"], "translation_cache->TRANSLATION_CACHE": [17, 16, "9be2dc9b1cd1c0f4152567aef0522a10e6b9003972b518c2943ad7c2bfb47498"], "email_secure->EMAIL_SECURE": [17, 16, "7a5d44fa5f44a4a534fdba9b2720dc9ffd988fdd5eb7057c73fad87c787963cb"]}'
 
 # The flags the template RENDERS and the validation play validates, but no
 # playbook gate reads — a .env-only flag (#3408). Its spelling contract is
@@ -528,35 +528,47 @@ def flags_matching(flags, domains, spellings, quantifier=all):
 # Per spelling —
 #   bind(cls, on): what the GENERATOR writes for a case
 #   real(cls, v):  the ASSERTER's own predicate for "this is really spelling S"
-#   pair(cls):     the independent (off, on) expected values (used by profile
-#                  assertions; distinct from bind per mutation-gate doctrine)
+#                  (enforces exact Python type: str vs int-not-bool vs bool)
+#   pair(cls):     the independent (off, on) expected values
 #   real_desc:     the failure-message description of a real binding
 # bind and real/pair are separate definitions ON PURPOSE (mutation-gate
 # doctrine): a bind that drifts stops matching the independent assertion.
+def _is_int(v):
+    return type(v) is int
+
+
+def _is_bool(v):
+    return type(v) is bool
+
+
+def _is_str(v):
+    return type(v) is str
+
+
 VOCAB = {
     "quoted": {
         "bind": lambda cls, on: "1" if on else "0",
-        "real": lambda cls, v: isinstance(v, str),
+        "real": lambda cls, v: _is_str(v) and v in ("0", "1"),
         "pair": lambda cls: ("0", "1"),
-        "real_desc": "a string",
+        "real_desc": "a string ('0' or '1')",
     },
     "unquoted": {
         "bind": lambda cls, on: 1 if on else 0,
-        "real": lambda cls, v: isinstance(v, int) and not isinstance(v, bool),
+        "real": lambda cls, v: _is_int(v) and v in (0, 1),
         "pair": lambda cls: (0, 1),
-        "real_desc": "an integer that is not a boolean",
+        "real_desc": "an integer (0 or 1, not a boolean)",
     },
     "boolean": {
         "bind": lambda cls, on: (True if on else False) if cls == SWITCH else (1 if on else 0),
-        "real": lambda cls, v: isinstance(v, bool) if cls == SWITCH else (isinstance(v, int) and not isinstance(v, bool)),
+        "real": lambda cls, v: _is_bool(v) if cls == SWITCH else (_is_int(v) and v in (0, 1)),
         "pair": lambda cls: (False, True) if cls == SWITCH else (0, 1),
-        "real_desc": "a boolean for a switch, an integer that is not a boolean for a count",
+        "real_desc": "a boolean for a switch, an integer (0 or 1, not a boolean) for a count",
     },
     "quoted-word": {
         "bind": lambda cls, on: ("True" if on else "False") if cls == SWITCH else ("1" if on else "0"),
-        "real": lambda cls, v: (v in ("True", "False")) if cls == SWITCH else (v in ("1", "0")),
+        "real": lambda cls, v: (_is_str(v) and v in ("True", "False")) if cls == SWITCH else (_is_str(v) and v in ("0", "1")),
         "pair": lambda cls: ("False", "True") if cls == SWITCH else ("0", "1"),
-        "real_desc": "the quoted capital words (True/False) for a switch, the quoted integers for a count",
+        "real_desc": "the quoted capital words ('True'/'False') for a switch, the quoted integers ('0'/'1') for a count",
     },
 }
 
@@ -577,8 +589,9 @@ PYEOF
 #    flag alone at 1 (the rest at 0). One flag at a time is what an OR-ed
 #    expression needs: with every flag at 1, one leg of
 #    `okf_enabled or agent_web_search_enabled` always masks the other.
-#    The probe runs once per spelling — the quoted, the unquoted and the
-#    boolean one — and the three must render EXACTLY the same.
+#    The probe runs once per spelling in gate_common.SPELLING_NAMES (quoted,
+#    unquoted, boolean, quoted-word) and every spelling must render EXACTLY
+#    the same as the reference spelling.
 # ---------------------------------------------------------------------------
 # The probe playbook is GENERATED: each extracted expression is embedded in
 # the template SOURCE (an expression handed to a loop as an ITEM would be
@@ -586,7 +599,7 @@ PYEOF
 # equal no matter what the gate decided), and the per-case values bind the
 # DERIVED flag set — a gate on a new flag must be probed like the others.
 python3 - "$TMP" "$ENVJ2" "$EXPECTED_SWITCHES" "$EXPECTED_WORD_ACCEPTORS" <<'PYEOF'
-import json, os, re, sys
+import json, os, sys
 
 sys.path.insert(0, sys.argv[1])
 import gate_common as gc
@@ -731,33 +744,30 @@ for spelling in gc.SPELLING_NAMES:
                          "is %s; the spelling is a copy of another"
                          % (spelling, case[f], f, cls,
                             gc.VOCAB[spelling]["real_desc"]))
-    if spelling == gc.REFERENCE_SPELLING:
-        # The REFERENCE spelling's SIZE is pinned (#3405): the value pin
-        # below reads the flag set by position, so a matrix whose size
-        # drifted compares the wrong cases — or tracebacks — instead of
-        # being named as a size drift.
-        if len(cases) != 2 + len(flags):
-            sys.exit("the quoted case matrix holds %d cases (expected %d = 2 + "
-                     "the flag set: all-on, all-off, and each flag alone) — the "
-                     "matrix size drifted" % (len(cases), 2 + len(flags)))
-        # Its VALUES are pinned too, not only its type: the quoted matrix is
-        # the REFERENCE the other three are compared against, so a matrix that
-        # drifted to another string spelling would make all four agree and
-        # hide the defect the cross-spelling comparison exists to catch.
-        off_v, on_v = gc.VOCAB[spelling]["pair"](gc.SWITCH)
-        for index, case in enumerate(cases):
-            for f in flags:
-                if index == 0:
-                    want = on_v
-                elif index == 1:
-                    want = off_v
-                else:
-                    want = on_v if f == flags[index - 2] else off_v
-                if case[f] != want:
-                    sys.exit("the quoted case matrix binds %r for %s in case %d "
-                             "(expected %r) — the reference spelling the other "
-                             "three are compared against has drifted"
-                             % (case[f], f, index + 1, want))
+    # Size pin (#3405): every spelling's matrix holds 2 + len(flags) cases
+    # (all-on, all-off, and each flag alone).
+    if len(cases) != 2 + len(flags):
+        sys.exit("the %s case matrix holds %d cases (expected %d = 2 + "
+                 "the flag set: all-on, all-off, and each flag alone) — the "
+                 "matrix size drifted" % (spelling, len(cases), 2 + len(flags)))
+    # Per-case polarity + type pin for EVERY spelling: checks both the value
+    # against VOCAB[spelling]["pair"](cls) and strict Python type equality
+    # (catching e.g. True vs 1 or inverted True/False in quoted-word).
+    for index, case in enumerate(cases):
+        for f in flags:
+            cls = gc.SWITCH if f in switches else gc.COUNT
+            off_v, on_v = gc.VOCAB[spelling]["pair"](cls)
+            if index == 0:
+                want = on_v
+            elif index == 1:
+                want = off_v
+            else:
+                want = on_v if f == flags[index - 2] else off_v
+            if type(case[f]) is not type(want) or case[f] != want:
+                sys.exit("the %s case matrix binds %r (%s) for %s in case %d "
+                         "(expected %r (%s)) — the spelling matrix has drifted"
+                         % (spelling, case[f], type(case[f]).__name__, f,
+                            index + 1, want, type(want).__name__))
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
@@ -832,7 +842,7 @@ for name, other in spellings.items():
 sys.exit(1 if diff_found else 0)
 PYEOF
 then
-  fail "a gate reads the flag's raw type — the quoted, the unquoted and the boolean spelling do not gate identically"
+  fail "a gate reads the flag's raw type — the spellings in gate_common.SPELLING_NAMES do not gate identically"
 fi
 
 # ---------------------------------------------------------------------------
@@ -905,7 +915,7 @@ for spelling in gc.PROFILE_SPELLINGS:
             vocab = gc.VOCAB[spelling]
             bound = case[flag]
             want = vocab["pair"](cls)[1 if on else 0]
-            if not vocab["real"](cls, bound) or bound != want or (cls == gc.SWITCH and spelling == "boolean" and bound is not want):
+            if not vocab["real"](cls, bound) or type(bound) is not type(want) or bound != want:
                 sys.exit("the profile case matrix binds %r for %s in %s-%s — a "
                          "real %s binding is %s carrying %r; the spelling is a "
                          "copy of another"
@@ -1016,19 +1026,22 @@ judge_verdicts() {
   # every coupling at once: host case_k binds every flag's k-th judged
   # case as local hostvars (JSON inventory preserves YAML types — int,
   # bool, str — verbatim).
-  #   host case_k with empty expected refuses  -> PLAY RECAP ok=1, failed=0,
-  #                                               unreachable=0
-  #   host case_k with expected refuses [a, b] -> PLAY RECAP failed>=1,
+  #   host case_k with empty expected refuses  -> PLAY RECAP ok>=1, failed=0,
+  #                                               unreachable=0, no failed items
+  #   host case_k with expected refuses [a, b] -> PLAY RECAP ok=0 (the single
+  #                                               assert task failed),
+  #                                               failed=1 (one failed task),
   #                                               unreachable=0, AND the
   #                                               failed items for [case_k]
   #                                               must be exactly {a, b}
   # A wrong refusal mismatches the item set; a swallowed refusal shows up
   # as failed=0 against a non-empty expected set; an unreachable/infra
-  # failure shows up as unreachable>0 or missing recap entry. The ~124
-  # per-case launches collapse to ONE ansible-playbook launch.
-  # ANSIBLE_STDOUT_CALLBACK=default pins the standard recap + per-item
-  # `failed: [case_k] (item=<flag>)` lines regardless of any operator
-  # callback configured in ansible.cfg.
+  # failure or extra task crash shows up as unreachable>0, ok!=0,
+  # failed!=1, or item-count drift on a refusing host. The ~124 per-case
+  # launches collapse to ONE ansible-playbook launch.
+  # ANSIBLE_STDOUT_CALLBACK=default + ANSIBLE_FORCE_COLOR=0 + ANSIBLE_NOCOLOR=1
+  # pin plain standard recap + per-item `failed: [case_k] (item=<flag>)` lines
+  # regardless of any operator callback or color env configured in ansible.cfg.
   python3 - "$TMP/all-verdicts.txt" "$TMP/validate.yml" "$TMP" <<'PYEOF'
 import json, os, re, subprocess, sys
 
@@ -1036,6 +1049,9 @@ rows, playbook, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 per_flag = {}
 for line in open(rows):
     flag, extra, verdict = line.rstrip("\n").split("|")
+    if verdict not in ("accept", "refuse"):
+        sys.exit("FAIL: unknown validation verdict %r for %s (%s) — expected 'accept' or 'refuse'"
+                 % (verdict, flag, extra))
     per_flag.setdefault(flag, [])
     # one coupling's table may repeat a pair another coupling already
     # carries for the same flag (the shared SWITCH_CASES body): judge each
@@ -1046,6 +1062,9 @@ for line in open(rows):
     # silently drop the integer spelling from the judged launches.
     if not any(e == extra and v == verdict for e, v in per_flag[flag]):
         per_flag[flag].append((extra, verdict))
+
+if not per_flag:
+    sys.exit("FAIL: no validation-table verdicts collected — check_env_row tables carry no judged cases")
 
 hosts = {}
 expected_refuses = {}
@@ -1069,7 +1088,8 @@ log_path = os.path.join(tmp, "verdict-batch.log")
 with open(inv_path, "w") as fh:
     json.dump({"all": {"hosts": hosts}}, fh)
 
-env = dict(os.environ, ANSIBLE_STDOUT_CALLBACK="default")
+env = dict(os.environ, ANSIBLE_STDOUT_CALLBACK="default",
+           ANSIBLE_FORCE_COLOR="0", ANSIBLE_NOCOLOR="1")
 proc = subprocess.run(
     ["ansible-playbook", "-i", inv_path, playbook],
     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1107,7 +1127,8 @@ for host in sorted(hosts):
         sys.exit("FAIL: verdict %s unreachable (unreachable=%d, rc=%s) — debug "
                  "the launch, not the verdict tables\n%s"
                  % (host, unr_cnt, proc.returncode, "\n".join(proc.stdout.splitlines()[-20:])))
-    named = sorted(set(failed_items.get(host, [])))
+    raw_failed = failed_items.get(host, [])
+    named = sorted(set(raw_failed))
     if not refuses:
         if fail_cnt != 0 or ok_cnt == 0 or named:
             sys.exit("FAIL: verdict %s expected every flag to validate but the play "
@@ -1118,6 +1139,12 @@ for host in sorted(hosts):
             sys.exit("FAIL: verdict %s expected the play to refuse %s but it "
                      "validated every value (ok=%d, failed=0) — the table and the "
                      "play disagree" % (host, refuses, ok_cnt))
+        if ok_cnt != 0 or fail_cnt != 1 or len(raw_failed) != len(refuses):
+            sys.exit("FAIL: verdict %s unexpected task counts (ok=%d, failed=%d, "
+                     "failed_items=%d, expected refuses %s) — a task failed "
+                     "outside the expected assertions\n%s"
+                     % (host, ok_cnt, fail_cnt, len(raw_failed), refuses,
+                        "\n".join(proc.stdout.splitlines()[-20:])))
         if named != refuses:
             sys.exit("FAIL: verdict %s refusal attribution drifted — expected %s, "
                      "the play named %s" % (host, refuses, named))
@@ -1125,6 +1152,10 @@ for host in sorted(hosts):
 print("  validation-table verdicts: 1 batched multi-host launch (%d case hosts) over the judged case tables" % count)
 PYEOF
 }
+
+# Explicit fresh collector files before the check_env_row calls append to them.
+: > "$TMP/all-verdicts.txt"
+: > "$TMP/couplings.txt"
 
 check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling matters
   local flag="$1" variable="$2" why="$3" rendered=0 judged=0
@@ -1332,11 +1363,12 @@ a quoted 0|"0"|false|accept
 # An empty or an unknown value must not disable streaming silently: the row
 # keeps the default on, and the table refuses the value outright.
 an empty string|""|absent|refuse
+whitespace only|"   "|absent|refuse
 # A YAML null is DEFINED: the pre-macro row read it as 'none' (in no
-# off-list) and rendered true; the flag01 macro's default(_, true) fires on
-# the falsy null, so neither branch fires and the row stays absent — the
-# backend's default (enabled). The play refuses the value either way
-# (#3411): the render contract for the null shape is pinned HERE.
+# off-list) and rendered true; the flag01 macro's is not none guard maps
+# null to empty_default=none, so neither branch fires and the row stays
+# absent — the backend's default (enabled). The play refuses the value
+# either way (#3411): the render contract for the null shape is pinned HERE.
 a null value|null|absent|refuse
 an unknown value|"maybe"|true|refuse
 CASES
@@ -1429,6 +1461,8 @@ a quoted capital False|"False"|0|accept
 an unset flag|unset|absent|-
 an unreadable word|"yes"|-|refuse
 an empty string|""|1|refuse
+whitespace only|"   "|1|refuse
+a null value|null|1|refuse
 CASES
 
 # ---------------------------------------------------------------------------

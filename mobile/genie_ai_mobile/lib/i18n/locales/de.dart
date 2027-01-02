@@ -1,6 +1,7 @@
 // lib/i18n/locales/de.dart
 
 const Map<String, dynamic> deLocale = {
+  "appTitle": "GENIE.AI",
   // ... [Previous countries list] ...
   "countries": {
     "AF": "Afghanistan",
@@ -599,6 +600,7 @@ const Map<String, dynamic> deLocale = {
     "deleteAccountTitle": "Konto löschen",
   },
   "userProfile": {
+    "noFileSelected": "Keine Datei ausgewählt",
     "title": "Benutzerprofil",
     "privacyInfo":
         "Durch die Bereitstellung weiterer Informationen erhältst du genauere und sinnvollere Antworten vom Chatbot. Bitte lies unsere",
@@ -1033,6 +1035,7 @@ const Map<String, dynamic> deLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'Willkommen! Wie kann ich Ihnen heute helfen?',
     "sourcesBarLabel": "Verwandte Quellen ({n})",
     "sourceUnavailable": "Diese Quelle kann nicht angezeigt werden.",
     "okfOriginMissing":
@@ -1242,7 +1245,6 @@ const Map<String, dynamic> deLocale = {
     "techStack": "Tech-Stack",
     "copyright": "Alle Rechte vorbehalten.",
   },
-  'welcomeMessage': 'Willkommen! Wie kann ich Ihnen heute helfen?',
   "okfBrowser": {
     "translationFallback":
         "Einige Inhalte konnten nicht übersetzt werden — der Originaltext wird angezeigt.",

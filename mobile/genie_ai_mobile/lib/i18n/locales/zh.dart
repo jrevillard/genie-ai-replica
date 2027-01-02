@@ -1,6 +1,7 @@
 // lib/i18n/locales/zh.dart
 
 const Map<String, dynamic> zhLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "阿富汗",
     "AL": "阿尔巴尼亚",
@@ -499,6 +500,7 @@ const Map<String, dynamic> zhLocale = {
     "deleteAccountTitle": "删除账户",
   },
   "userProfile": {
+    "noFileSelected": "未选择文件",
     "title": "用户个人资料",
     "privacyInfo": "通过提供更多信息，您将从聊天机器人获得更准确和有意义的回复。请查看我们的",
     "privacyPolicyLink": "隐私政策",
@@ -915,6 +917,7 @@ const Map<String, dynamic> zhLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': '欢迎！今天我能如何帮助您？',
     "sourcesBarLabel": "相关来源 ({n})",
     "sourceUnavailable": "该来源暂不可查看。",
     "okfOriginMissing": "该来源文档不在文档存储库中。",
@@ -1098,7 +1101,6 @@ const Map<String, dynamic> zhLocale = {
     "techStack": "技术栈",
     "copyright": "版权所有。",
   },
-  'welcomeMessage': '欢迎！今天我能如何帮助您？',
   "okfBrowser": {
     "translationFallback": "部分内容无法翻译 — 正在显示原文。",
     "title": "浏览知识库",

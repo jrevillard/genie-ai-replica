@@ -1,6 +1,7 @@
 // lib/i18n/locales/sw.dart
 
 const Map<String, dynamic> swLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "Afuganistani",
     "AL": "Albania",
@@ -595,6 +596,7 @@ const Map<String, dynamic> swLocale = {
     "deleteAccountTitle": "Futa Akaunti",
   },
   "userProfile": {
+    "noFileSelected": "Hakuna faili iliyochaguliwa",
     "title": "Wasifu wa Mtumiaji",
     "privacyInfo":
         "Kwa kutoa taarifa zaidi, utapata majibu sahihi na ya maana zaidi kutoka kwa roboti ya gumzo. Tafadhali pitia yetu",
@@ -1027,6 +1029,7 @@ const Map<String, dynamic> swLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'Karibu! Ninawezaje kusaidia leo?',
     "sourcesBarLabel": "Vyanzo vinavyohusiana ({n})",
     "sourceUnavailable": "Chanzo hiki hakipatiki kutazamwa.",
     "okfOriginMissing": "Hati hii ya chanzo haipo kwenye hazina ya hati.",
@@ -1227,7 +1230,6 @@ const Map<String, dynamic> swLocale = {
     "techStack": "Teknolojia",
     "copyright": "Haki zote zimehifadhiwa.",
   },
-  'welcomeMessage': 'Karibu! Ninawezaje kusaidia leo?',
   "okfBrowser": {
     "translationFallback":
         "Baadhi ya maudhui hayakuweza kutafsiriwa — toleo la asili linaonyeshwa.",

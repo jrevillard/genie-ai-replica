@@ -806,11 +806,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen>
     final tokens = ThemeManager().tokens;
     final file = _formData[section]?[field];
 
-    // Use fallback string if translation missing for "Attached File"
-    String fileName =
-        tr('userProfile.noFileSelected') == 'userProfile.noFileSelected'
-        ? 'No file selected'
-        : tr('userProfile.noFileSelected');
+    String fileName = tr('userProfile.noFileSelected');
 
     final String translatedLabel = tr(labelKey);
 

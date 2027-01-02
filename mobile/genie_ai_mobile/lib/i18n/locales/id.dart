@@ -1,6 +1,7 @@
 // lib/i18n/locales/id.dart
 
 const Map<String, dynamic> idLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "Afganistan",
     "AL": "Albania",
@@ -589,6 +590,7 @@ const Map<String, dynamic> idLocale = {
     "deleteAccountTitle": "Hapus Akun",
   },
   "userProfile": {
+    "noFileSelected": "Tidak ada file yang dipilih",
     "title": "Profil Pengguna",
     "privacyInfo":
         "Dengan memberikan lebih banyak informasi, Anda akan mendapatkan respons yang lebih akurat dan bermakna dari chatbot. Silakan tinjau kami",
@@ -1019,6 +1021,8 @@ const Map<String, dynamic> idLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage':
+        'Selamat datang! Bagaimana saya bisa membantu Anda hari ini?',
     "sourcesBarLabel": "Sumber terkait ({n})",
     "sourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
     "okfOriginMissing": "Dokumen sumber ini tidak ada di repositori dokumen.",
@@ -1220,8 +1224,6 @@ const Map<String, dynamic> idLocale = {
     "techStack": "Tech Stack",
     "copyright": "Hak cipta dilindungi undang-undang.",
   },
-  'welcomeMessage':
-      'Selamat datang! Bagaimana saya bisa membantu Anda hari ini?',
   "okfBrowser": {
     "translationFallback":
         "Sebagian konten tidak dapat diterjemahkan — menampilkan teks asli.",

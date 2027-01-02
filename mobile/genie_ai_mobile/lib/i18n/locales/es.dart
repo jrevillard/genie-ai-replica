@@ -1,6 +1,7 @@
 // lib/i18n/locales/es.dart
 
 const Map<String, dynamic> esLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "Afganistán",
     "AL": "Albania",
@@ -593,6 +594,7 @@ const Map<String, dynamic> esLocale = {
     "deleteAccountTitle": "Eliminar cuenta",
   },
   "userProfile": {
+    "noFileSelected": "No se ha seleccionado ningún archivo",
     "title": "Perfil de usuario",
     "privacyInfo":
         "Al proporcionar más información, obtendrás respuestas más precisas del chatbot. Por favor revisa nuestra",
@@ -1023,6 +1025,7 @@ const Map<String, dynamic> esLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': '¡Bienvenido! ¿Cómo puedo asistirle hoy?',
     "sourcesBarLabel": "Fuentes relacionadas ({n})",
     "sourceUnavailable": "Esta fuente no está disponible para ver.",
     "okfOriginMissing":
@@ -1229,7 +1232,6 @@ const Map<String, dynamic> esLocale = {
     "techStack": "Stack Tecnológico",
     "copyright": "Todos los derechos reservados.",
   },
-  'welcomeMessage': '¡Bienvenido! ¿Cómo puedo asistirle hoy?',
   "okfBrowser": {
     "translationFallback":
         "Algunos contenidos no se pudieron traducir: se muestra el original.",

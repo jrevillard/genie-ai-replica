@@ -1,6 +1,7 @@
 // lib/i18n/locales/th.dart
 
 const Map<String, dynamic> thLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "อัฟกานิสถาน", // Thai: อัฟกานิสถาน
     "AL": "แอลเบเนีย",
@@ -581,6 +582,7 @@ const Map<String, dynamic> thLocale = {
     "deleteAccountTitle": "ลบบัญชี",
   },
   "userProfile": {
+    "noFileSelected": "ยังไม่ได้เลือกไฟล์",
     "title": "โปรไฟล์ผู้ใช้",
     "privacyInfo":
         "โดยการให้ข้อมูลเพิ่มเติม คุณจะได้รับคำตอบที่แม่นยำและมีความหมายมากขึ้นจากแชทบอท โปรดตรวจสอบของเรา",
@@ -1010,6 +1012,7 @@ const Map<String, dynamic> thLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'ยินดีต้อนรับ! วันนี้ฉันช่วยคุณได้อย่างไร?',
     "sourcesBarLabel": "แหล่งข้อมูลที่เกี่ยวข้อง ({n})",
     "sourceUnavailable": "แหล่งข้อมูลนี้ไม่สามารถดูได้",
     "okfOriginMissing": "เอกสารต้นทางนี้ไม่อยู่ในคลังเอกสาร",
@@ -1209,7 +1212,6 @@ const Map<String, dynamic> thLocale = {
     "techStack": "เทคโนโลยีที่ใช้",
     "copyright": "สงวนลิขสิทธิ์",
   },
-  'welcomeMessage': 'ยินดีต้อนรับ! วันนี้ฉันช่วยคุณได้อย่างไร?',
   "okfBrowser": {
     "translationFallback": "ไม่สามารถแปลเนื้อหาบางส่วนได้ — กำลังแสดงต้นฉบับ",
     "title": "เรียกดูคลังข้อมูล",

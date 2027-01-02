@@ -1473,13 +1473,20 @@ test('accepts a backend source path whose interior segment is a percent-encoded 
   assert.match(r.out, /past the end of components\/gov-chat-backend\/src\/%2e\/host\/main\.js \(440 lines\)/);
 });
 
-test('accepts an anchorless blob link whose path carries an interior encoded single-dot segment', () => {
+test('checks an anchorless blob link whose path carries an encoded single-dot segment', () => {
   const root = rootedPage(
-    '[probe](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/%2e/guide.md)\n'
+    '[ok](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/%2e/guide.md)\n' +
+      '[missing](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/%2e/absent.md)\n' +
+      '[leading](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/%2e/guide.md)\n'
   );
   write(root, 'docs/guide.md', 'line\n'.repeat(10));
+  write(root, '%2e/guide.md', 'line\n');
   const r = run(root, { repoRoot: root });
-  assert.equal(r.code, 0, r.out);
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('docs/%2e/absent.md'), r.out);
+  assert.equal(r.out.match(/does not exist/g)?.length, 1, r.out);
+  assert.doesNotMatch(r.out, /docs\/%2e\/guide\.md/, r.out);
+  assert.doesNotMatch(r.out, /%2e\/guide\.md/, r.out);
 });
 
 test('accepts a pin claim whose path carries an interior encoded single-dot segment', () => {

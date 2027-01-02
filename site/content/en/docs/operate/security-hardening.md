@@ -26,14 +26,14 @@ pins:
   - "api-gateway-solution/nginx/conf/security-headers.inc:15: add_header Strict-Transport-Security"
   - "api-gateway-solution/nginx/conf/security-headers.inc:18: add_header Referrer-Policy"
   - "components/document-repository/src/controllers/fileController.js:733: async downloadFile(req, res) {"
-  - "components/gov-chat-backend/src/host/main.js:103: const connectSrcUrls = ("
-  - "components/gov-chat-backend/src/host/main.js:244: app.disable('x-powered-by');"
-  - "components/gov-chat-backend/src/host/main.js:276: app.use((req, res, next) => {"
-  - "components/gov-chat-backend/src/host/main.js:314: app.use("
-  - "components/gov-chat-backend/src/host/main.js:390: app.use("
-  - "components/gov-chat-backend/src/host/main.js:412: app.use("
-  - "components/gov-chat-backend/src/host/main.js:482: app.get('/robots.txt'"
-  - "components/gov-chat-backend/src/host/main.js:795: UserProfileService: require('./identity/user-profile-service'),"
+  - "components/gov-chat-backend/src/host/main.js:104: const connectSrcUrls = ("
+  - "components/gov-chat-backend/src/host/main.js:245: app.disable('x-powered-by');"
+  - "components/gov-chat-backend/src/host/main.js:277: app.use((req, res, next) => {"
+  - "components/gov-chat-backend/src/host/main.js:315: app.use("
+  - "components/gov-chat-backend/src/host/main.js:391: app.use("
+  - "components/gov-chat-backend/src/host/main.js:413: app.use("
+  - "components/gov-chat-backend/src/host/main.js:483: app.get('/robots.txt'"
+  - "components/gov-chat-backend/src/host/main.js:796: UserProfileService: require('./identity/user-profile-service'),"
   - "components/shared/lib/keycloak-auth-service.js:284: jwtVerify(token, candidate"
   - "components/shared/lib/keycloak-auth-service.js:830: jwtVerify(token, jwks"
 ---
@@ -88,12 +88,12 @@ the backend emits internally; for what reaches the browser, read
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | `max-age=31536000; includeSubDomains; preload` | [`security-headers.inc:15`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc#L15) |
 | `Referrer-Policy` | `no-referrer` (Helmet default) | `no-referrer-when-downgrade` | [`security-headers.inc:18`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/security-headers.inc#L18) |
 | `Content-Security-Policy` | from `cspOptions` (see below) | `/` and `@frontend_spa` use `${CSP_CONNECT_SRC}`; `/api/`, `/api/queries/stream`, `/api-docs`, and `/grafana/` define their own CSPs (mostly `connect-src 'self'`); `/auth/` gets **none** — a hardening gap, not a covered location (see [CORS, CSP & Public Domain](/docs/configure/cors-csp/)) | [`default.conf.template:264`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L264) for `/`, [`:205`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L205) for `/api/`, [`:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L148) for `/api/queries/stream`, [`:222`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L222) for `/api-docs`, [`:253`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/default.conf.template#L253) for `/grafana/` |
-| `X-Powered-By` | **stripped** by `app.disable('x-powered-by')` | also `proxy_hide_header` | [`src/host/main.js:244`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L244) + [`hide-upstream-headers.inc:10`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/hide-upstream-headers.inc#L10) |
+| `X-Powered-By` | **stripped** by `app.disable('x-powered-by')` | also `proxy_hide_header` | [`src/host/main.js:245`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L245) + [`hide-upstream-headers.inc:10`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/nginx/conf/hide-upstream-headers.inc#L10) |
 
 ## The sensitive-path blocker
 
 Mounted very early in the Express middleware chain
-([`components/gov-chat-backend/src/host/main.js:276`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L276))
+([`components/gov-chat-backend/src/host/main.js:277`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L277))
 — **before** the router, **before** Helmet, **before** body parsers — so a
 blocked request costs almost nothing:
 
@@ -159,7 +159,7 @@ docker service logs genieai_backend --since 1h 2>&1 | grep "SECURITY: Blocked"
 ## Helmet security headers + CSP
 
 The backend applies Helmet
-([`components/gov-chat-backend/src/host/main.js:314`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L314))
+([`components/gov-chat-backend/src/host/main.js:315`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L315))
 with three custom knobs:
 
 ```javascript
@@ -176,7 +176,7 @@ app.use(
 ```
 
 `cspOptions` is built mostly from hardcoded defaults in
-[`components/gov-chat-backend/src/host/main.js:103`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L103):
+[`components/gov-chat-backend/src/host/main.js:104`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L104):
 
 ```javascript
 const connectSrcUrls = (
@@ -215,7 +215,7 @@ for the full reference.
 ## `robots.txt` policy
 
 The backend serves a minimal `robots.txt`
-([`components/gov-chat-backend/src/host/main.js:482`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L482)):
+([`components/gov-chat-backend/src/host/main.js:483`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L483)):
 
 ```text
 User-agent: *
@@ -236,13 +236,13 @@ frontend (`/`, `/about`, etc.) and any public pages outside `/api/` and
 ## Static file serving
 
 The backend serves two static surfaces
-([`components/gov-chat-backend/src/host/main.js:390`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L390)
+([`components/gov-chat-backend/src/host/main.js:391`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L391)
 and
-[`components/gov-chat-backend/src/host/main.js:412`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L412)):
+[`components/gov-chat-backend/src/host/main.js:413`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L413)):
 
 | Surface | Path | What it actually serves | Auth |
 |---|---|---|---|
-| User profile files | `/Uploads` | Avatars / per-user uploads written by `components/gov-chat-backend/src/host/identity/user-profile-service.js` (imported at [`src/host/main.js:795`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L795)) — backed by the `backend_uploads` Docker named volume | none (no JWT middleware on this mount) |
+| User profile files | `/Uploads` | Avatars / per-user uploads written by `components/gov-chat-backend/src/host/identity/user-profile-service.js` (imported at [`src/host/main.js:796`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L796)) — backed by the `backend_uploads` Docker named volume | none (no JWT middleware on this mount) |
 | Frontend bundle (legacy) | `/dist` | `express.static('dist')` — **no-op in the deployed image**: the backend Dockerfile does not COPY any `dist/` directory. This is a dead-code fallback; production traffic is served by the dedicated `frontend` container on port 8090 behind Nginx. | none |
 
 ### `/Uploads` — defense-in-depth

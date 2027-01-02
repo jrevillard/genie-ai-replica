@@ -12,11 +12,11 @@ owner: "docs-stewards"
 last_reviewed: 2026-09-18
 pins:
   - "components/shared/lib/package.json:14: winston-transport"
-  - "components/gov-chat-backend/src/host/main.js:191: const ROUTE_CONFIGS = ["
-  - "components/gov-chat-backend/src/host/main.js:603: const routeModules = {"
-  - "components/gov-chat-backend/src/host/main.js:701: async function initializeServices() {"
-  - "components/gov-chat-backend/src/host/main.js:794: const serviceModules = {"
-  - "components/gov-chat-backend/src/host/main.js:833: const serviceMap = {"
+  - "components/gov-chat-backend/src/host/main.js:192: const ROUTE_CONFIGS = ["
+  - "components/gov-chat-backend/src/host/main.js:604: const routeModules = {"
+  - "components/gov-chat-backend/src/host/main.js:702: async function initializeServices() {"
+  - "components/gov-chat-backend/src/host/main.js:795: const serviceModules = {"
+  - "components/gov-chat-backend/src/host/main.js:834: const serviceMap = {"
 ---
 
 This guide gets you from a fresh clone to a working local stack across every
@@ -387,8 +387,8 @@ The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
    };
    ```
 
-2. Register it in the literal `routeModules` map (`src/host/main.js:603-615`) and
-   in `ROUTE_CONFIGS` (`src/host/main.js:191-227`):
+2. Register it in the literal `routeModules` map (`src/host/main.js:604-616`) and
+   in `ROUTE_CONFIGS` (`src/host/main.js:192-228`):
    ```javascript
    // in routeModules
    'foo-routes': require('./http/routers/foo-routes'),
@@ -397,10 +397,10 @@ The backend mounts routes via `routeModules` and `ROUTE_CONFIGS` in
    { file: 'foo-routes', paths: ['/api/foo'], serviceName: 'fooService', keycloakAuth: true }
    ```
 
-3. Wire the service in `initializeServices()` (`src/host/main.js:701`): add it
-   to the literal `serviceModules` map (`src/host/main.js:794-806`), then
+3. Wire the service in `initializeServices()` (`src/host/main.js:702`): add it
+   to the literal `serviceModules` map (`src/host/main.js:795-807`), then
    load it with `importService` and add it to the `serviceMap` built from it
-   (`src/host/main.js:833-845`):
+   (`src/host/main.js:834-846`):
    ```javascript
    // in serviceModules
    FooService: require('./<area>/foo-service'),

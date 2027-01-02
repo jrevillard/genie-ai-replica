@@ -229,7 +229,7 @@ class LogsService {
     // with a message naming the offending fragment. Surfacing that as
     // `InvalidFilterError` returns VL's own text, so the operator sees
     // what to fix. Left unclassified it reached the global handler with no
-    // `.statusCode` and became a bare 500 "An unexpected error occurred",
+    // `.statusCode` and became a bare 500 "Internal server error",
     // which is what a multi-word search term used to produce.
     if (LogsService._isVlBadRequest(err)) {
       throw new InvalidFilterError(LogsService._vlParseMessage(err));

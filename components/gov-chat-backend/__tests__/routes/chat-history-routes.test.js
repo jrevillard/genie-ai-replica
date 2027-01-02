@@ -1189,7 +1189,7 @@ describe('global error middleware: statusCode-carrying faults', () => {
     const response = await authGet('/api/chat/conversations/conv-1');
 
     expect(response.status).toBe(502);
-    expect(response.body.message).toBe('An unexpected error occurred');
+    expect(response.body.message).toBe('Internal server error');
     expect(JSON.stringify(response.body)).not.toContain('ECONNREFUSED');
     expect(JSON.stringify(response.body)).not.toContain('arango-internal');
   });
@@ -1230,12 +1230,12 @@ describe('global error middleware: statusCode-carrying faults', () => {
       process.env.NODE_ENV = 'production';
       const production = await authGet('/api/chat/conversations/conv-1');
       expect(production.status).toBe(500);
-      expect(production.body).toEqual({ message: 'An unexpected error occurred' });
+      expect(production.body).toEqual({ message: 'Internal server error' });
 
       process.env.NODE_ENV = 'development';
       const development = await authGet('/api/chat/conversations/conv-1');
       expect(development.status).toBe(500);
-      expect(development.body).toEqual({ message: 'An unexpected error occurred', error: 'secret details' });
+      expect(development.body).toEqual({ message: 'Internal server error', error: 'secret details' });
       // The response masks the text in production, but the log keeps the
       // message and the stack: that payload is what an incident reads.
       const { logger } = require('../../shared-lib');

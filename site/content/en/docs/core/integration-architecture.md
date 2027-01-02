@@ -11,8 +11,8 @@ last_reviewed: 2026-12-24
 pins:
   - "components/gov-chat-backend/src/adapters/keycloak/token-verifier.js:29: return service.verifyToken(token);"
   - "components/gov-chat-backend/src/host/chat/translation-service.js:45: tighter HTTP deadline"
-  - "components/gov-chat-backend/src/host/main.js:191: const ROUTE_CONFIGS = ["
-  - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
+  - "components/gov-chat-backend/src/host/main.js:192: const ROUTE_CONFIGS = ["
+  - "components/gov-chat-backend/src/host/main.js:540: app.use((err, req, res, _next) => {"
   - "components/shared/lib/logger.js:51: const buildTransports = () => ["
   - "components/shared/lib/translation-timeout-knob.js:16: TRANSLATION_TIMEOUT_DEFAULT_MS"
 ---
@@ -141,7 +141,7 @@ client-side by `oidc-client-ts`.
 - **CORS:** all requests go through Kong; CORS is configured at the gateway
   (`CORS_ALLOWED_ORIGINS`).
 
-#### Primary endpoints (Backend mounts — `ROUTE_CONFIGS` in `components/gov-chat-backend/src/host/main.js:191`)
+#### Primary endpoints (Backend mounts — `ROUTE_CONFIGS` in `components/gov-chat-backend/src/host/main.js:192`)
 
 | Endpoint | Method | Purpose | Response type |
 |----------|--------|---------|---------------|
@@ -1120,17 +1120,28 @@ unhealthy); active checks are configured but disabled by default.
 
 ### Backend error handling
 
-**Global error handler** (inline in `components/gov-chat-backend/src/host/main.js:539`):
+**Global error handler** (inline in `components/gov-chat-backend/src/host/main.js:540-577`; the logging payload is trimmed here):
 
 ```javascript
 app.use((err, req, res, _next) => {
-  logger.error('Unhandled error', { error: err.message, stack: err.stack });
-  res.status(err.status || 500).json({
-    error: {
-      code: err.code || 'INTERNAL_SERVER_ERROR',
-      message: err.message || 'An unexpected error occurred',
-      details: process.env.NODE_ENV === 'development' ? err.stack : undefined
+  logger.error(`Error processing ${req.method} ${req.url}:`, {
+    error: err.message, stack: err.stack, method: req.method, url: req.url, ip: req.ip /* … */
+  });
+  // Typed errors (AppError subclasses) carry their own status code; an
+  // explicit `body` object (e.g. VlUnavailableError) forwards verbatim;
+  // a 4xx message is the typed client contract; a 5xx-carrying fault is
+  // masked to the fixed sentence (#2964).
+  if (err.statusCode) {
+    if (err.body && typeof err.body === 'object') {
+      return res.status(err.statusCode).json(err.body);
     }
+    if (err.statusCode < 500) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+  }
+  res.status(err.statusCode || 500).json({
+    message: INTERNAL_ERROR_MESSAGE,
+    error: process.env.NODE_ENV === 'development' ? err.message : undefined
   });
 });
 ```

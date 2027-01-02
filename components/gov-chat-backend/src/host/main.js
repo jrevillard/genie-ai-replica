@@ -14,6 +14,7 @@ const swaggerUi = require('swagger-ui-express');
 const { logger, dbService, securityHeaders, SecurityMiddleware } = require('../../shared-lib');
 const { keycloakAuthMiddleware, setTokenVerifier } = require('./http/middleware/keycloak-auth-middleware');
 const metricsMiddlewareFactory = require('../../shared-lib/metrics-middleware');
+const { INTERNAL_ERROR_MESSAGE, respondInternalError } = require('./http/internal-error');
 
 // Validate shared-lib imports
 logger.info('Validating shared-lib imports:', {
@@ -296,7 +297,7 @@ function createApp({ services = {} } = {}) {
         rawError: JSON.stringify(error, Object.getOwnPropertyNames(error)),
         errorType: error?.constructor?.name || 'Unknown'
       });
-      res.status(500).json({ message: 'Internal server error' });
+      respondInternalError(res);
     }
   });
 
@@ -570,7 +571,7 @@ function createApp({ services = {} } = {}) {
       }
     }
     res.status(err.statusCode || 500).json({
-      message: 'An unexpected error occurred',
+      message: INTERNAL_ERROR_MESSAGE,
       error: process.env.NODE_ENV === 'development' ? err.message : undefined
     });
   });

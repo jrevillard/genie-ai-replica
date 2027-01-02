@@ -3,7 +3,7 @@
 The okf-server is organized in four layers. The legacy flat tree
 (`services/`, `controllers/`, `routes/`, `middleware/`, `workers/`, `db/`,
 `validators/`, `lib/`) has dissolved into `src/`; only
-`services/authz-resolver-service.js` remains, tracked by #2997.
+`components/okf-server/services/authz-resolver-service.js` remains, tracked by #2997.
 
 ## The four layers and the one dependency rule
 

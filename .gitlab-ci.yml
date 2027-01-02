@@ -4813,6 +4813,7 @@ lint:chart-comment-paths:
 .chart_comment_path_changes: &chart_comment_path_changes
   [
     "scripts/ci/chart-comment-path-check.py",
+    "scripts/ci/chart-comment-path-census.txt",
     "scripts/ci/test_chart_comment_path_check.py",
     "charts/**/*",
     ".gitlab-ci.yml"

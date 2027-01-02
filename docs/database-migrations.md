@@ -15,7 +15,7 @@ All ArangoDB schema changes (collections, indexes, data migrations) are managed 
 
 ## Writing a New Migration
 
-Create a file `components/gov-chat-backend/scripts/migrations/NNN-description.js`:
+Create a file in `components/gov-chat-backend/scripts/migrations/` named `NNN-description.js` (NNN = the next migration number):
 
 ```js
 'use strict';

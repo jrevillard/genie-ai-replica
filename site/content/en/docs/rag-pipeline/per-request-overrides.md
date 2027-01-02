@@ -67,7 +67,7 @@ Two important behaviours:
    standard `search_start` field (`"chunk"` / `"chunk_label_filter"`).
    Overriding `search_start` overrode the auto-filter — the encoding
    helper (`encode_filter_labels`, defined in the retired
-   `genie-ai-overlay/core/label_contract.py` and called from
+   `core/label_contract.py` and called from
    `genieai_chatqna.py:933-936`) left with the legacy-query family
    (#3143 — the git history keeps both). The surviving `search_start`
    semantics are the data contract note in

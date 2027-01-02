@@ -790,20 +790,79 @@ def test_a_root_scoped_file_is_scanned(tmp_path):
     assert "deploy/ansible/templates/env.j2" in proc.stderr
 
 
-def test_an_out_of_scope_tree_is_not_scanned(tmp_path):
-    """A tree outside SCOPED_TREES is not read: docs/ is deliberately out
-    (its dangling pointers are a measured, separately-planned campaign),
-    and scanning it would fail this tree's run over a pointer it decided
-    not to judge."""
+def test_a_docs_file_pointer_is_scanned(tmp_path):
+    """docs/ is a SCOPED tree (#3410): a doc naming a dangling repo path
+    fails like a chart comment would."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("docs/runbook.md",),
+        top_level=("scripts",),
+    )
+    note = root / "docs/runbook.md"
+    note.write_text(
+        "run it with scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_a_site_content_file_pointer_is_scanned(tmp_path):
+    """site/content/ is a SCOPED tree (#3410): the published docs' prose
+    is judged the same way."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("site/content/en/docs/operate/page.md",),
+        top_level=("scripts", "configs"),
+    )
+    page = root / "site/content/en/docs/operate/page.md"
+    page.write_text(
+        "verify against configs/otel/absent-config.yaml\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "configs/otel/absent-config.yaml" in proc.stderr
+
+
+def test_a_site_deployed_host_secret_is_an_external_reference(tmp_path):
+    """The deployed host's TLS material (the tracked secrets/ tree carries
+    no keys or certs) is declared in EXTERNAL_REFERENCES: named exactly,
+    never judged as a repo pointer."""
     root = _tree(
         tmp_path,
         "",
         extra_files=(
-            "docs/notes.md",
+            "site/content/en/docs/deploy/setup.md",
+            "scripts/ci/values-schema-bools-check.py",
+        ),
+        top_level=("scripts", "secrets"),
+    )
+    page = root / "site/content/en/docs/deploy/setup.md"
+    page.write_text(
+        "put a real cert in secrets/ssl/server.crt\n",
+        encoding="utf-8",
+    )
+    assert "secrets/ssl/server.crt" in _pointers(root)
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_an_out_of_scope_tree_is_not_scanned(tmp_path):
+    """A tree outside the scope lists is not read: scanning it would fail
+    this tree's run over a pointer it decided not to judge."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "misc/notes.md",
             "scripts/ci/values-schema-bools-check.py",
         ),
     )
-    note = root / "docs/notes.md"
+    note = root / "misc/notes.md"
     note.write_text(
         "# the gate lives at scripts/ci/absent-gate.py\n",
         encoding="utf-8",
@@ -811,6 +870,147 @@ def test_an_out_of_scope_tree_is_not_scanned(tmp_path):
     proc = _run(root)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
+def test_an_exempted_record_tree_is_not_scanned(tmp_path):
+    """A DATED RECORD inside a scoped tree is exempt (#3410): an ADR's
+    pointer was true when written, and repairing it would falsify the
+    record. docs/adr/ is one of the EXEMPTED_PATHS."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "docs/adr/0001-a-decision.md",
+            "scripts/ci/values-schema-bools-check.py",
+        ),
+    )
+    adr = root / "docs/adr/0001-a-decision.md"
+    adr.write_text(
+        "as recorded in scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
+def test_an_exempted_record_file_is_not_scanned():
+    """A single-file exemption (a self-declared historical record) drops
+    exactly that file from the walk."""
+    module = _load_module()
+    scoped = module._scoped_relatives(
+        {
+            "docs/charts/helm-charts-design.md",
+            "docs/charts/migration-status.md",
+            "docs/security/cve-triage-2026q3.md",
+            "docs/security/producer-threat-model.md",
+        }
+    )
+    assert "docs/charts/helm-charts-design.md" not in scoped
+    assert "docs/security/cve-triage-2026q3.md" not in scoped
+    assert "docs/charts/migration-status.md" in scoped
+    assert "docs/security/producer-threat-model.md" in scoped
+
+
+def test_a_name_scoped_pair_file_is_scanned(tmp_path):
+    """A CLAUDE.md under a SCOPED_NAME_TREES tree is read by name
+    (#3410): a component pair naming a dangling repo path fails."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("components/agent-service/CLAUDE.md",),
+        top_level=("components", "tests"),
+    )
+    claude = root / "components/agent-service/CLAUDE.md"
+    claude.write_text(
+        "the architecture test is tests/absent_test.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "tests/absent_test.py" in proc.stderr
+
+
+def test_a_non_pair_file_in_a_name_tree_is_not_scanned(tmp_path):
+    """Only the pair names join under SCOPED_NAME_TREES: any other
+    markdown file in the tree stays out (its tree may not be scoped at
+    all)."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "components/agent-service/NOTES.md",
+            "scripts/ci/values-schema-bools-check.py",
+        ),
+        top_level=("components",),
+    )
+    note = root / "components/agent-service/NOTES.md"
+    note.write_text(
+        "scratch: scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
+def test_a_vendored_tree_under_mobile_is_exempt(tmp_path):
+    """The vendored/generated trees under mobile/ are EXEMPTED_PATHS: an
+    upstream README names its own project's paths, not this repo's."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "mobile/genie_ai_mobile/flutter_appauth/README.md",
+            "scripts/ci/values-schema-bools-check.py",
+        ),
+        top_level=("mobile",),
+    )
+    readme = root / "mobile/genie_ai_mobile/flutter_appauth/README.md"
+    readme.write_text(
+        "see scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
+def test_an_ellipsis_path_is_not_a_pointer(tmp_path):
+    """A token carrying an explicit `...` segment is a prose ABBREVIATION
+    ("mobile/.../Insecure.java" - the writer left segments out on
+    purpose), not a full-path claim: not a pointer (#3410)."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "docs/security/triage.md",
+            "scripts/ci/values-schema-bools-check.py",
+        ),
+        top_level=("mobile",),
+    )
+    note = root / "docs/security/triage.md"
+    note.write_text(
+        "the class sits in mobile/.../InsecureConnectionBuilder.java\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _pointers(root) == set()
+
+
+def test_the_census_sidecar_is_the_scripts_own_pin():
+    """The census set is read from the sidecar file next to the script:
+    the twin reads the module's set, never a second copy."""
+    module = _load_module()
+    sidecar = SCRIPT.with_name("chart-comment-path-census.txt")
+    lines = [
+        line.strip()
+        for line in sidecar.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert module.EXPECTED_POINTERS == frozenset(lines)
+    assert len(lines) > 0
 
 
 def test_a_prose_file_chart_internal_token_resolves(tmp_path):

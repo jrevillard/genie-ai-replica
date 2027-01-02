@@ -8,7 +8,7 @@ The checklist is reusable: a later story that introduces a dependency runs the
 same four gates and records its evidence in the same shape.
 
 **This is a HUMAN procedure** (issue #2182). The offline gate that used to
-enforce it — `scripts/dependencies/verify-dependency-licenses.py` and its CI
+enforce it — the `verify-dependency-licenses.py` gate and its CI
 lane — was retired: the licence questions the gate answered are answered by
 GitLab License Compliance, which reads the licences the dependency scan
 reports and acts on them through the DPG deny-list rule. What the gate could

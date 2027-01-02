@@ -13,7 +13,7 @@ CHAT side (chatqna's system prompt + abstention instructions are the
 serving-path mitigation; that surface is not the producer pipeline).
 
 Companion deliverables on the same MR: the bounded sanitizer
-(`components/okf-server/services/injection-sanitizer.js`, deliverable (b))
+(`components/okf-server/src/domain/llm-curation/injection-sanitizer.js`, deliverable (b))
 and the injection eval rows (`data/okf/injection-eval/fixtures.json` +
 `tests/rag-benchmarks/eval/gold_dataset.injection.json`, deliverable (c)).
 

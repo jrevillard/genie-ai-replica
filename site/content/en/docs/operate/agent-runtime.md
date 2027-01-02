@@ -145,7 +145,7 @@ tunes the legacy path tunes the agent path identically — one tuning
 moves both. The same-default claim is the chatqna query-path reading:
 for `RETRIEVER_ARANGO_SEARCH_START` the retriever microservice's own
 code default differed (`node`, in the retired
-genie-ai-overlay/retriever/config.py, deleted with the legacy family —
+retriever/config.py, deleted with the legacy family —
 #3143), while the agent freezes the chatqna value the record measured
 (`chunk`) and refuses the rest. The audit behind this section is
 issue #2360; the recorded contract the surface implements is the v02

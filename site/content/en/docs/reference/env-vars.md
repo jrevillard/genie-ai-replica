@@ -33,8 +33,8 @@ pins:
 
 This page is the **single source of truth** for GENIE.AI environment
 variables. It supersedes the three divergent tables that previously lived in
-`deploy/install-guide.md`, `deploy/docker-compose-setup.md`, and
-`deploy/docker-swarm-setup.md` (22 drift errors in Wave 1).
+`install-guide.md`, `docker-compose-setup.md`, and
+`docker-swarm-setup.md` (22 drift errors in Wave 1).
 
 The defaults are pulled from the root `env` file and
 `docker-compose.yaml`. When a default disagrees with this table, **fix the

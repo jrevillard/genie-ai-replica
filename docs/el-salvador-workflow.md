@@ -338,7 +338,7 @@ SHA-pinned tag:
 The SHA-pinned tag is immutable; it will not move if you push new
 commits.
 
-The Ansible template (`templates/env.j2`) renders per-service
+The Ansible template (`deploy/ansible/templates/env.j2`) renders per-service
 `GENIE_AI_<NAME>_IMAGE_TAG` vars, so docker-compose pulls the overridden
 tag for that image only.
 

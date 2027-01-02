@@ -21,9 +21,9 @@ const DEFAULT_RE = /\|\s*default\('([^']*)'(?:\s*,\s*true\s*)?\)/;
 const GUARD_RE = /\bis defined\b.*\belse\s+'([^']*)'/;
 // A default expression that is itself Jinja (inline conditionals, macro calls
 // like `{{ flag01(...) }}`, etc.) — parity checks skip these; presence is
-// still enforced. Anchored to `{{ <ident>(` so built-in filters like
-// `| default('x', true)` stay literal defaults.
-const JINJA_EXPR_RE = /[~?]|gpu_node_host|is defined|is not|\{\{\s*[a-z_][a-z0-9_]*\(/;
+// still enforced. Anchored to `^{{ <ident>(` so filter calls like
+// `{{ foo | default(helper('0')) }}` stay literal defaults.
+const JINJA_EXPR_RE = /[~?]|gpu_node_host|is defined|is not|^\{\{\s*[a-z_][a-z0-9_]*\(/;
 
 /**
  * @param {string} j2Text raw env.j2 content

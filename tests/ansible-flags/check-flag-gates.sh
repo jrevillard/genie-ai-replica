@@ -147,7 +147,7 @@ ANSIBLE_DIR = os.path.dirname(deploy)
 STOP = {"and", "or", "not", "in", "if", "else", "is", "defined", "default", "string",
         "trim", "length", "bool", "int", "match", "item", "key", "value", "pattern",
         "accepted", "hostvars", "inventory_hostname", "search", "regex_search", "none",
-        "true", "false", "vars", "results", "stat", "exists", "count", "flag01"}
+        "true", "false", "vars", "results", "stat", "exists", "count", "flag01", "lookup"}
 
 # Variables a gate may compare against 0/1 without being a deployment flag.
 NOT_A_FLAG = set()
@@ -204,18 +204,33 @@ def operand_of(expr, op_end):
 # Extracting <arg> directly keeps every macro-backed row in section 2's
 # cross-spelling probe and in the switch/word-acceptor censuses (#3411).
 FLAG01_CALL_RE = re.compile(r"\bflag01\(")
-FLAG01_FOLLOW_OP_RE = re.compile(
-    r"^\s*(?:==|!=|<=|>=|<|>|\bis\b|\bin\b|\||\band\b|\bor\b)"
+_FILTER_STEP_RE = r"(?:\|\s*[a-z_][a-z0-9_]*(?:\([^()]*\))?)"
+_CMP_OR_TEST_RE = r"(?:==|!=|<=|>=|<|>|\bis\b|\bin\b)"
+# A filter chain followed by a comparison/test, OR a filter chain containing
+# a value-converting filter (`| int`, `| bool`, `| float`). Boolean combinators
+# (`and`/`or`) and string-preserving filters (`| trim`, `| string`) are NOT
+# live on their own: `'0'` is truthy in Jinja.
+FLAG01_FOLLOW_CHAIN_CMP_RE = re.compile(
+    r"^\s*(?:" + _FILTER_STEP_RE + r"\s*)*" + _CMP_OR_TEST_RE
 )
+FLAG01_FOLLOW_FILTER_CHAIN_RE = re.compile(
+    r"^\s*(?:" + _FILTER_STEP_RE + r"\s*)+"
+)
+VALUE_CAST_FILTER_RE = re.compile(r"\|\s*(?:int|bool|float)\b")
 FLAG01_DEAD_INT_CMP_RE = re.compile(
     r"^\s*(?:==|!=)\s*(['\"]?)\s*([01])\s*\1(?![0-9])"
 )
+FLAG01_TAIL_INT_RE = re.compile(
+    r"^\s*(['\"]?)\s*([01])\s*\1(?![0-9])"
+)
 
 
-def _match_close_paren(text, open_idx):
-    """Index of the ')' matching text[open_idx] == '(', respecting quotes."""
+def _scan_parens(text, open_idx):
+    """Return (close_idx, first_comma_idx) for text[open_idx] == '(',
+    respecting quotes and nested parentheses. Either index is -1 if absent."""
     depth = 0
     quote = None
+    first_comma = -1
     i = open_idx
     while i < len(text):
         ch = text[i]
@@ -232,9 +247,11 @@ def _match_close_paren(text, open_idx):
         elif ch == ")":
             depth -= 1
             if depth == 0:
-                return i
+                return i, first_comma
+        elif ch == "," and depth == 1 and first_comma == -1:
+            first_comma = i
         i += 1
-    return -1
+    return -1, first_comma
 
 
 def flag_subjects(expr, boolean_ctx=False):
@@ -243,41 +260,73 @@ def flag_subjects(expr, boolean_ctx=False):
     on flag01(...), which always returns the non-empty string '0' or '1')."""
     out = []
     dead = []
+    handled_spans = []
     for m in FLAG01_CALL_RE.finditer(expr):
         open_idx = m.end() - 1
-        close_idx = _match_close_paren(expr, open_idx)
+        close_idx, comma_idx = _scan_parens(expr, open_idx)
         if close_idx == -1:
             continue
-        inner = expr[open_idx + 1:close_idx]
-        arg = inner.split(",", 1)[0].strip()
+        arg_end = comma_idx if comma_idx != -1 else close_idx
+        arg = expr[open_idx + 1:arg_end].strip()
         subject = subject_of(arg)
         if subject is None or subject in STOP or subject in NOT_A_FLAG:
             continue
         out.append(subject)
         after = expr[close_idx + 1:]
         before = expr[:m.start()]
-        # Dead unquoted integer comparison: flag01(x) == 1 / flag01(x) != 0.
-        # A quoted '1'/'0' is live; an unquoted 1/0 never equals string '0'/'1'.
+        # 1. Direct unquoted integer comparison: flag01(x) == 1 / != 0 -> DEAD;
+        #    quoted '1'/'0' -> LIVE.
         m_int = FLAG01_DEAD_INT_CMP_RE.match(after)
         if m_int:
+            handled_spans.append((open_idx, close_idx + 1 + m_int.end()))
             if m_int.group(1) == "":
                 dead.append(subject)
             continue
-        # Explicit comparison, membership test, filter, or boolean combinator
-        # after flag01(...) is live (e.g. == '1', is match(...), | int, or ...).
-        # Continuing here ensures a filter like `flag01(x) | int else ...` is
-        # never misclassified as bare truthiness.
-        if FLAG01_FOLLOW_OP_RE.match(after):
+        # 2. Filter chain + comparison/test: live when quoted/bool/test, or
+        #    when a value-converting filter (`| int`/`| bool`/`| float`) ran;
+        #    dead when an unquoted integer literal follows string-preserving
+        #    filters (`flag01(x) | trim == 1`).
+        m_chain = FLAG01_FOLLOW_CHAIN_CMP_RE.match(after)
+        if m_chain:
+            handled_spans.append((open_idx, close_idx + 1 + m_chain.end()))
+            tail_cmp = after[m_chain.end():]
+            m_tail_int = FLAG01_TAIL_INT_RE.match(tail_cmp)
+            if m_tail_int:
+                handled_spans[-1] = (open_idx, close_idx + 1 + m_chain.end() + m_tail_int.end())
+                if m_tail_int.group(1) == "" and not VALUE_CAST_FILTER_RE.search(m_chain.group(0)):
+                    dead.append(subject)
             continue
-        # Nothing follows flag01(...) (except closing parens or ternary `else`):
-        # - In boolean context ({% if %}, when, assert): bare truthiness bug
-        #   (flag01 returns '0' when OFF, and bool('0') is True in Jinja).
-        # - In ternary emit ({{ 'yes' if flag01(x) else 'no' }}): same bug.
-        if boolean_ctx and re.match(r"^\s*(?:\)|$)", after):
+        # 3. Filter chain containing a value-converting filter (`| int`, `| bool`,
+        #    `| float`): result is no longer the raw string '0'/'1', so boolean
+        #    or integer use is live (any chained comparison is also consumed in
+        #    handled_spans so OP_RE does not re-judge it).
+        m_filters = FLAG01_FOLLOW_FILTER_CHAIN_RE.match(after)
+        if m_filters and VALUE_CAST_FILTER_RE.search(m_filters.group(0)):
+            span_end = close_idx + 1 + m_filters.end()
+            tail_after_cast = after[m_filters.end():]
+            m_cast_cmp = re.match(r"^\s*" + _CMP_OR_TEST_RE, tail_after_cast)
+            if m_cast_cmp:
+                span_end += m_cast_cmp.end()
+                m_cast_int = FLAG01_TAIL_INT_RE.match(tail_after_cast[m_cast_cmp.end():])
+                if m_cast_int:
+                    span_end += m_cast_int.end()
+            handled_spans.append((open_idx, span_end))
+            continue
+        # 4. Otherwise flag01(...)'s string return value ('0' or '1', both
+        #    truthy in Jinja!) is used directly as a boolean:
+        #    - In boolean context ({% if %}, when, assert): always DEAD (covers
+        #      bare flag01(x), (flag01(x)), flag01(x) or/and ..., flag01(x) | trim).
+        #    - In an emit (boolean_ctx=False): DEAD whenever inside the
+        #      condition part of a ternary `if ...` (even with leading `not`,
+        #      parens, or boolean combinators), live when emitted as a value
+        #      (KEY={{ flag01(x) }} or `'a' if other else flag01(x)`).
+        if boolean_ctx:
             dead.append(subject)
-        elif re.search(r"\bif\s+$", before) and re.match(r"^\s*(?:else\b|$)", after):
+        elif re.search(r"\bif\b(?:(?!\belse\b).)*$", before, re.S):
             dead.append(subject)
     for m in OP_RE.finditer(expr):
+        if any(lo <= m.start() < hi for lo, hi in handled_spans):
+            continue
         left = expr[:m.start()]
         operand = operand_of(expr, m.end())
         if not VALUE_RE.search(operand[:32]):

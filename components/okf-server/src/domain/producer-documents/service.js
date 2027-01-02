@@ -16,6 +16,12 @@
 // identity with the composed service's re-export).
 
 const { assertPort } = require('../port-check');
+const {
+  duplicateContentRefusal,
+  refuseUnverifiableSource,
+  guardSourceRecordWrite,
+  readRestrictionSnapshot
+} = require('../conversion-refusals');
 
 const { PORT_MEMBERS } = require('../../ports/producer-documents-store');
 
@@ -118,9 +124,9 @@ function resolveCrossFileLinks(drafts) {
  *   docRepo is the MR 4a client hexagon (fetchDocMeta + docRepoFileFields);
  *   sourceHttp is the producer-source adapter (patchFileMeta/downloadBuffer/
  *   mirrorIngestionLog); crawlConversion is the composed crawl-conversion
- *   service (THE shared registry, slot and failed-record vocabulary —
- *   identity, not a copy); claims is the domain content-claim registry
- *   (issue #1744).
+ *   service (THE shared registry, slot, failed-record vocabulary and
+ *   refused-start close — identity, not a copy); claims is the domain
+ *   content-claim registry (issue #1744).
  */
 function createProducerDocumentsService(deps) {
   const {
@@ -221,52 +227,34 @@ function createProducerDocumentsService(deps) {
       }
       metas.push(meta);
     }
-    try {
-      const now = new Date().toISOString();
-      const docs = metas.map((m) => ({
-        kind: 'document',
-        file_id: m.file_id,
-        file_name: m.file_name,
-        file_type: m.file_type,
-        size_bytes: m.size_bytes,
-        uploaded_date: m.uploaded_date,
-        file_hash: m.file_hash || null, // content key for the DUPLICATE_CONTENT gate
-        import_state: 'imported',
-        retracted_at: null,
-        // WHICH import brought this file (issue #1814): the SOURCES-BUSY
-        // gate's refusal names the import a blocking file came from. The
-        // upsert REPLACES the entries this import carries, so a re-imported
-        // file's marker refreshes with the import that replaced it.
-        imported_at: now
-      }));
-      const written = await store.upsertSourceDocuments(repoId, fileIds, docs, now);
-      if (!written) {
-        // The write updates the repository document when it exists. False
-        // means the document is gone (the repository was deleted mid-import):
-        // nothing was recorded, and the doc-repo stamps would then point at a
-        // repository that does not exist.
-        logger.error('source_documents record was not written — the repository document is gone', {
-          repo_id: repoId
-        });
-        throw Object.assign(new Error('the repository no longer exists — the import was not completed'), {
-          code: 'SOURCE_REPO_VANISHED',
-          status: 404
-        });
+    // The FATAL wrapper is the shared one (#3399) — the doctrine comment
+    // above travels with it (conversion-refusals.guardSourceRecordWrite);
+    // the record building rides inside, exactly as the legacy try wrapped it.
+    await guardSourceRecordWrite({
+      repoId,
+      logger,
+      refusedWhile: 'the import was not completed',
+      write: async () => {
+        const now = new Date().toISOString();
+        const docs = metas.map((m) => ({
+          kind: 'document',
+          file_id: m.file_id,
+          file_name: m.file_name,
+          file_type: m.file_type,
+          size_bytes: m.size_bytes,
+          uploaded_date: m.uploaded_date,
+          file_hash: m.file_hash || null, // content key for the DUPLICATE_CONTENT gate
+          import_state: 'imported',
+          retracted_at: null,
+          // WHICH import brought this file (issue #1814): the SOURCES-BUSY
+          // gate's refusal names the import a blocking file came from. The
+          // upsert REPLACES the entries this import carries, so a re-imported
+          // file's marker refreshes with the import that replaced it.
+          imported_at: now
+        }));
+        return store.upsertSourceDocuments(repoId, fileIds, docs, now);
       }
-    } catch (err) {
-      // The vanished-repository error carries its own message — it is not a
-      // write failure, and the client must be able to tell them apart.
-      if (err && (err.code === 'SOURCE_STAMP_FAILED' || err.code === 'SOURCE_REPO_VANISHED')) throw err;
-      // The internal reason stays in the log — the client gets a fixed sentence.
-      logger.error('source_documents record could not be written — the import was not completed', {
-        repo_id: repoId,
-        error: err.message
-      });
-      throw Object.assign(
-        new Error("the repository's source documents could not be recorded — the import was not completed"),
-        { code: 'SOURCE_STAMP_FAILED', status: 500 }
-      );
-    }
+    });
     return metas;
   }
 
@@ -288,17 +276,12 @@ function createProducerDocumentsService(deps) {
     // D4 (W4 story 2, 2026-11-04): stamp the repo's 6-1c restriction beside the
     // repo id so doc-repo's serve paths can refuse locally (no okf-server
     // round-trip at download time). Read at stamp moment from the repo doc —
-    // the Access-panel toggle re-propagates on every later flip.
-    let restricted = false;
-    try {
-      const repoDoc = await store.fetchRepoDoc(repoId);
-      restricted = Boolean(repoDoc && repoDoc.acl && repoDoc.acl.restricted);
-    } catch (err) {
-      logger.warn('okf_restricted stamp: repo doc unreadable — stamping unrestricted (non-fatal)', {
-        repo_id: repoId,
-        error: err.message
-      });
-    }
+    // the Access-panel toggle re-propagates on every later flip. The read is
+    // the shared restriction-snapshot helper (#3399): its ERROR naming the
+    // repair is the ONE level both writers log (the documents copy used to
+    // warn here — the drift #3399 removes; a restricted repo stamped false is
+    // security-relevant, W-A364 review F4).
+    const restricted = await readRestrictionSnapshot({ fetchRepoDoc: store.fetchRepoDoc, repoId, logger });
     let stampFailures = 0;
     for (const meta of metas) {
       try {
@@ -996,19 +979,9 @@ function createProducerDocumentsService(deps) {
           metaByKey[file_id] = meta;
         } catch (err) {
           // The internal reason stays in the log — the client gets a fixed
-          // sentence naming the document, not the upstream error text.
-          logger.warn('Source document could not be verified in the document repository', {
-            repo_id,
-            file_id,
-            error: err.message
-          });
-          throw Object.assign(
-            new Error(`source document ${file_id} could not be verified in the document repository`),
-            {
-              code: 'SOURCE_UNVERIFIABLE',
-              status: 502
-            }
-          );
+          // sentence naming the document, not the upstream error text (the
+          // shared refusal builder, #3399).
+          refuseUnverifiableSource({ repoId: repo_id, fileId: file_id, noun: 'Source document', logger, cause: err });
         }
         const stamped = meta && meta.okf_repo_id;
         if (stamped && stamped !== repo_id) {
@@ -1041,67 +1014,33 @@ function createProducerDocumentsService(deps) {
       if (candidateHashes.length > 0) {
         const dup = await store.fetchDuplicateContentRow(repo_id, candidateHashes);
         if (dup) {
-          const names = dup.dupFiles.map((d) => d.file_name || d.file_id).join(', ');
-          throw Object.assign(
-            new Error(
-              `the same content is already imported into OKF repository "${dup.name}" (files: ${names}) — delete that repository before importing these documents`
-            ),
-            { code: 'DUPLICATE_CONTENT', status: 409 }
-          );
+          throw duplicateContentRefusal(dup);
         }
       }
       await stampSources(repo_id, file_ids, metaByKey);
     } catch (err) {
-      // A refused start restores a prior TERMINAL conversion record — a healthy
-      // 'done' with its summary, or an earlier 'failed' with its error — rather
-      // than overwriting it with this refusal. The web client renders a failed
-      // record as "import failed — delete the repository", which would be a lie
-      // about a healthy repository. The conversion is restored while updated_at
-      // changes; the reason for this refusal travels with the response. With no
-      // prior terminal record, the record is closed as failed: the
-      // interrupted-conversion sweep is one-shot per
-      // process and has already run, so nothing else would ever close a queued
-      // record with no worker. It is written BEFORE the reservation is
-      // released — a write landing after a concurrent start's own record
-      // would clobber it.
-      //
-      // COMPARE-AND-SET: the record is written only while it is still THIS
-      // run's ('queued', with this run's started_at). The zip-ingest path does
-      // NOT take the conversion reservation and MERGEs into the same
-      // attribute — a blind write here would destroy that writer's progress
-      // record, which is the very clobber this restore exists to avoid.
-      const restore = previous && crawlConversion.isTerminal(previous);
-      const close = restore
-        ? previous
-        : crawlConversion.failedConversionRecord(err, {
-            files_done: 0,
-            files_total: file_ids.length,
-            per_file: [],
-            started_at: queued.started_at
-          });
-      // The SHARED durable close (crawl-conversion owns the slot and the ONE
-      // primitive): written only while the record is still THIS run's, one
-      // retry spent, and a write that fails twice ARMS the strand - the arm is
-      // persisted, so ANY replica's next sweep closes it (#2524, #2525).
-      const closed = await crawlConversion.closeConversionDurably(repo_id, queued.started_at, close, {
-        replace: restore
-      });
-      if (!closed.written) {
-        if (closed.armed) {
-          // The write failed twice and the strand is armed: an operator reading
-          // "not this run's" would debug a concurrency story instead of the
-          // outage that happened.
-          logger.warn('Failed-start record could not be written — the strand is armed for a sweep to close', {
-            repo_id
-          });
-        } else {
-          logger.warn("Conversion record is not this run's — left untouched", { repo_id });
+      // THE REFUSED-START CLOSE — the shared orchestration (#3399), owned by
+      // the crawl-conversion service (it owns isTerminal /
+      // failedConversionRecord / closeConversionDurably): a prior TERMINAL
+      // record is restored, a queued record is closed failed, the write is
+      // COMPARE-AND-SET, and the content claims + the reservation release
+      // only after the record is settled — the repo is free again.
+      await crawlConversion.refuseConversionStart({
+        repoId: repo_id,
+        previous,
+        err,
+        startedAt: queued.started_at,
+        extra: {
+          files_done: 0,
+          files_total: file_ids.length,
+          per_file: [],
+          started_at: queued.started_at
+        },
+        release: () => {
+          claims.releaseContent(repo_id, claimed);
+          crawlConversion.releaseConversion(repo_id, reservation);
         }
-      }
-      // The reservation must not outlive a failed start — the repo is free again.
-      claims.releaseContent(repo_id, claimed);
-      crawlConversion.releaseConversion(repo_id, reservation);
-      throw err;
+      });
     }
     // The sources are stamped: from here on the DUPLICATE_CONTENT gate reads
     // this repository's own content, so the claim has done its job.

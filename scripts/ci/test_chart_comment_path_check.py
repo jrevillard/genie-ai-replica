@@ -773,7 +773,8 @@ def test_a_fenced_block_in_chart_markdown_is_still_scanned(tmp_path):
 
 
 def test_a_root_scoped_file_is_scanned(tmp_path):
-    """The root CLAUDE.md and README.md are SCOPED_FILES: read by name."""
+    """The root CLAUDE.md and README.md join through the empty name-tree
+    (the repo root itself): read by name."""
     root = _tree(
         tmp_path,
         "",
@@ -872,6 +873,25 @@ def test_an_out_of_scope_tree_is_not_scanned(tmp_path):
     assert "scripts/ci/absent-gate.py" not in _pointers(root)
 
 
+def test_a_pair_named_file_in_an_unlisted_tree_is_not_scanned(tmp_path):
+    """The empty root row must not LEAK: a pair-named file under a tree no
+    SCOPED_NAME_TREES row covers stays out. A root row that matched by
+    bare prefix ("" as a prefix of every path) would scan it."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("misc/README.md",),
+    )
+    readme = root / "misc/README.md"
+    readme.write_text(
+        "scratch: scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
 def test_an_exempted_record_tree_is_not_scanned(tmp_path):
     """A DATED RECORD inside a scoped tree is exempt (#3410): an ADR's
     pointer was true when written, and repairing it would falsify the
@@ -945,6 +965,68 @@ def test_a_non_pair_file_in_a_name_tree_is_not_scanned(tmp_path):
         top_level=("components",),
     )
     note = root / "components/agent-service/NOTES.md"
+    note.write_text(
+        "scratch: scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
+def test_a_straggler_tree_pair_file_is_scanned(tmp_path):
+    """A pair spelling under a straggler tree (#3417) is read by name: the
+    exact-path rows admitted only the measured files, so a new AGENTS.md
+    beside deploy/ansible/README.md went unscanned. The pair convention
+    holds from birth now."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("deploy/ansible/AGENTS.md",),
+        top_level=("scripts",),
+    )
+    agents = root / "deploy/ansible/AGENTS.md"
+    agents.write_text(
+        "the charts cycle: scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_a_deeper_pair_file_under_a_straggler_tree_is_scanned(tmp_path):
+    """The name tree matches at ANY depth: the exact-path list carried
+    api-gateway-solution/nginx/conf/README.md as its own row because a
+    deeper spelling had no mechanism - a CLAUDE.md beside it was the blind
+    spot (#3417)."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("api-gateway-solution/nginx/conf/CLAUDE.md",),
+        top_level=("scripts",),
+    )
+    claude = root / "api-gateway-solution/nginx/conf/CLAUDE.md"
+    claude.write_text(
+        "the conf sample: scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_a_straggler_tree_stays_name_scoped(tmp_path):
+    """The straggler trees join as NAME trees, not as SCOPED_TREES: a
+    non-pair file under one stays out, or every file under
+    deploy/ansible would flood the census."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("deploy/ansible/NOTES.md",),
+        top_level=("scripts",),
+    )
+    note = root / "deploy/ansible/NOTES.md"
     note.write_text(
         "scratch: scripts/ci/absent-gate.py\n",
         encoding="utf-8",

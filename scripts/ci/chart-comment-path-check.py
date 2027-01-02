@@ -12,9 +12,9 @@ The path FORM is greppable, so it can be gated: extract the path-shaped
 tokens out of the chart's comment lines and resolve each one against the
 repo.
 
-WHAT IS SCANNED: the trees in SCOPED_TREES plus the files in SCOPED_FILES,
-every file among them that can carry a comment naming a repo path, in the
-comment form each kind uses:
+WHAT IS SCANNED: the trees in SCOPED_TREES plus the pair-named files of
+SCOPED_NAME_TREES, every file among them that can carry a comment naming
+a repo path, in the comment form each kind uses:
 
   - YAML/TPL - the ``#`` comment lines (quote-aware: a ``#`` inside a
     quoted scalar is content, not a comment) and the Helm template
@@ -30,14 +30,14 @@ comment form each kind uses:
 
 The scope is a LIST (#3370, widened to the repo's prose by #3410):
 charts/ is the original tree; .claude/rules/ is the agent-facing rules
-prose; docs/ and site/content/ are the two full prose trees; the
-agent-facing pairs (CLAUDE.md / AGENTS.md / README.md) of components/,
-mobile/ and genie-ai-overlay/ join by FILE NAME (SCOPED_FILENAMES under
-SCOPED_NAME_TREES), so a new component's pair is scanned from birth; and
-the remaining named files (the root CLAUDE.md / README.md / AGENTS.md,
-api-gateway-solution's two READMEs, deploy/ansible/README.md and
-scripts/okf-testing-lab/README.md - the measured stragglers of the same
-class) are SCOPED_FILES.
+prose; docs/ and site/content/ are the two full prose trees. The rest
+joins by FILE NAME (SCOPED_FILENAMES under SCOPED_NAME_TREES, folded
+into one mechanism by #3417): the agent-facing pairs (CLAUDE.md /
+AGENTS.md / README.md) - the root trio (the empty name-tree is the repo
+root itself), components/, mobile/ and genie-ai-overlay/, and the
+straggler trees of the same class (api-gateway-solution, deploy/ansible,
+scripts/okf-testing-lab) - so a new pair spelling is scanned from birth,
+at any depth.
 
 Deliberately OUT, each a decision recorded here, never an oversight:
 
@@ -153,24 +153,24 @@ SCOPED_TREES = ("charts", ".claude/rules", "docs", "site/content")
 # The agent-facing pairs (#3410): a file NAMED in SCOPED_FILENAMES under
 # one of these trees is read. The CLAUDE.md / AGENTS.md spellings
 # duplicate each other's references by convention (the pair is the same
-# document twice), so both join together, and a new component's pair is
-# scanned from birth. Vendored/generated trees under these trees stay out
-# through EXEMPTED_PATHS below.
-SCOPED_NAME_TREES = ("components", "mobile", "genie-ai-overlay")
-SCOPED_FILENAMES = ("CLAUDE.md", "AGENTS.md", "README.md")
-
-# The named files outside the trees above: the root trio (CLAUDE.md /
-# README.md were #3370's originals, AGENTS.md is the pair's third
-# spelling) plus the measured stragglers of the same class (#3410).
-SCOPED_FILES = (
-    "CLAUDE.md",
-    "README.md",
-    "AGENTS.md",
-    "api-gateway-solution/README.md",
-    "api-gateway-solution/nginx/conf/README.md",
-    "deploy/ansible/README.md",
-    "scripts/okf-testing-lab/README.md",
+# document twice), so both join together, and a new pair file is scanned
+# from birth, at any depth. The empty tree "" is the repo ROOT itself -
+# the root trio (CLAUDE.md / README.md were #3370's originals, AGENTS.md
+# is the pair's third spelling). The stragglers of the #3410 widening
+# join here too (#3417): the exact-path SCOPED_FILES list half-applied
+# the pair convention (only the measured READMEs were read; a new
+# CLAUDE.md / AGENTS.md beside one went unscanned). Vendored/generated
+# trees under these trees stay out through EXEMPTED_PATHS below.
+SCOPED_NAME_TREES = (
+    "",
+    "components",
+    "mobile",
+    "genie-ai-overlay",
+    "api-gateway-solution",
+    "deploy/ansible",
+    "scripts/okf-testing-lab",
 )
+SCOPED_FILENAMES = ("CLAUDE.md", "AGENTS.md", "README.md")
 
 # Paths exempted INSIDE the scope above (#3410), exact file or tree
 # prefix - each a decision recorded here:
@@ -756,24 +756,26 @@ def _reader_for(relative):
 
 
 def _under_any(path, trees):
-    """Whether `path` sits under any of the tree prefixes."""
-    return any(path.startswith(tree + "/") for tree in trees)
+    """Whether `path` sits under any of the tree prefixes. The empty tree
+    is the repo ROOT itself - the files directly at the root (#3417)."""
+    return any(
+        path.startswith(tree + "/") if tree else "/" not in path
+        for tree in trees
+    )
 
 
 def _scoped_relatives(tracked):
     """The tracked files the gate reads: the SCOPED trees (full prose
-    trees), the SCOPED_FILES by exact path, and the agent-facing pairs by
-    file name under SCOPED_NAME_TREES - minus the EXEMPTED_PATHS records
-    (#3410). Cheapest test first: the comment-form suffix narrows the
-    universe before any prefix scan, and the exemption scan runs only on
-    the scoped candidates it could ever hit."""
+    trees), and the pair-named files under SCOPED_NAME_TREES - minus the
+    EXEMPTED_PATHS records (#3410). Cheapest test first: the comment-form
+    suffix narrows the universe before any prefix scan, and the exemption
+    scan runs only on the scoped candidates it could ever hit."""
     return sorted(
         path
         for path in tracked
         if os.path.splitext(path)[1] in COMMENT_READERS
         and (
-            path in SCOPED_FILES
-            or _under_any(path, SCOPED_TREES)
+            _under_any(path, SCOPED_TREES)
             or (
                 _under_any(path, SCOPED_NAME_TREES)
                 and path.rpartition("/")[2] in SCOPED_FILENAMES

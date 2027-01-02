@@ -19,29 +19,20 @@ const fs = require('fs');
 const path = require('path');
 
 const { validateConfig, validateQuickHelpButtons } = require('../config-loader');
+const {
+  CONFIG_SOURCES,
+  SHIPPED_CONFIG_PATTERN,
+  shippedConfigFiles,
+  webConfigSource
+} = require('./helpers/configSources');
 
-const SOURCES = [
-  {
-    label: 'web (public/config)',
-    dir: path.join(__dirname, '..', '..', 'public', 'config'),
-    pattern: /^genie-ai-config.*\.json$/
-  },
-  {
-    label: 'mobile (assets/config)',
-    dir: path.join(__dirname, '..', '..', '..', '..', 'mobile', 'genie_ai_mobile', 'assets', 'config'),
-    pattern: /^genie-ai-config.*\.json$/
-  }
-];
+const SOURCES = CONFIG_SOURCES;
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 // The shipped variant names of one platform source, in stable order —
 // the listing rule written once (glob, sort), read by every test below.
-const shippedFiles = (source) =>
-  fs
-    .readdirSync(source.dir)
-    .filter((name) => source.pattern.test(name))
-    .sort();
+const shippedFiles = (source) => shippedConfigFiles(source.dir);
 
 // The quickHelp buttons of one served document — the walk both placement
 // tests share.
@@ -55,7 +46,7 @@ const buttonsItemsOf = (cfg) =>
 // The WEB source, by LABEL: a source inserted at 0 or a reorder must
 // not silently walk the wrong platform's files. Truthiness asserted at
 // the call site.
-const webSource = () => SOURCES.find((s) => s.label.startsWith('web'));
+const webSource = () => webConfigSource();
 
 const assertFileHonoursContract = (dir, name) => {
   try {
@@ -74,7 +65,7 @@ describe('Quick Help button contract across every shipped configuration', () => 
     // makes the whole test vacuous, and a vacuous pass reads as OK.
     for (const source of SOURCES) {
       const files = fs.existsSync(source.dir)
-        ? fs.readdirSync(source.dir).filter((name) => source.pattern.test(name))
+        ? fs.readdirSync(source.dir).filter((name) => SHIPPED_CONFIG_PATTERN.test(name))
         : [];
       expect(files.length).toBeGreaterThanOrEqual(1);
     }
@@ -185,11 +176,10 @@ describe('Quick Help button contract across every shipped configuration', () => 
   // mobile (which parses ungated) degrades the same way. The schema no
   // longer requires `title`: a title-less button boots and renders
   // broken, on both platforms. On the WEB source only: those are the
-  // files the web's loader fetches and compiles. The mobile document
-  // carries its own dialect the web never serves — its bundled file's
-  // schema block is inert metadata the mobile never compiles (#3386) —
-  // so a structural pin over both sources would duplicate this verdict
-  // on the web and guard nothing on the mobile.
+  // files the web's loader fetches and compiles. The mobile bundled
+  // copy carries no schema block at all (#3394 — the mobile never
+  // compiles one), so a structural pin over both sources would
+  // duplicate this verdict on the web and guard nothing on the mobile.
   it('web: a title-less button still validates — the runtime gate owns the failure', () => {
     const source = webSource();
     expect(source).toBeTruthy();

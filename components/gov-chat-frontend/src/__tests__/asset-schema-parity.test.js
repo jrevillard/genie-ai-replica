@@ -16,12 +16,11 @@ const fs = require('fs');
 const path = require('path');
 const Ajv = require('ajv');
 
-const CONFIG_DIR = path.join(__dirname, '..', '..', 'public', 'config');
+const { WEB_CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
 
-const files = fs
-  .readdirSync(CONFIG_DIR)
-  .filter((name) => /^genie-ai-config.*\.json$/.test(name))
-  .sort();
+const CONFIG_DIR = WEB_CONFIG_DIR;
+
+const files = shippedConfigFiles(CONFIG_DIR);
 
 const EXPECTED_ASSET_KEYS = ['hero', 'waves', 'mesh', 'corner', 'ambient'];
 

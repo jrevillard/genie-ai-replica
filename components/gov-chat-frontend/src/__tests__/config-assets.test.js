@@ -9,11 +9,10 @@
 const fs = require('fs');
 const path = require('path');
 
-const CONFIG_DIR = path.join(__dirname, '..', '..', 'public', 'config');
-const CONFIG_FILES = fs
-  .readdirSync(CONFIG_DIR)
-  .filter((name) => /^genie-ai-config.*\.json$/.test(name))
-  .sort();
+const { WEB_CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
+
+const CONFIG_DIR = WEB_CONFIG_DIR;
+const CONFIG_FILES = shippedConfigFiles(CONFIG_DIR);
 
 const readConfig = (name) => JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, name), 'utf8'));
 

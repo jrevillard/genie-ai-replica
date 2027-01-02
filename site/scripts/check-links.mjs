@@ -1111,6 +1111,15 @@ for (const file of files) {
       pinClaims.push(claim);
       continue;
     }
+    // The first-segment gate misses a mid-path escape: join(REPO_ROOT, raw)
+    // collapses `docs/../../secret.txt` onto a file outside the tree. No
+    // legitimate claim row needs `..`, so any interior segment fails the row
+    // (#3412 fix review).
+    if (raw.split('/').includes('..')) {
+      claim.reason = 'the pin path escapes the repository root';
+      pinClaims.push(claim);
+      continue;
+    }
     // Existence and range are the source-path scan's ladder — delegate to it
     // so the two can never disagree — and add only the content check.
     const full = join(REPO_ROOT, raw);

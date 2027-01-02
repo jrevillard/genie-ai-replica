@@ -1289,3 +1289,23 @@ test('--fix does not search or relocate a pin claim whose path is not a reposito
   assert.match(r.out, /first segment is not an entry of the repository root/);
   assert.doesNotMatch(r.out, /relocated/);
 });
+
+test('rejects a pin claim whose path escapes through an interior .. segment', () => {
+  // The first-segment gate misses a mid-path escape: join(REPO_ROOT, raw)
+  // collapses `docs/../../secret.txt` onto a file outside the tree, and the
+  // row would read (and with --fix nearly rewrite) that file (#3412 fix
+  // review). No legitimate claim row needs `..`.
+  const root = claimPage('title: "Page"\npins:\n  - "docs/../../secret.txt:1: services"');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /escapes the repository root/);
+  assert.ok(r.out.includes('docs/../../secret.txt:1'), r.out);
+});
+
+test('--fix does not search or relocate a pin claim that escapes through an interior .. segment', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docs/../../secret.txt:1: services"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /escapes the repository root/);
+  assert.doesNotMatch(r.out, /relocated/);
+});

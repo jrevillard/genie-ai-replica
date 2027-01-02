@@ -39,6 +39,18 @@ function isEdgeResetReply(status, bodyText) {
   return status === 503 && typeof bodyText === 'string' && bodyText.includes(EDGE_RESET_SIGNATURE);
 }
 
+/** String(value), with a fallback for a value that refuses its
+ *  conversion — the refusal path renders garbage input (a flag or a
+ *  method engineered against ToPrimitive) without throwing
+ *  synchronously out of request() (#3396, #3397). */
+function renderSafely(value, fallback) {
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+}
+
 /** The rejection arm: the non-JSON guard rejected the edge's text reply,
  *  or the race landed before any headers (a raw ECONNRESET — Node does
  *  not distinguish a mid-body reset, which an idempotent re-issue also
@@ -78,6 +90,11 @@ function isRawEdgeReset(mayRetry, res) {
  *   contentType, timeoutMs, edgeResetRetry) — `timeoutMs` overrides the
  *   30 s transport budget for a caller whose leg is legitimately slower
  *   (the venue profile's agent posture probe); expiry stays the failure.
+ *   `body` is written whenever it is present (anything but `undefined`):
+ *   a string travels as-is (`''` is an explicit empty body, with the
+ *   Content-Type set), anything else is JSON-stringified — so `null`,
+ *   `0` and `false` stringify to `"null"`, `"0"` and `"false"`, never to
+ *   an absent body; omit the option for no body.
  *   `edgeResetRetry: true` admits the POST (and only a POST) into the
  *   bounded edge-reset retry — a per-call opt-in for a POST whose effect
  *   converges (the sweep's retract, #1892; sanctioned in
@@ -164,7 +181,7 @@ function request(method, path, options = {}) {
         req.destroy(new Error(`Request timed out after ${reqOptions.timeout}ms: ${method} ${path}`));
       });
 
-      if (options.body) {
+      if (options.body !== undefined) {
         const bodyStr = typeof options.body === 'string' ? options.body : JSON.stringify(options.body);
         req.setHeader('Content-Type', options.contentType || 'application/json');
         req.write(bodyStr);
@@ -190,15 +207,11 @@ function request(method, path, options = {}) {
     // engineered to refuse its ToPrimitive conversion), so the rendering
     // carries its own fallback: the refusal still names the option and
     // the inventory entry.
-    let rendered;
-    try {
-      rendered = String(options.edgeResetRetry);
-    } catch {
-      rendered = 'an unrenderable value';
-    }
+    const rendered = renderSafely(options.edgeResetRetry, 'an unrenderable value');
+    const renderedMethod = renderSafely(method, 'an unrenderable method');
     return Promise.reject(
       new Error(
-        `edgeResetRetry is POST-only and literal-true: ${method} with ${rendered} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
+        `edgeResetRetry is POST-only and literal-true: ${renderedMethod} with ${rendered} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
       )
     );
   }

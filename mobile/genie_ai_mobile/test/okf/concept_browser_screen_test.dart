@@ -535,15 +535,15 @@ void main() {
     // The scan window pins the window invariant: the consumer never
     // consults offsets at or past the 20k preview cap, and a region
     // whose opener sits inside but whose closer lies beyond records to
-    // the edge. The span here opens at 19 299 and closes at 20 500:
-    // 700 A's sit inside the window and the run bound's candidate break
+    // the edge. The span here opens at 19 298 and closes at 20 499:
+    // 701 A's sit inside the window and the run bound's candidate break
     // lands at the 500th — a mutation as small as `end - 1` (or
     // deleting the edge-record) leaves that break in, splitting the
     // prefix and turning this red. The lead is punctuation so the lead
     // inserts no breaks of its own and the preview cut sits exactly at
     // the cap.
     const cap = 20000;
-    final lead = ('- ' * 9648) + '-'; // 19 297 non-alnum chars
+    final lead = '- ' * 9648; // 19 296 non-alnum chars
     final blob = 'A' * 1200;
     final body = '$lead\n\n`$blob`\n\nTail';
     final openerAt = body.indexOf('`');

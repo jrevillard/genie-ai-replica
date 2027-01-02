@@ -55,6 +55,28 @@ describe('doc-claims section (#3418: fence-aware heading scan)', () => {
     expect(section(plain, '## A', DOC)).toBe('## A\n\ncontent\n');
   });
 
+  it('does not anchor the section at a same-level heading line inside an earlier fenced block', () => {
+    // The anchor is the other half of the fence-aware scan (#3418): a
+    // heading line inside a fenced sample BEFORE the real heading must
+    // not start the section at fence content.
+    const anchoredInFence = [
+      '```bash',
+      '## Summary — a sample line from the README',
+      '```',
+      '',
+      '## Summary',
+      '',
+      '| **Total** | **7** |',
+      '',
+      '## Next section',
+      '',
+      'Unrelated content.'
+    ].join('\n');
+    const summary = section(anchoredInFence, '## Summary', DOC);
+    expect(summary).toContain('| **Total** | **7** |');
+    expect(summary).not.toContain('a sample line from the README');
+  });
+
   it('runs the section to end of file when no same-level heading follows', () => {
     const tail = '## Only\n\ncontent\n\n### a deeper heading stays inside';
     expect(section(tail, '## Only', DOC)).toBe(tail);
@@ -108,7 +130,9 @@ describe('doc-claims section (#3420: non-heading marker throws the named error)'
   // document context.
   const text = ['intro prose', '', 'Summary', '', '## Real section', '', 'later'].join('\n');
 
-  it('throws the standard named error for a marker without leading #s', () => {
-    expect(() => section(text, 'Summary', DOC)).toThrow(/test-gate \[fixture\.md\]: no section matching Summary/);
+  it('throws the named not-a-heading error for a marker without leading #s', () => {
+    expect(() => section(text, 'Summary', DOC)).toThrow(
+      /test-gate \[fixture\.md\]: the marker is not a heading: Summary/
+    );
   });
 });

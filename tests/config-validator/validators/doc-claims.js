@@ -25,7 +25,10 @@ const { escapeRegExp } = require('./js-files');
  * each one toggles the open state, so an ODD number of them before `at`
  * means the position is fence content. Line-anchored on purpose: an
  * inline ``` inside a prose line is not a fence delimiter, and the
- * hand-maintained docs the gates read never write one (#3418/#3419). */
+ * hand-maintained docs the gates read never write one. ```-only on
+ * purpose as well: ~~~ fences and 4-space-indented fences are invisible
+ * to the parity count, and none of the gated documents write those
+ * either (#3418/#3419). */
 function insideOpenFence(text, at) {
   const fences = text.slice(0, at).match(/^ {0,3}`{3,}/gm);
   return fences !== null && fences.length % 2 === 1;
@@ -50,16 +53,18 @@ module.exports = (gate) => ({
    * a longer heading (`### PrimitivesX`) or inline prose — any of those
    * would slice the section at the wrong place and read the wrong table.
    * The marker must be a heading marker itself: one without leading `#`s
-   * names no section and throws the same named error instead of an opaque
-   * TypeError (#3420). The scan is FENCE-AWARE (#3418): a same-level
-   * heading line inside an open fenced code block (a bash comment, a
-   * markdown sample) is fence content, not a boundary — a raw indexOf
-   * scan would truncate the section there and the gate would read a
-   * partial table. */
+   * names no section and throws a named error instead of an opaque
+   * TypeError (#3420). The whole scan is FENCE-AWARE (#3418): a
+   * same-level heading line inside an open fenced code block (a bash
+   * comment, a markdown sample) is fence content, never an ANCHOR or a
+   * BOUNDARY — a raw match would start or truncate the section there and
+   * the gate would read the wrong or a partial table. */
   section(text, headingMarker, doc) {
     const levelMatch = /^#+/.exec(headingMarker);
-    if (!levelMatch) throw new Error(`${gate} [${doc}]: no section matching ${headingMarker}`);
-    const heading = new RegExp(`^${escapeRegExp(headingMarker)}(?!\\w|#)`, 'm').exec(text);
+    if (!levelMatch) throw new Error(`${gate} [${doc}]: the marker is not a heading: ${headingMarker}`);
+    const headingPattern = new RegExp(`^${escapeRegExp(headingMarker)}(?!\\w|#)`, 'gm');
+    let heading = headingPattern.exec(text);
+    while (heading && insideOpenFence(text, heading.index)) heading = headingPattern.exec(text);
     if (!heading) throw new Error(`${gate} [${doc}]: no section matching ${headingMarker}`);
     const level = levelMatch[0].length;
     const needle = `\n${'#'.repeat(level)} `;

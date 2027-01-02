@@ -567,8 +567,16 @@ const namesRootEntry = (segments) => ROOT_ENTRIES.has(segments[0]);
  * one; for the `src/...` and `shared/lib/...` shorthands the join target is
  * BACKEND_ROOT / components/, not REPO_ROOT). One predicate for both, so the
  * rule cannot drift (#3416).
+ *
+ * The percent-encoded spellings count too (#3421): a router decodes
+ * `%2e`/`%2E` before its dot-segment handling (WHATWG double-dot segments —
+ * `..`, `.%2e`, `%2e.`, `%2e%2e`, case-insensitive), so GitLab serves
+ * `docs/%2e%2e/x` as `docs/../x` while a literal read would resolve a
+ * `%2e%2e` directory. Folding the encoded forms into this one predicate
+ * keeps the block failing the row and the prose scans skipping the path,
+ * exactly like the literal spelling.
  */
-const escapesRepoRoot = (segments) => segments.includes('..');
+const escapesRepoRoot = (segments) => segments.some((segment) => segment.replace(/%2e/gi, '.') === '..');
 // The project's path on its GitLab host: a blob link is read as a path of this
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.

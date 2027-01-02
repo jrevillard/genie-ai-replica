@@ -575,6 +575,32 @@ void main() {
     expect(rendered, contains(url));
   });
 
+  testWidgets(
+    'a label with an escaped bracket inside a nested pair still exempts',
+    (tester) async {
+      // The fix-review round-2 finding: walking BACKWARD, a backslash
+      // escapes the character AFTER it — one already passed — so the
+      // skip must consume the backslash alone. The bundled reader
+      // parses `[x[\*]y](dest)` as a real link; a skip that also ate
+      // the inner `[` answered "no label" and the bound corrupted the
+      // destination.
+      final run = 'A' * 1200;
+      final url = 'https://cdn/x/$run.png';
+      final body = 'Intro\n\n[x[\\*]y]($url)\n\nTail';
+      fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+      fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+      await pumpBrowser(tester);
+      await tester.tap(find.text('Title c1'));
+      await tester.pump();
+
+      final rendered = tester
+          .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+          .map((body) => body.data)
+          .join();
+      expect(rendered, contains(url));
+    },
+  );
+
   testWidgets('an angle-bracket destination is never broken', (tester) async {
     // CommonMark allows SPACES inside a `<…>` destination, so the bare
     // scan's whitespace termination would leave a long run inside one

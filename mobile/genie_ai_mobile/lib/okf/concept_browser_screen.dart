@@ -294,11 +294,15 @@ bool _hasLinkLabelBefore(String body, int close) {
       }
       // Skip this closer's own opener: the balanced inner pair of a
       // nested label. No opener at all = the label was already closed —
-      // no link here.
+      // no link here. Walking BACKWARD, a backslash escapes the
+      // character AFTER it — one this scan has already passed — so the
+      // skip consumes the backslash alone: eating the char behind it
+      // too would swallow a real inner opener ([x[\*]y](dest) parses
+      // as a link for the reader).
       var k = j - 1;
       while (k >= 0) {
         if (body.codeUnitAt(k) == 0x5C) {
-          k -= 2; // the escaped character is label content
+          k--;
           continue;
         }
         if (body.codeUnitAt(k) == 0x5B /* [ */ && !escaped(k)) {
@@ -311,10 +315,17 @@ bool _hasLinkLabelBefore(String body, int close) {
       continue;
     }
     if (unit == 0x5B /* [ */ ) {
-      return !escaped(j);
+      // An ESCAPED opener is literal label content, not the label's
+      // start — keep scanning ([a\[b](dest) parses as a link); an
+      // unescaped one IS the opener.
+      if (escaped(j)) {
+        j--;
+        continue;
+      }
+      return true;
     }
     if (unit == 0x5C) {
-      j -= 2; // the escaped character is label content, skip the pair
+      j--; // the backslash escapes the char after it — already passed
       continue;
     }
     j--;

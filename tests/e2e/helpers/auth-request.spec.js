@@ -142,6 +142,10 @@ test.describe('the transport response contract (auth.request at its own boundary
     // without either (#3395). The gate writes it and sets the caller's
     // Content-Type.
     let seen = null;
+    // This one test reads the REQUEST side too (what the server SAW), so
+    // it cannot use startServer — whose responder receives only `res` —
+    // and carries its own one-shot server. The lifecycle stays one
+    // shape: listen on an ephemeral port, afterEach closes `server`.
     server = await new Promise((resolve) => {
       const s = https.createServer(TLS_OPTIONS, (req, res) => {
         let body = '';

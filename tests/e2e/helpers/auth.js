@@ -78,6 +78,11 @@ function isRawEdgeReset(mayRetry, res) {
  *   contentType, timeoutMs, edgeResetRetry) — `timeoutMs` overrides the
  *   30 s transport budget for a caller whose leg is legitimately slower
  *   (the venue profile's agent posture probe); expiry stays the failure.
+ *   `body` is written whenever it is present (anything but `undefined`):
+ *   a string travels as-is (`''` is an explicit empty body, with the
+ *   Content-Type set), anything else is JSON-stringified — so `null`,
+ *   `0` and `false` stringify to `"null"`, `"0"` and `"false"`, never to
+ *   an absent body; omit the option for no body.
  *   `edgeResetRetry: true` admits the POST (and only a POST) into the
  *   bounded edge-reset retry — a per-call opt-in for a POST whose effect
  *   converges (the sweep's retract, #1892; sanctioned in

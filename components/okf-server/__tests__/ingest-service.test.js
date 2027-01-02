@@ -174,6 +174,36 @@ describe('born-Ingested bundle badge (issue #1732)', () => {
     expect(patchSpy).not.toHaveBeenCalled();
   });
 
+  test('the zip import threads its stored bundle_file_id onto every meta row (#1721)', async () => {
+    // The mirror target identity: the import knows the file_id it stored
+    // (summary.bundle_file_id) BEFORE the concepts are enqueued — the drain
+    // must never re-resolve the repo's NEWEST bundle (a concurrent import of
+    // the same repo would cross the mirrors).
+    storeBundle('bundle-t17');
+    const summary = await ingestService.ingestRepoConcepts(
+      REPO,
+      {
+        zip: zipWith([
+          { path: 'a.md', body: '# A\nBody.' },
+          { path: 'b.md', body: '# B\nBody.' }
+        ])
+      },
+      ACTOR
+    );
+    if (summary._curationDone) await summary._curationDone;
+
+    expect(summary.enqueued).toBe(2);
+    const optsList = conceptMeta.upsertConceptMeta.mock.calls.map((c) => c[2]);
+    expect(optsList.length).toBe(2);
+    for (const opts of optsList) expect(opts.bundle_file_id).toBe('bundle-t17');
+  });
+
+  test('a non-zip import (concepts[]) carries bundle_file_id null (legacy shape)', async () => {
+    await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('NoZip')] }, ACTOR);
+    const opts = conceptMeta.upsertConceptMeta.mock.calls[0][2];
+    expect(opts.bundle_file_id).toBeNull();
+  });
+
   test('an all-dedup-skipped import (nothing in flight, nothing failed) still stamps the bundle Ingested', async () => {
     // The 2026-08-30 brick: a re-import whose concepts were ALL dedup-skipped
     // has nothing in flight — the badge stays the intent; only the FAILED

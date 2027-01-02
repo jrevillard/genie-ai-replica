@@ -47,7 +47,9 @@ const INDEXES = {
     { type: 'persistent', fields: ['repo_id', 'concept_id'], unique: true },
     { type: 'persistent', fields: ['concept_id'] },
     { type: 'persistent', fields: ['index_status', 'updated_at'] },
-    { type: 'persistent', fields: ['repo_id', 'index_status', 'updated_at'] }
+    { type: 'persistent', fields: ['repo_id', 'index_status', 'updated_at'] },
+    // #3392: the fair claim's lost-ack adopt probe (worker_claimed_by.nonce).
+    { type: 'persistent', fields: ['worker_claimed_by.nonce'], sparse: true }
   ],
   okf_versions: [
     { type: 'persistent', fields: ['repo_id'] },

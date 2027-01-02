@@ -84,7 +84,15 @@ const INDEXES = {
     // candidate/repo-selection passes; also speeds countByIndexStatus
     // (settle / refresh / callback paths).
     { type: 'persistent', fields: ['index_status', 'updated_at'] },
-    { type: 'persistent', fields: ['repo_id', 'index_status', 'updated_at'] }
+    { type: 'persistent', fields: ['repo_id', 'index_status', 'updated_at'] },
+    // #3392: the fair claim's lost-ack adopt probe filters
+    // worker_claimed_by.nonce == <uuid> INSIDE the serialized claim gate —
+    // without this index every lost ack full-scans the collection there and
+    // stalls every lane for the scan duration. Sparse: the claim is
+    // transient, most rows carry worker_claimed_by == null (the release
+    // writes null explicitly), and the probe's equality filter on a
+    // non-null uuid is exactly the condition a sparse index serves.
+    { type: 'persistent', fields: ['worker_claimed_by.nonce'], sparse: true }
   ],
   // Story 2.9.7 (ADR-031): the immutable version manifests. INSERT-only; the
   // [repo_id, bundle_version] unique index doubles as the concurrent-mint race

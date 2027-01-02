@@ -13,7 +13,7 @@ pins:
   - "docker-compose.yaml:3149: DATAPREP_CHUNK_SIZE_MD"
   - "docker-compose.yaml:3173: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001: CONTEXTUAL_STRATEGY = os.getenv"
-  - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3223: async def _load_and_chunk"
+  - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3245: async def _load_and_chunk"
 ---
 
 Ingestion is **step 0 of the RAG pipeline**. It runs before the embedding model
@@ -64,7 +64,7 @@ trace), see [Operations → Distributed tracing]({{< relref "/docs/operate/traci
 The chunker is
 [`RecursiveCharacterTextSplitter`](https://python.langchain.com/docs/modules/data_connection/document_transformers/recursive_text_splitter)
 from `langchain_text_splitters` (the `_load_and_chunk` method at
-`genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3223`). It splits text recursively on a list of
+`genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3245`). It splits text recursively on a list of
 separators (paragraph, sentence, word — falling back gracefully) so a chunk
 rarely cuts a sentence in half. The chunker honours two knobs, both sourced
 from `DocPath` and ultimately from the per-format env vars:

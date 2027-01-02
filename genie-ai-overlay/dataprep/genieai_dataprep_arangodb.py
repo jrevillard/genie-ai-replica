@@ -2731,8 +2731,31 @@ class GenieArangoDataprep(OpeaArangoDataprep):
 
     async def _bundle_log_url(self, session, file_id: str, headers: dict) -> str | None:
         """Resolve the doc-repo URL that mirrors an ingestion log into the
-        bundle zip's ingestion_log (file-centric UI). Returns None when no
-        bundle exists for the current repo or the doc-repo query fails."""
+        bundle zip's ingestion_log (file-centric UI).
+
+        Resolution order: the kick's exact bundle doc (#1721 — the import
+        stored it BEFORE the concepts became claimable, so the id is
+        authoritative; no GET, no cache, and a concurrent import of the same
+        repo can never cross the mirrors) > the per-concept caches > the
+        newest-doc lookup. The request ctx is AUTHORITATIVE when bound (the
+        2026-10-29 ctx-wins ruling for repo_id): a ctx whose input carries
+        no bundle_file_id (a legacy OKF row, a non-OKF ingest) must NOT fall
+        through to the singleton stash — under parallel ingest that stash
+        can carry a CONCURRENT ingest's bundle id, the same cross-mirror
+        leak #1721 closes. The stash serves only the ctx-less legacy readers
+        (the stragglers). Returns None when no bundle exists for the current
+        repo or the doc-repo query fails."""
+
+        def _log_url(bundle_fid: str) -> str:
+            return f"{DOCUMENT_REPOSITORY_URL}/api/files/{bundle_fid}/ingestion-log"
+
+        ctx = _INGEST_CTX.get()
+        if ctx is not None:
+            explicit_bundle_file_id = getattr(ctx.get("input"), "bundle_file_id", None)
+        else:
+            explicit_bundle_file_id = getattr(self, "_current_bundle_file_id", None)
+        if explicit_bundle_file_id:
+            return _log_url(explicit_bundle_file_id)
         # Cache hit — POSITIVE results only are cached. Review P1a (live-caught
         # v13b): the old code permanently cached "" on ANY failure (transient
         # doc-repo hiccup, bundle row not yet queryable) with no retry — the
@@ -2741,13 +2764,12 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # retried on the next log write (the lookup is one cheap GET).
         cached = self._bundle_file_id_cache.get(file_id)
         if cached:
-            return f"{DOCUMENT_REPOSITORY_URL}/api/files/{cached}/ingestion-log"
+            return _log_url(cached)
         # Parallel-ingest: request-local cache/repo when the task bound a
         # context (falls through to the legacy self-state otherwise).
-        ctx = _INGEST_CTX.get()
         if ctx is not None:
             if file_id in ctx["bundle_cache"]:
-                return f"{DOCUMENT_REPOSITORY_URL}/api/files/{ctx['bundle_cache'][file_id]}/ingestion-log"
+                return _log_url(ctx["bundle_cache"][file_id])
             if not (file_id and self._is_concept_id(file_id)):
                 return None
             repo_id = ctx["repo_id"]
@@ -2785,7 +2807,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     ctx["bundle_cache"][file_id] = bundle_file_id
                 else:
                     self._bundle_file_id_cache[file_id] = bundle_file_id
-                return f"{DOCUMENT_REPOSITORY_URL}/api/files/{bundle_file_id}/ingestion-log"
+                return _log_url(bundle_file_id)
         except Exception as e:
             if logflag:
                 logger.warning(f"Bundle-log URL resolve failed for concept {file_id}: {e}")
@@ -5501,6 +5523,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # and left files stuck Ingesting (review 2026-10-29, JR dataprep
         # fallback finding).
         self._current_repo_id = getattr(input, "repo_id", None)
+        # #1721: the kick's exact bundle doc — the mirror target for every
+        # stage log of THIS ingest (mirrors _current_repo_id's lifecycle:
+        # per-ingest, legacy readers without the request ctx).
+        self._current_bundle_file_id = getattr(input, "bundle_file_id", None)
         self._current_okf_graph_hint = False
         if not self._current_repo_id:
             # The OKF MARKER, read from the request — a local, because

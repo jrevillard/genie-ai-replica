@@ -381,7 +381,7 @@ are added).
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OKF_TOPIC_LINK_ENABLED` | `true` | Run the cross-link pass at import time. `0` skips it — the assistant calls are the only cost worth avoiding. |
+| `OKF_TOPIC_LINK_ENABLED` | `true` | Run the cross-link pass at import time. `0` skips it — the assistant calls are the only cost worth avoiding. The consumer reads "off" only on the exact `0`; the Ansible flag `okf_topic_link_enabled` also accepts `true` / `false` (quoted or not) and renders the canonical `1` / `0` (#3364). |
 | `OKF_TOPIC_LINK_TIMEOUT_MS` | `60000` | Per assistant call (a large batch prompt takes ~25 s). |
 | `OKF_TOPIC_LINK_LANES` | `4` | Concurrent assistant calls. |
 | `OKF_TOPIC_LINK_BATCH` | `8` | Concepts per assistant call (prompt size vs call count). |

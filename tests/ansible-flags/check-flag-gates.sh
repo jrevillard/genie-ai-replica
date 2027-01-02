@@ -54,8 +54,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=21
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "rocm_pooling": 2}'
+EXPECTED_EXPRESSIONS=22
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2}'
 
 # The flags whose domain ACCEPTS the boolean spelling — every one of its
 # four forms: the capitalised form a YAML boolean takes and the lowercase
@@ -72,14 +72,14 @@ EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certb
 # spelling (the removal direction), and no other flag may accept even one
 # of them (the addition direction — a COUNT whose domain accepts a boolean
 # reads "false" as not-zero, i.e. ON).
-EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "rocm_pooling"]'
+EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "okf_topic_link_enabled", "rocm_pooling"]'
 
 # The flag -> variable rows this script renders, and how many cases each
 # table carries (row renders, validation-table verdicts). PINNED for the
 # same reason: a coupling that is deleted, or a table row that is dropped,
 # narrows the coverage SILENTLY — the gate would stay green over a defect
 # it no longer probes.
-EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12]}'
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12]}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -825,13 +825,47 @@ for i, line in enumerate(lines):
 if start is None:
     sys.exit("could not find the %s row in %s" % (flag, envj2))
 block = []
+IF_RE = re.compile(r"\{%-?\s*if\s")
+ENDIF_RE = re.compile(r"\{%-?\s*endif\s")
 if "{% if" in lines[start]:
+    # The block is followed (on the template's shared lines) by the NEXT
+    # row's own conditional: the chains run `{% endif %}{% if next ...`,
+    # so the closing endif and the next opener can sit on ONE line. Walk
+    # the if/endif balance and cut the line that closes the block at the
+    # closing endif — everything after it is another row's template, and
+    # carrying it would render a variable this gate does not bind.
+    balance = 0
     for line in lines[start:]:
-        block.append(line)
-        if "{% endif %}" in line:
+        cut = None
+        piece = line
+        position = 0
+        while True:
+            next_if = IF_RE.search(piece, position)
+            next_endif = ENDIF_RE.search(piece, position)
+            if balance == 0 and next_if is None:
+                break
+            if next_endif is not None and (next_if is None or next_endif.start() < next_if.start()):
+                balance -= 1
+                if balance == 0:
+                    cut = next_endif.end()
+                    # the endif tag runs to its own closing %}
+                    cut = piece.index("%}", cut) + 2
+                    break
+                position = next_endif.end()
+            elif next_if is not None:
+                balance += 1
+                position = next_if.end()
+            else:
+                break
+        if cut is not None:
+            block.append(piece[:cut])
+            break
+        block.append(piece)
+        if balance == 0 and len(block) > 1:
             break
     else:
-        sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
+        if balance != 0:
+            sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
 else:
     block = [lines[start]]
 row = os.path.join(tmp, flag + "_row.j2")
@@ -1049,6 +1083,29 @@ a quoted 0|"0"|0|accept
 a quoted capital True|"True"|1|accept
 a quoted capital False|"False"|0|accept
 an unset flag|unset|0|-
+an unreadable word|"yes"|-|refuse
+an empty string|""|0|refuse
+CASES
+
+# The topic-link switch (#3364): the consumer reads "off" only on the exact
+# `0` (it defaults ON — every other spelling switches the LLM-cost pass
+# back on), so the row must render the canonical 1/0 whatever the operator
+# wrote. Unlike the switches above, the row is CONDITIONAL: an unset flag
+# renders NO row at all (the consumer's default-on takes over), which the
+# `absent` row pins.
+check_env_row okf_topic_link_enabled OKF_TOPIC_LINK_ENABLED \
+  "the consumer reads off only on the exact 0, so a rendered True would run the pass the operator asked to skip" <<'CASES'
+an unquoted boolean true|true|1|accept
+a quoted true|"true"|1|accept
+an unquoted integer 1|1|1|accept
+a quoted 1|"1"|1|accept
+an unquoted boolean false|false|0|accept
+a quoted false|"false"|0|accept
+an unquoted integer 0|0|0|accept
+a quoted 0|"0"|0|accept
+a quoted capital True|"True"|1|accept
+a quoted capital False|"False"|0|accept
+an unset flag|unset|absent|-
 an unreadable word|"yes"|-|refuse
 an empty string|""|0|refuse
 CASES

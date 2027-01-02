@@ -1050,11 +1050,81 @@ ansible-playbook -i localhost, "$TMP/validate.yml" \
 #   pattern), so judging both from ONE table pins them together — a future
 #   edit to one of them alone is caught here instead of at a deployment.
 # ---------------------------------------------------------------------------
-accepted_flag() { # $1 = extra vars JSON
-  RC=0
-  ansible-playbook -i localhost, "$TMP/validate.yml" -e "$1" \
-    > "$TMP/validate-row.log" 2>&1 < /dev/null || RC=$?
-  [ "$RC" -eq 0 ]
+judge_verdicts() {
+  # The validation-table verdicts, BATCHED (#3413): the extracted play
+  # validates every SET flag against its own domain row — the loop's
+  # entries do not read each other — so ONE launch per case INDEX judges
+  # every coupling's case at that index at once: launch k binds every
+  # flag's k-th judged case, and the play's fail_msgs (each begins with
+  # the flag's name) name exactly the flags whose case k must refuse.
+  #   expected refuses empty  -> rc must be 0 (every value validates)
+  #   expected refuses [a, b] -> rc must be non-zero AND the named set
+  #                              must be exactly {a, b}
+  # A wrong refusal mismatches the named set; a swallowed refusal shows up
+  # as rc 0 against a non-empty expected set. Per-case attribution is
+  # exact, and the ~124 per-case launches collapse to one per index.
+  python3 - "$TMP/all-verdicts.txt" "$TMP" <<'PYEOF'
+import json, sys
+
+rows, tmp = sys.argv[1], sys.argv[2]
+per_flag = {}
+order = []
+for line in open(rows):
+    flag, extra, verdict = line.rstrip("\n").split("|")
+    if flag not in per_flag:
+        per_flag[flag] = []
+        order.append(flag)
+    # one coupling's table may repeat a pair another coupling already
+    # carries for the same flag (the shared SWITCH_CASES body): judge each
+    # distinct (value, verdict) pair once — the coupling census still
+    # counts every coupling's own table. The dedupe reads the JSON TEXT,
+    # never parsed values: Python dict equality reads `True == 1` as equal,
+    # and collapsing the boolean row into the unquoted-integer row would
+    # silently drop the integer spelling from the judged launches.
+    if not any(e == extra and v == verdict for e, v in per_flag[flag]):
+        per_flag[flag].append((extra, verdict))
+count = max(len(seq) for seq in per_flag.values())
+for k in range(count):
+    launch, refuses = {}, []
+    for flag in order:
+        if k >= len(per_flag[flag]):
+            continue  # a shorter table leaves the flag unset: the play skips it
+        extra, verdict = per_flag[flag][k]
+        launch.update(json.loads(extra))
+        if verdict == "refuse":
+            refuses.append(flag)
+    with open("%s/verdict-launch-%d.json" % (tmp, k), "w") as fh:
+        json.dump(launch, fh)
+    with open("%s/verdict-refuses-%d.txt" % (tmp, k), "w") as fh:
+        fh.write(" ".join(sorted(refuses)))
+with open(tmp + "/verdict-launch-count.txt", "w") as fh:
+    fh.write(str(count) + "\n")
+PYEOF
+  for k in $(seq 0 $(($(cat "$TMP/verdict-launch-count.txt") - 1))); do
+    RC=0
+    ansible-playbook -i localhost, "$TMP/validate.yml" -e "@$TMP/verdict-launch-$k.json" \
+      > "$TMP/verdict-$k.log" 2>&1 < /dev/null || RC=$?
+    python3 - "$TMP/verdict-refuses-$k.txt" "$TMP/verdict-$k.log" "$RC" "$k" <<'PYEOF'
+import re, sys
+
+refuses = open(sys.argv[1]).read().split()
+log = open(sys.argv[2]).read()
+rc = int(sys.argv[3])
+k = sys.argv[4]
+# the play's fail_msg begins with the flag's name ("X is set to ...")
+named = sorted({m.group(1) for m in re.finditer(r"([a-z_]+) is set to", log)})
+if not refuses and rc != 0:
+    sys.exit("FAIL: verdict case %s expected every flag to validate but the play "
+             "refused (named %s) — the table and the play disagree" % (k, named))
+if refuses and rc == 0:
+    sys.exit("FAIL: verdict case %s expected the play to refuse %s but it "
+             "validated every value — the table and the play disagree" % (k, refuses))
+if refuses and named != refuses:
+    sys.exit("FAIL: verdict case %s refusal attribution drifted — expected %s, "
+             "the play named %s" % (k, refuses, named))
+PYEOF
+  done
+  echo "  validation-table verdicts: $(cat "$TMP/verdict-launch-count.txt") batched launches over the judged case tables"
 }
 
 check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling matters
@@ -1206,15 +1276,11 @@ PYEOF
       fi
     fi
     if [ "$verdict" != "-" ]; then
-      if accepted_flag "$extra"; then
-        [ "$verdict" = "accept" ] ||
-          fail "the validation play accepted a $flag spelling it cannot interpret ($extra) — the table and the row disagree"
-      else
-        [ "$verdict" = "refuse" ] ||
-          fail "the validation play refused an accepted $flag spelling ($extra) — the table and the row disagree"
-      fi
+      # The verdict itself is judged by the BATCHED pass over every
+      # coupling's collected cases (#3413) — collect the row, keep counting.
+      printf '%s|%s|%s\n' "$flag" "$extra" "$verdict" >> "$TMP/all-verdicts.txt"
+      judged=$((judged + 1))
     fi
-    [ "$verdict" = "-" ] || judged=$((judged + 1))
   done < "$TMP/env-row-cases.psv"
   # The coupling census pins each table's SIZE; the digest pins its
   # CONTENT (written by the generator python above, from the exact rows
@@ -1421,6 +1487,10 @@ a quoted off|"off"|false|accept
 an unreadable value|"maybe"|true|refuse
 an empty string|""|false|refuse
 CASES
+
+# The verdict side runs ONCE over every coupling's collected cases (#3413),
+# before the census that pins them.
+judge_verdicts
 
 # The COUPLINGS are pinned like the expressions: the flag -> variable rows
 # this script renders, and the size of each table. Deleting a coupling, or

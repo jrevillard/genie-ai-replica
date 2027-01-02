@@ -68,7 +68,7 @@ PLAYWRIGHT_BROWSERS_PATH=<browsers> npm run check            # browser checks, b
 python3 src/check_language.py en                             # the structure gate, one language
 ```
 
-`npm run check` runs `tests/verify-deck.cjs` against both built decks:
+`npm run check` runs `docs/presentations/agentic-migration/tests/verify-deck.cjs` against both built decks:
 slide counts, positions, guided stages, idle motion, pause motion, speaker
 notes, offline assets (no external request), reduced-motion bounds and
 Mermaid label overflow. Point it at a served file with the optional path

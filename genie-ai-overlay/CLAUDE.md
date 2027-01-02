@@ -49,7 +49,7 @@ pytest tests/test_dataprep.py  # Specific service
 pytest tests/test_dataprep_tracing.py  # OTel span validation
 ```
 
-**Shared fixtures**: `tests/conftest.py` — mocks for `comps` library (vendored at build time; the `docarray` collision is handled by the `docarray_alias_shim`), ArangoDB, model endpoints.
+**Shared fixtures**: `genie-ai-overlay/tests/conftest.py` — mocks for `comps` library (vendored at build time; the `docarray` collision is handled by the `docarray_alias_shim`), ArangoDB, model endpoints.
 
 **Tracing**: OTel SDK initialized in `tracing.py`. Use the `tracing.with_span(name, ...)` context manager (NOT a `@trace_span` decorator — no such decorator exists; see "Public tracing API" below). See `.claude/rules/OBSERVABILITY.md`.
 

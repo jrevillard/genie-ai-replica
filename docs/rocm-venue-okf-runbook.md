@@ -114,7 +114,7 @@ start** when no volume certs exist. The old generator stamped
 - render the page after a click-through interstitial, but reject every
   XHR/subresource fetch with `net::ERR_CERT_AUTHORITY_INVALID`;
 - the frontend's `/runtime/config.js` is one of those fetches →
-  `window.APP_CONFIG` never loads → [httpService.js](../components/gov-chat-frontend/src/services/httpService.js)
+  `window.APP_CONFIG` never loads → [base-url.js](../components/gov-chat-frontend/src/adapters/http/base-url.js)
   falls back to the baked `http://localhost:3000/api` →
   `ERR_CONNECTION_REFUSED` on every API call;
 - the user-visible symptoms were a phantom **"lost session"**, **"Network

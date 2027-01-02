@@ -53,7 +53,7 @@ The Swarm label convention documented in earlier docs
 (`genieai.service.name`, `genieai.component`, `genieai.persona`) is **not
 currently applied** in `docker-compose.yaml`. If the OTel Collector uses
 those labels for resource attribute enrichment, that enrichment is
-inactive today — verify against `configs/otel/config.yaml` before
+inactive today — verify against `configs/otel/otel-collector-config.yaml` before
 relying on it.
 
 ## VictoriaLogs query examples

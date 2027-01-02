@@ -7,8 +7,8 @@ a versioned HTTP contract, in a hexagon of its own.
 
 It carries **no `comps`, no `OpeaComponent`, no OPEA protocol**, and imports
 nothing from `genie-ai-overlay` (the architecture test refuses a planted
-violation). The retrieval logic is PORTED from
-`genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; the TEI
+violation). The retrieval logic is PORTED from the legacy retriever
+(`genieai_retriever_arangodb.py`); the TEI
 embedding/reranking contracts and the selection policies are ported from the
 recorded query path (`components/retrieval-service/retrieval_service/adapters/` and `components/agent-service/capabilities/adapters/`). The
 legacy retriever this was ported from no longer runs as a Compose or Ansible
@@ -133,6 +133,6 @@ python -m pytest tests/ -q
 ruff check . && ruff format --check .
 ```
 
-The parity harness (`tests/test_parity_legacy_retriever.py`) proves the
-port against the legacy retriever on a live corpus; see its module
-docstring for the env it needs.
+The parity harness (`test_parity_legacy_retriever.py`) that proved the
+port against the legacy retriever was retired with it; the git history
+keeps its module docstring and the env it needed.

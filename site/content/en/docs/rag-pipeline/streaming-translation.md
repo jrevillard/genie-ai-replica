@@ -118,7 +118,7 @@ the source) is passed through verbatim, so structure **between** units
 > If you want to debug the structural fidelity on a live deployment, set
 > `LOG_LEVEL=debug` on the backend — every unit emits
 > `[STREAM-TRANSLATE] IN=… sep=… OUT_head=… OUT_tail=…` at debug level
-> (see `services/translation/stream-unit-relay.js:117`). Production logs at `LOG_LEVEL=info` are
+> (see `components/gov-chat-backend/services/translation/stream-unit-relay.js:109`). Production logs at `LOG_LEVEL=info` are
 > silent.
 
 ## Configuration
@@ -178,7 +178,7 @@ underlying model or backend.
 The feature is **request-scoped**, not deployment-wide. It activates only
 when **all three** conditions are met (the flag and the language in
 `src/domain/translation/language-request.js`, the relay in
-`services/agent-frame-writer.js`):
+`components/gov-chat-backend/services/agent-frame-writer.js`):
 
 ```javascript
 // src/domain/translation/language-request.js — the shipped parse: UNSET = ENABLED
@@ -203,7 +203,7 @@ const translationWanted = wantsTranslation(targetLanguage);
 
 On the **agentic** path (the default answering path since #3127 Phase 1)
 the per-unit relay adds a fourth condition: the translator must be
-GPU-backed (`services/agent-frame-writer.js`). Without one the units stay
+GPU-backed (`components/gov-chat-backend/services/agent-frame-writer.js`). Without one the units stay
 English. The finished answer is then translated at the end instead — by the
 GPU-only agentic leg, which runs only when a GPU translation API is
 configured (a `GPU_NODE_HOST` or an explicit translation endpoint; the

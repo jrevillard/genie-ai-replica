@@ -124,7 +124,7 @@ contract consumes:
 
 The vocabulary is CLOSED and seam-owned (ADR-005). A kind is never a client
 frame name — a module-level guard fails the import the day a kind value
-collides with one (`agent/events.py`, `BFF_FRAME_NAMES`).
+collides with one (`components/agent-service/agent/events.py`, `BFF_FRAME_NAMES`).
 
 | Kind | Payload | Meaning |
 |---|---|---|
@@ -158,7 +158,7 @@ client, not the run's bounded one.
 **A cancelled run has NO terminal event.** The cancellation propagates
 untouched (`asyncio.CancelledError`), the BFF's own teardown finalizes the
 turn, and no terminal state is fabricated for a run whose outcome is
-"stopped" (`agent/governance.py`, `agent/cancellation.py`).
+"stopped" (`components/agent-service/agent/governance.py`, `components/agent-service/agent/cancellation.py`).
 
 ## 4. The execution-version record
 
@@ -185,7 +185,7 @@ The handshake's `execution_versions` — five axes, all ids and fingerprints:
 The fingerprints are SHORT (12 hex): they identify, they do not attest.
 
 The record's shape NEVER varies: the degraded fallback (a record whose
-build failed) carries the same five axes (`agent/version_record.py`).
+build failed) carries the same five axes (`components/agent-service/agent/version_record.py`).
 
 ## 5. The client frames — the BFF's
 

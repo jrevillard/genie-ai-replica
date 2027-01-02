@@ -191,8 +191,8 @@ The full taxonomy and downstream propagation are documented in [Chat Pipeline](/
 | Feature | Implementation | Reference |
 |---------|----------------|-----------|
 | **OIDC PKCE (S256)** | `flutter_appauth` with `codeVerifier` + `codeChallenge`; no client secret (public client, RFC 8252) | `KeycloakService.authorize()` |
-| **Secure token storage** | `flutter_secure_storage` — iOS Keychain / Android `EncryptedSharedPreferences` | `TokenStorage` (`services/auth/token_storage.dart`) |
-| **Transparent refresh** | `AuthInterceptor` single-flight refresh on 401 | `services/auth/auth_interceptor.dart` |
+| **Secure token storage** | `flutter_secure_storage` — iOS Keychain / Android `EncryptedSharedPreferences` | `TokenStorage` (`mobile/genie_ai_mobile/lib/services/auth/token_storage.dart`) |
+| **Transparent refresh** | `AuthInterceptor` single-flight refresh on 401 | `mobile/genie_ai_mobile/lib/services/auth/auth_interceptor.dart` |
 | **RP-initiated logout** | `end_session_endpoint` call with `id_token_hint` + backend `/api/auth/logout` + `flutter_secure_storage.deleteAll()` | `auth_notifier.dart#logout()` |
 | **Lifecycle-aware validation** | `WidgetsBindingObserver.didChangeAppLifecycleState` → `validateTokens()` on resume | `auth_notifier.dart:564` |
 | **Custom URL scheme gating** | OIDC callback uses `<redirectScheme>://callback` registered through `RedirectUriReceiverActivity` (Android) / `CFBundleURLSchemes` (iOS); isolated from HTTPS traffic | AndroidManifest.xml, `Info.plist` |

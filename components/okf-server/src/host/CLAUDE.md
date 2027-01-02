@@ -5,7 +5,7 @@ The composition root and the DRIVING adapters (what calls INTO the app).
 - **May import**: `src/{host,domain,ports,adapters}` and `shared-lib`; gate C4
   keeps any other target off except through the equality-pinned
   `KNOWN_HOST_LEGACY_IMPORTS` ratchet (today: the two
-  `services/authz-resolver-service.js` edges, owned by #2997).
+  `components/okf-server/services/authz-resolver-service.js` edges, owned by #2997).
 - `main.js` is the entry point (`CMD ["node", "src/host/main.js"]`). It keeps
   the composition root for the app boot; `composition.js` is the per-service
   barrel the `src/host/**` modules (and the out-of-src container scripts)

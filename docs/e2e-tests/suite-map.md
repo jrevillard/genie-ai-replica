@@ -645,7 +645,7 @@ grep -rn 'authority\|redirect_uri\|post_logout' \
 
 ### Test E.4 —Image List: All External Images Documented (AC #2)
 
-Verify that all external images referenced in `docker-compose.yaml` have a corresponding pre-pull entry in `site/content/en/docs/deployment/docker-swarm-setup.md` Step 5d.
+Verify that all external images referenced in `docker-compose.yaml` have a corresponding pre-pull entry in `site/content/en/docs/deploy/docker-swarm-setup.md` Step 5d.
 
 ```bash
 # Extract unique external images from docker-compose.yaml (non-registry-prefixed)
@@ -1227,7 +1227,7 @@ curl -sk https://localhost/api-docs.json | jq '.components.securitySchemes'
 ```
 
 **On failure**:
-- Check `components/gov-chat-backend/index.js` for `securitySchemes` configuration
+- Check `components/gov-chat-backend/src/host/http/swagger/definition.js` for `securitySchemes` configuration
 - Verify environment variables `KEYCLOAK_URL` and `KEYCLOAK_REALM` are set
 - Restart the backend service after configuration changes
 

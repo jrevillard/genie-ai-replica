@@ -1,7 +1,7 @@
 # `capabilities/` — the hexagon's boundary
 
 > Audience: anyone working under `components/agent-service/capabilities/`.
-> Parent guide: `../CLAUDE.md`. Architecture rules: `tests/test_architecture.py`
+> Parent guide: `../CLAUDE.md`. Architecture rules: `components/agent-service/tests/test_architecture.py`
 > (rules L1, L2).
 
 ## Why this directory exists

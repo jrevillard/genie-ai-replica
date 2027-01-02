@@ -317,7 +317,7 @@ const redis = createRedisCacheClient();
 **Protocol:** HTTP (REST API + SSE streaming).
 
 **Backend implementation:** in-process async axios via `components/gov-chat-backend/services/agent-frame-writer.js`
-(the retired worker-thread relay, `services/opea-worker.js`, died with the
+(the retired worker-thread relay, `opea-worker.js`, died with the
 legacy-query family, #3142).
 
 **Agent service:** Python (`components/agent-service/`), port `8010` (backend side
@@ -576,7 +576,7 @@ curl -s http://kong:8001/routes | jq '.data[].paths'
 
 - Kong: `api-gateway-solution/new-config/manage-kong-config.sh`,
   `api-gateway-solution/new-config/restore-kong-config.sh`.
-- NGINX: `api-gateway-solution/nginx/conf/default.conf`,
+- NGINX: `api-gateway-solution/nginx/conf/default.conf.template`,
   `api-gateway-solution/nginx/entrypoint.sh`.
 
 ---

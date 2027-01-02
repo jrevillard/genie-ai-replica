@@ -171,7 +171,7 @@ load peaks **above 8 Gi**. That fallback cannot happen on the laptop
 overlay: it names a translation endpoint, and a named GPU API is
 **mandatory** — the backend refuses to start rather than translate
 with a model the deployment did not ask for
-(`components/gov-chat-backend/services/translation-service.js`,
+(`components/gov-chat-backend/src/host/chat/translation-service.js`,
 `selectBackend`). The 12 Gi limit is headroom for other deployments,
 not a prediction about this node.
 

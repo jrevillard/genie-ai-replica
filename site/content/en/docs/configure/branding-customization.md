@@ -140,7 +140,7 @@ Example: replace the GENIE.AI brand with a partner institution's brand:
 }
 ```
 
-Then drop your logo at `components/gov-chat-frontend/public/config/logo-mygov.jpeg` (same filename as the `app.icon.value` path, under the `public/config/` directory). On a deployed node, drop it at `/opt/genieai/config/frontend/logo-mygov.jpeg` instead — the bind mount serves it immediately, no container action needed.
+Then drop your logo under `components/gov-chat-frontend/public/config/` (same filename as the `app.icon.value` path). On a deployed node, drop it at `/opt/genieai/config/frontend/logo-mygov.jpeg` instead — the bind mount serves it immediately, no container action needed.
 
 The same file also accepts `theme.bg`, `theme.fg`, `theme.navbar.background`, `theme.navbar.text`, `theme.colors.{success,warning,danger,info}`, `theme.typography.fontFamily`, and `theme.typography.fontScale`. See [Theme System → JSON config](/docs/frontend/theme-system/#json-config) for the full schema.
 

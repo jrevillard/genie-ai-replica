@@ -73,7 +73,7 @@ contractual evidence — a fresh clone does not carry them.)
   socket fails that ingest — `Ingestion Error`, partial graph retracted,
   manual re-kick — instead of blocking the lane. The vendored per-call
   HTTP read budget stays the comps-side debt it was
-  (`genie-ai-overlay/build-patches/comps_http_budget_debt.py`), so the
+  (`build-patches/comps_http_budget_debt.py`), so the
   call itself still burns its 600 s inside the phase before the ceiling
   can act. The same node serves the El Salvador deployment, so the
   impact was not laptop-only.
@@ -299,12 +299,12 @@ contractual evidence — a fresh clone does not carry them.)
   the getter is. **4/4 green** on the 1.37 cluster (they were 4/4 red).
 - **One spec depends on the spec that ran before it** — *"navigating
   away never prompts and never loses the conversation"*
-  (`tests/e2e/chat-conversation.spec.js:524`) **fails when
+  (`tests/e2e/chatbot/chat-conversation.spec.js`) **fails when
   `chatbot/conversation-history.spec.js` ran first in the same
   Playwright run, and passes alone** — the reproduction is
   deterministic (`npx playwright test
   tests/e2e/chatbot/conversation-history.spec.js
-  tests/e2e/chat-conversation.spec.js` → 1 failed / 18 passed; the
+  tests/e2e/chatbot/chat-conversation.spec.js` → 1 failed / 18 passed; the
   chat-conversation file alone → 16/16). The page snapshot shows the
   app back on the **welcome** screen after the `goBack()` ("Just Chat"
   header, "Welcome! How can I assist you today?") — so the open
@@ -2166,7 +2166,7 @@ contractual evidence — a fresh clone does not carry them.)
     12 commits behind and still reads the old name. The deployed image
     comes from the registry (built from `main`), so the setting works;
     the branch's rebase closes the source drift.
-  - *Deferred to the deploy repo's queue* (`docs/plan-defects.md`
+  - *Deferred to the deploy repo's queue* (`docs/charts/plan-defects.md`
     P14–P18): the minikube TEMPLATE overlay's `valuesFrom` Secret
     namespace, its missing Flux wiring, the plaintext seed the Agent
     applies next to the encrypted one, and a values key the chart does
@@ -3460,7 +3460,7 @@ and the rows below name each plan and its outcome.
         button never renders; one more test of the file uses ROPC
         (`helpers/auth.js:getUserToken`) which the realm correctly
         refuses — that test needs a login-session posture instead.
-     3. `tests/e2e/chat-conversation.spec.js:515` — the conversation
+     3. `tests/e2e/chatbot/chat-conversation.spec.js` — the conversation
         header title should reflect the QuickHelp option ("Apply for
         ID") but reads "Just Chat" (the no-context fallback). Red on
         Compose = spec drift; green = a real regression on `main`.
@@ -3629,7 +3629,7 @@ the compose config, kept verbatim; backlog.
     defaults, the failure message and the parity entry all derive. The
     docling exception is a fact about the deployment topology, and it is
     currently written out in five places.
-  - *A shared `scripts/chartci.py`* for the gate scripts: the fixture reader,
+  - *A shared `chartci.py`* for the gate scripts: the fixture reader,
     the `helm template` wrapper, the workload-kind list and the YAML loader
     are written four times over, with three different return shapes.
   - *A verifier for the parity gate's `notApplicable` and `composeOnly`

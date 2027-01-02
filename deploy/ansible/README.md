@@ -280,6 +280,8 @@ in silence:
 | `deploy_opea`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
 | `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
 | `chat_streaming_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
+| `translation_cache` | `on` or `off` (or `yes` / `no`, `true` / `false`, `1` / `0`), quoted or not |
+| `email_secure` | `true` or `false` (or `1` / `0`, `yes` / `no`, `on` / `off`), quoted or not |
 | `rocm_pooling` | `true` or `false` (or `1` / `0`), quoted or not (ROCm only; unset = pooling on; validated on the app host only) |
 
 An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
@@ -296,7 +298,10 @@ cannot disagree. `okf_topic_link_enabled` renders the canonical `1` / `0`
 the same way; UNSET it renders no row at all, and the consumer's own
 default is ON (#3364). The boolean flags (`certbot_staging`, `chat_streaming_enabled`)
 render the canonical lowercase `true` / `false` their own consumers
-compare against, and `rocm_pooling` gates the ROCm tier without an `.env`
+compare against, `translation_cache` renders the `on` / `off` the backend
+compares against and `email_secure` the `true` / `false` the realm and
+the compose SMTP pin share (#3389, #3390 — the word forms map by their
+YAML-1.1 reading), and `rocm_pooling` gates the ROCm tier without an `.env`
 row of its own.
 
 Set them to one of the accepted values in `group_vars/<env>/vars.yml`.

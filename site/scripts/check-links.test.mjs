@@ -1424,12 +1424,14 @@ test('rejects a pin claim whose path escapes through a percent-encoded .. segmen
 // displayed, the decoded one is resolved). The double-dot refusal is
 // escapesRepoRoot's own decode (#3421) — its tests above keep covering
 // `%2e%2e` and the mixed `.%2e` spellings, so no escape is re-introduced here.
-test('accepts a prose path whose interior segment is a percent-encoded single dot', () => {
-  const root = rootedPage('See `docs/%2e/guide.md:1`.\n');
+test('accepts a prose path whose interior segment is a percent-encoded single dot and still checks its line range', () => {
+  const root = rootedPage('See `docs/%2e/guide.md:1` and `docs/%2e/guide.md:11`.\n');
   write(root, 'docs/guide.md', 'line\n'.repeat(10));
   const r = run(root, { repoRoot: root });
-  assert.equal(r.code, 0, r.out);
-  assert.doesNotMatch(r.out, /guide\.md/);
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /guide\.md:1\b/, r.out);
+  assert.ok(r.out.includes('docs/%2e/guide.md:11'), r.out);
+  assert.match(r.out, /past the end of docs\/%2e\/guide\.md \(10 lines\)/);
 });
 
 test('accepts every case spelling of the interior encoded single-dot segment', () => {
@@ -1449,10 +1451,26 @@ test('still reports a missing target behind an interior encoded single-dot segme
   assert.match(r.out, /does not exist/);
 });
 
-test('accepts a backend source path whose interior segment is a percent-encoded single dot', () => {
-  const root = sourcePage('See `components/gov-chat-backend/src/%2e/host/main.js:1` and `src/host/%2e/main.js:1`.\n');
+test('does not attribute a leading encoded single-dot segment as a root entry', () => {
+  // Without dropping `%2e` before `namesRootEntry`, a checkout carrying a
+  // literal `%2e/guide.md` directory would pass attribution and then check
+  // `./guide.md` at the repository root instead.
+  const root = rootedPage('See `%2e/guide.md:1`.\n');
+  write(root, '%2e/guide.md', 'line\n');
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /guide\.md/);
+});
+
+test('accepts a backend source path whose interior segment is a percent-encoded single dot and still checks its range', () => {
+  const root = sourcePage(
+    'See `components/gov-chat-backend/src/%2e/host/main.js:1`, `src/host/%2e/main.js:1` and `components/gov-chat-backend/src/%2e/host/main.js:441`.\n'
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /main\.js:1\b/, r.out);
+  assert.ok(r.out.includes('components/gov-chat-backend/src/%2e/host/main.js:441'), r.out);
+  assert.match(r.out, /past the end of components\/gov-chat-backend\/src\/%2e\/host\/main\.js \(440 lines\)/);
 });
 
 test('accepts an anchorless blob link whose path carries an interior encoded single-dot segment', () => {
@@ -1470,10 +1488,45 @@ test('accepts a pin claim whose path carries an interior encoded single-dot segm
   assert.equal(r.code, 0, r.out);
 });
 
+test('relocates a stale pin claim whose path carries an interior encoded single-dot segment and preserves its spelling', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "docs/%2e/README.md:5: docs"');
+  const r = run(root, { fix: true, repoRoot: root });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /relocated/);
+  const page = readFileSync(join(root, 'docs/operate/page.md'), 'utf8');
+  assert.match(page, /docs\/%2e\/README\.md:1: docs/);
+  const r2 = run(root, { repoRoot: root });
+  assert.equal(r2.code, 0, r2.out);
+});
+
+test('rejects a pin claim whose leading encoded single-dot segment is not a root entry', () => {
+  const root = claimPage('title: "Page"\npins:\n  - "%2e/README.md:1: docs"');
+  write(root, '%2e/README.md', 'docs\n');
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /first segment is not an entry of the repository root/);
+  assert.ok(r.out.includes('%2e/README.md:1'), r.out);
+});
+
 test('still rejects a pin claim whose encoded single-dot target is missing', () => {
   const root = claimPage('title: "Page"\npins:\n  - "docs/%2e/absent.md:1: docs"');
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 1);
   assert.match(r.out, /does not exist/);
   assert.ok(r.out.includes('docs/%2e/absent.md:1'), r.out);
+});
+
+test('never merges non-single-dot segments containing %2e into .. during resolution', () => {
+  // Whole-segment matching ensures `%2e..`, `..%2e`, `%2e.%2e` and
+  // `%252e%252e` are never rewritten into `..` and never climb out of tree.
+  const outside = outsideDir();
+  writeFileSync(join(outside, 'secret.txt'), 'top-secret\n');
+  const root = claimPage(
+    `title: "Page"\npins:\n  - "docs/%2e../${basename(outside)}/secret.txt:1: top-secret"\n  - "docs/%2e.%2e/${basename(outside)}/secret.txt:1: top-secret"\n  - "docs/%252e%252e/${basename(outside)}/secret.txt:1: top-secret"`
+  );
+  const r = run(root, { fix: true, repoRoot: root });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /relocated/);
+  assert.doesNotMatch(r.out, /escapes the repository root/);
+  assert.match(r.out, /does not exist/);
 });

@@ -1066,9 +1066,9 @@ judge_verdicts() {
   # The multi-refuse attribution needs a looped assert to name EVERY
   # refusing flag in one run (the loop continuing past a failed item);
   # that behavior is verified live on ansible-core 2.19.11 and the CI job
-  # pins ansible-core==2.19.15 (.gitlab-ci.yml) — a runner that ever
-  # halts the loop at the first failed item fails the gate LOUDLY here
-  # (named != refuses), never silently.
+  # docs:validate pins ansible-core==2.19.15 (.gitlab-ci.yml) — a runner
+  # that ever halts the loop at the first failed item fails the gate
+  # LOUDLY here (named != refuses), never silently.
   python3 - "$TMP/all-verdicts.txt" "$TMP" <<'PYEOF'
 import json, sys
 
@@ -1118,15 +1118,17 @@ log = open(sys.argv[2]).read()
 rc = int(sys.argv[3])
 k = sys.argv[4]
 # the play's fail_msg begins with the flag's name ("X is set to ...")
-named = sorted({m.group(1) for m in re.finditer(r"([a-z_]+) is set to", log)})
+named = sorted({m.group(1) for m in re.finditer(r"([a-z_][a-z0-9_]*) is set to", log)})
+if rc != 0 and not named:
+    # rc non-zero with NO fail_msg lines is not a refusal — a broken
+    # launch (bad JSON, a play-level task error, an unparsed fail_msg)
+    # must not be reported as a table-vs-play disagreement or attribution
+    # drift; dump the log tail so the failure is diagnosable on the spot.
+    sys.exit("FAIL: verdict case %s launch failed without any flag "
+             "refusal (rc %s, expected refuses %s) — debug the launch, "
+             "not the verdict tables\n%s"
+             % (k, rc, refuses, "\n".join(log.splitlines()[-20:])))
 if not refuses and rc != 0:
-    if not named:
-        # rc non-zero with NO fail_msg lines is not a refusal — a broken
-        # launch (bad JSON, a play-level task error) must not be reported
-        # as a table-vs-play disagreement.
-        sys.exit("FAIL: verdict case %s launch failed without any flag "
-                 "refusal — the play errored before asserting (rc %s); "
-                 "debug the launch, not the verdict tables" % (k, rc))
     sys.exit("FAIL: verdict case %s expected every flag to validate but the play "
              "refused (named %s) — the table and the play disagree" % (k, named))
 if refuses and rc == 0:

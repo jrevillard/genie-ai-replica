@@ -23,6 +23,7 @@ import json
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -454,9 +455,7 @@ def test_a_swapped_pointer_fails_the_census():
     so it sees it."""
     module = _load_module()
     occurrences = _shipped()
-    counts = {}
-    for pointer, _, _ in occurrences:
-        counts[pointer] = counts.get(pointer, 0) + 1
+    counts = Counter(pointer for pointer, _, _ in occurrences)
     unique = next((p for p, count in counts.items() if count == 1), None)
     assert unique is not None, "the census must hold a pointer seen once"
     swapped = [
@@ -475,9 +474,7 @@ def test_a_moved_census_fails_every_count_pin():
     occurrences = _shipped()
     files = {relative for _, relative, _ in occurrences}
 
-    counts = {}
-    for pointer, _, _ in occurrences:
-        counts[pointer] = counts.get(pointer, 0) + 1
+    counts = Counter(pointer for pointer, _, _ in occurrences)
     repeated = next((p for p, count in counts.items() if count > 1), None)
     assert repeated is not None, "the census must hold a pointer seen twice"
 
@@ -523,3 +520,317 @@ def test_a_stale_external_reference_row_fails():
         [("scripts/ci/values-schema-bools-check.py", "charts/a.yaml", 1)]
     )
     assert any("external reference" in failure for failure in failures)
+
+
+# --- chart-internal pointers (#3366) ----------------------------------------
+# A token whose first segment is a directory name under charts/ resolves
+# against a SET of bases, not one directory - the bases are what make a
+# single-base rule mis-resolve live pointers. The fixtures build on _tree,
+# with extra_files carrying whatever the tested base needs.
+
+
+def test_an_owning_chart_root_token_resolves(tmp_path):
+    """`templates/services/backend.yaml` named from the owning chart's
+    values.yaml means the owning chart's own root."""
+    root = _tree(
+        tmp_path,
+        "# see templates/services/backend.yaml\n",
+        extra_files=("charts/genieai-umbrella/templates/services/backend.yaml",),
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "templates/services/backend.yaml" in _pointers(root)
+
+
+def test_an_owning_templates_root_token_resolves(tmp_path):
+    """`_lib/_env-rows.tpl` named from a template means the owning chart's
+    templates/_lib, not the chart root."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "charts/genieai-umbrella/templates/services/agent.yaml",
+            "charts/genieai-umbrella/templates/_lib/_env-rows.tpl",
+        ),
+    )
+    agent = root / "charts/genieai-umbrella/templates/services/agent.yaml"
+    agent.write_text(
+        "key: value\n# the rows come from _lib/_env-rows.tpl\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "_lib/_env-rows.tpl" in _pointers(root)
+
+
+def test_a_sibling_chart_root_token_resolves(tmp_path):
+    """`files/genie-realm.yaml` named from the umbrella means the ASSETS
+    chart's file - the sibling chart root is a base."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "charts/genieai-umbrella/README.md",
+            "charts/genieai-assets/files/genie-realm.yaml",
+        ),
+    )
+    readme = root / "charts/genieai-umbrella/README.md"
+    readme.write_text(
+        "# the realm copy: files/genie-realm.yaml\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "files/genie-realm.yaml" in _pointers(root)
+
+
+def test_a_charts_root_token_resolves(tmp_path):
+    """`genieai-umbrella/Chart.yaml` named from charts/README.md means the
+    charts/-level path - the charts/ root is a base."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "charts/README.md",
+            "charts/genieai-umbrella/Chart.yaml",
+        ),
+    )
+    readme = root / "charts/README.md"
+    readme.write_text(
+        "# the umbrella's own chart: genieai-umbrella/Chart.yaml\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "genieai-umbrella/Chart.yaml" in _pointers(root)
+
+
+def test_a_directory_token_resolves(tmp_path):
+    """A chart-internal pointer may name a DIRECTORY: `templates/hooks` is
+    a claim about the chart's hooks directory."""
+    root = _tree(
+        tmp_path,
+        "# the hooks live in templates/hooks\n",
+        extra_files=("charts/genieai-umbrella/templates/hooks/pre-install.yaml",),
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "templates/hooks" in _pointers(root)
+
+
+def test_a_trailing_slash_token_is_normalized(tmp_path):
+    """`templates/services/` is the directory token `templates/services`:
+    the trailing slash is normalized away."""
+    root = _tree(
+        tmp_path,
+        "# rendered from templates/services/\n",
+        extra_files=("charts/genieai-umbrella/templates/services/backend.yaml",),
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "templates/services" in _pointers(root)
+
+
+def test_a_dangling_chart_internal_file_fails_naming_it(tmp_path):
+    """The mutation, chart-internal shape: the template the comment names
+    does not exist under any base."""
+    root = _tree(
+        tmp_path,
+        "# see templates/services/absent.yaml\n",
+        extra_files=("charts/genieai-umbrella/templates/services/other.yaml",),
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "templates/services/absent.yaml" in proc.stderr
+    assert "resolves under no chart" in proc.stderr
+
+
+def test_an_extensionless_unresolvable_token_is_not_a_pointer(tmp_path):
+    """The prose pair (`the hooks/test pods`) and the assets-chart
+    shorthand (`dashboards/observability/`) resolve under no base and
+    carry no extension: they are not pointers, and a rule that read them
+    would flood the census with false dangles."""
+    root = _tree(
+        tmp_path,
+        "# architecture for the tooling images the hooks/test pods download\n"
+        "# the dashboards mirror dashboards/observability/\n",
+        extra_files=(
+            "charts/genieai-umbrella/hooks/pre-install.yaml",
+            "charts/genieai-assets/files/dashboards/x.yaml",
+        ),
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "hooks/test" not in _pointers(root)
+    assert "dashboards/observability" not in _pointers(root)
+
+
+def test_a_top_level_first_segment_stays_a_repo_pointer(tmp_path):
+    """`tests` is BOTH a top-level repo entry and a directory under charts/
+    (templates/tests): a token starting with it is judged as a REPO
+    pointer, never as a chart-internal one."""
+    root = _tree(
+        tmp_path,
+        "# see tests/test_architecture.py\n",
+        extra_files=("charts/genieai-umbrella/templates/tests/test.yaml",),
+        top_level=("scripts", "tests"),
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "does not exist in this repo" in proc.stderr
+
+
+def test_prose_pairs_are_not_chart_internal_pointers(tmp_path):
+    """The discriminator is REQUIRED: "AI/ML", "OTLP/HTTP" and
+    "100m/128Mi" have no first segment that is a directory under charts/,
+    and are never pointers."""
+    root = _tree(tmp_path, "# the OTLP/HTTP receiver and the AI/ML tiers\n")
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _pointers(root) == set()
+
+
+# --- the prose scope (#3370) ------------------------------------------------
+
+
+def test_a_rules_file_pointer_is_scanned(tmp_path):
+    """A .claude/rules path in the SCOPED list is read: a rule naming a
+    dangling repo path fails like a chart comment would."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            ".claude/rules/TESTING.md",
+            "scripts/ci/values-schema-bools-check.py",
+        ),
+    )
+    rule = root / ".claude/rules/TESTING.md"
+    rule.write_text(
+        "# the gate lives at scripts/ci/values-schema-bools-check.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/values-schema-bools-check.py" in _pointers(root)
+
+
+def test_a_rules_file_dangling_pointer_fails(tmp_path):
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(".claude/rules/TESTING.md",),
+        top_level=("scripts", "components"),
+    )
+    rule = root / ".claude/rules/TESTING.md"
+    rule.write_text(
+        "# the middleware lives at components/gov-chat-backend/index.js\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "components/gov-chat-backend/index.js" in proc.stderr
+
+
+def test_a_fenced_block_in_a_rules_file_is_not_scanned(tmp_path):
+    """A fenced code block in a prose-tree markdown file is an EXAMPLE,
+    not a claim - the sibling link checker's doctrine. A fenced command's
+    path (run from a component directory, relative on purpose) must not
+    read as a dangling repo pointer."""
+    root = _tree(tmp_path, "", extra_files=(".claude/rules/TESTING.md",))
+    rule = root / ".claude/rules/TESTING.md"
+    rule.write_text(
+        "# run from the component directory:\n"
+        "```bash\n"
+        "cd components/gov-chat-backend && node --test scripts/absent-suite.js\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/absent-suite.js" not in _pointers(root)
+
+
+def test_a_fenced_block_in_chart_markdown_is_still_scanned(tmp_path):
+    """The chart tree keeps #3363's own semantics: EVERY line of a chart
+    markdown file is prose - its census was pinned that way - and a fence
+    changes nothing there."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("charts/genieai-umbrella/README.md",),
+    )
+    readme = root / "charts/genieai-umbrella/README.md"
+    readme.write_text(
+        "text\n\n"
+        "```yaml\n"
+        "# see scripts/ci/absent-gate.py\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" in proc.stderr
+
+
+def test_a_root_scoped_file_is_scanned(tmp_path):
+    """The root CLAUDE.md and README.md are SCOPED_FILES: read by name."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=("CLAUDE.md",),
+        top_level=("scripts", "deploy"),
+    )
+    claude = root / "CLAUDE.md"
+    claude.write_text(
+        "# the template: deploy/ansible/templates/env.j2\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "deploy/ansible/templates/env.j2" in proc.stderr
+
+
+def test_an_out_of_scope_tree_is_not_scanned(tmp_path):
+    """A tree outside SCOPED_TREES is not read: docs/ is deliberately out
+    (its dangling pointers are a measured, separately-planned campaign),
+    and scanning it would fail this tree's run over a pointer it decided
+    not to judge."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            "docs/notes.md",
+            "scripts/ci/values-schema-bools-check.py",
+        ),
+    )
+    note = root / "docs/notes.md"
+    note.write_text(
+        "# the gate lives at scripts/ci/absent-gate.py\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "scripts/ci/absent-gate.py" not in _pointers(root)
+
+
+def test_a_prose_file_chart_internal_token_resolves(tmp_path):
+    """The chart-internal shape applies in the prose trees too: a rule
+    naming `templates/services/backend.yaml` resolves against the chart
+    bases (no owning chart exists for a rule file - the chart roots and
+    charts/ carry it)."""
+    root = _tree(
+        tmp_path,
+        "",
+        extra_files=(
+            ".claude/rules/CHARTS.md",
+            "charts/genieai-umbrella/templates/services/backend.yaml",
+        ),
+    )
+    rule = root / ".claude/rules/CHARTS.md"
+    rule.write_text(
+        "# the backend template: templates/services/backend.yaml\n",
+        encoding="utf-8",
+    )
+    proc = _run(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "templates/services/backend.yaml" in _pointers(root)

@@ -12,7 +12,7 @@ pins:
   - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
   - "components/shared/lib/logger.js:51: const buildTransports = () => ["
   - "components/shared/lib/melt/victorialogs-client.js:520: _normalizeRows(rawRows) {"
-  - "docker-compose.yaml:3640: image: victoriametrics/victoria-logs:v1.50.0"
+  - "docker-compose.yaml:3641: image: victoriametrics/victoria-logs:v1.50.0"
 ---
 
 The **Logs tab** in the admin dashboard (reachable at

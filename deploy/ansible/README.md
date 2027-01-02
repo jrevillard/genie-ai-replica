@@ -276,7 +276,7 @@ in silence:
 
 | Flag | Accepted values |
 |------|-----------------|
-| `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
+| `agent_web_search_enabled`, `enable_observability`, `okf_enabled`, `okf_topic_link_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
 | `deploy_opea`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
 | `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
 | `chat_streaming_enabled` | `true` or `false` (or `1` / `0`), quoted or not |
@@ -292,7 +292,9 @@ the CANONICAL `1` / `0` into the `.env` — the spelling every consumer
 compares against — and the two of them that feed a derivation
 (`okf_enabled` and `agent_web_search_enabled`) read the same spelling as
 the `PII_SERVICE_ENABLED` row derives from, so a flag and its derivation
-cannot disagree. The boolean flags (`certbot_staging`, `chat_streaming_enabled`)
+cannot disagree. `okf_topic_link_enabled` renders the canonical `1` / `0`
+the same way; UNSET it renders no row at all, and the consumer's own
+default is ON (#3364). The boolean flags (`certbot_staging`, `chat_streaming_enabled`)
 render the canonical lowercase `true` / `false` their own consumers
 compare against, and `rocm_pooling` gates the ROCm tier without an `.env`
 row of its own.

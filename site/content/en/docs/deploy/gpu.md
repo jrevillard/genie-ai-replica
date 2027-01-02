@@ -11,8 +11,8 @@ owner: "docs-stewards"
 last_reviewed: 2026-11-17
 pins:
   - "docker-compose.yaml:79: hf_cache:"
-  - "docker-compose.yaml:2720: --dtype="
-  - "docker-compose.yaml:2740: hf_cache:/root/.cache/huggingface"
+  - "docker-compose.yaml:2721: --dtype="
+  - "docker-compose.yaml:2741: hf_cache:/root/.cache/huggingface"
   - "env:275: RETRIEVER_ARANGO_K=4"
 ---
 

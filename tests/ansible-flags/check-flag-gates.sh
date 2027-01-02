@@ -54,8 +54,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=21
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "rocm_pooling": 2}'
+EXPECTED_EXPRESSIONS=22
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2}'
 
 # The flags whose domain ACCEPTS the boolean spelling — every one of its
 # four forms: the capitalised form a YAML boolean takes and the lowercase
@@ -72,14 +72,14 @@ EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certb
 # spelling (the removal direction), and no other flag may accept even one
 # of them (the addition direction — a COUNT whose domain accepts a boolean
 # reads "false" as not-zero, i.e. ON).
-EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "rocm_pooling"]'
+EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "enable_observability", "okf_enabled", "okf_topic_link_enabled", "rocm_pooling"]'
 
 # The flag -> variable rows this script renders, and how many cases each
 # table carries (row renders, validation-table verdicts). PINNED for the
 # same reason: a coupling that is deleted, or a table row that is dropped,
 # narrows the coverage SILENTLY — the gate would stay green over a defect
 # it no longer probes.
-EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12]}'
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12]}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -825,11 +825,60 @@ for i, line in enumerate(lines):
 if start is None:
     sys.exit("could not find the %s row in %s" % (flag, envj2))
 block = []
+IF_RE = re.compile(r"\{%-?\s*if\s")
+ENDIF_RE = re.compile(r"\{%-?\s*endif\s")
 if "{% if" in lines[start]:
-    for line in lines[start:]:
-        block.append(line)
-        if "{% endif %}" in line:
+    # The block is followed (on the template's shared lines) by the NEXT
+    # row's own conditional: the chains run `{% endif %}{% if next ...`,
+    # so the closing endif and the next opener can sit on ONE line. Walk
+    # the if/endif balance and cut the line that closes the block at the
+    # closing endif — everything after it is another row's template, and
+    # carrying it would render a variable this gate does not bind.
+    # The same chain shape puts the PREVIOUS row's `{% endif %}` BEFORE
+    # the row's own opener on the START line: the walk begins at the
+    # row's own `{% if` and everything before it is dropped, or the
+    # leading endif would drive the balance negative and the block would
+    # swallow the rest of the template.
+    balance = 0
+    for number, line in enumerate(lines[start:], start):
+        piece = line
+        begin = 0
+        position = 0
+        if number == start:
+            own = IF_RE.search(piece)
+            if own is None:
+                sys.exit("the %s row in %s opens no conditional" % (flag, envj2))
+            begin = own.start()
+            position = own.end()
+            balance = 1
+        cut = None
+        while True:
+            next_if = IF_RE.search(piece, position)
+            next_endif = ENDIF_RE.search(piece, position)
+            if next_endif is not None and (next_if is None or next_endif.start() < next_if.start()):
+                balance -= 1
+                if balance == 0:
+                    # the endif tag runs to its own closing %} — a tag
+                    # that never closes is a malformed template, and the
+                    # diagnostic must name it, not raise a traceback
+                    close = piece.find("%}", next_endif.end())
+                    if close == -1:
+                        sys.exit("the %s row in %s carries a malformed endif tag" % (flag, envj2))
+                    cut = close + 2
+                    break
+                position = next_endif.end()
+            elif next_if is not None:
+                balance += 1
+                position = next_if.end()
+            else:
+                break
+        if cut is not None:
+            block.append(piece[begin:cut])
             break
+        block.append(piece[begin:])
+        # balance reaches 0 only where cut is set above, so a line that
+        # leaves the walk open always carries the block to the next line;
+        # the loop exhausting without a cut IS the no-closing-endif case.
     else:
         sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
 else:
@@ -949,14 +998,13 @@ CASES
 #     operator wrote unquoted (`okf_enabled: true`) reaches the template as
 #     a BOOLEAN, and Jinja rendered it "True" — a spelling no consumer reads
 #     as on. The rows must emit the canonical 1/0 whatever the operator
-#     wrote, and the PII_SERVICE_ENABLED derivation must read the SAME
-#     spelling as the row it derives from (a flag and its derivation that
-#     disagree park the sidecar while the tier is up).
-#     The rows are extracted from env.j2 and rendered through a real ansible
-#     run, and the validation table is judged on the same values.
+#     wrote. The five couplings below pin that domain against different
+#     flag->variable rows from ONE shared case body: they test the SAME
+#     spellings, so a domain change is a one-place edit instead of five
+#     copies that drift (a missed copy would silently narrow one coupling's
+#     tested domain while no pin moves).
 # ---------------------------------------------------------------------------
-check_env_row okf_enabled OKF_ENABLED \
-  "the compose replica count and the backend's strict '1' read the canonical spelling, so anything else changes what the deployment does" <<'CASES'
+SWITCH_CASES=$(cat <<'CASESDEF'
 an unquoted boolean true|true|1|accept
 a quoted true|"true"|1|accept
 an unquoted integer 1|1|1|accept
@@ -972,40 +1020,22 @@ an unset flag|unset|0|-
 # The table refuses what the row is never asked to render.
 an unreadable word|"yes"|-|refuse
 an empty string|""|0|refuse
+CASESDEF
+)
+
+check_env_row okf_enabled OKF_ENABLED \
+  "the compose replica count and the backend's strict '1' read the canonical spelling, so anything else changes what the deployment does" <<CASES
+$SWITCH_CASES
 CASES
 
 check_env_row enable_observability ENABLE_OBSERVABILITY \
-  "the observability SDKs compare against '1', so anything else changes what the deployment does" <<'CASES'
-an unquoted boolean true|true|1|accept
-a quoted true|"true"|1|accept
-an unquoted integer 1|1|1|accept
-a quoted 1|"1"|1|accept
-an unquoted boolean false|false|0|accept
-a quoted false|"false"|0|accept
-an unquoted integer 0|0|0|accept
-a quoted 0|"0"|0|accept
-a quoted capital True|"True"|1|accept
-a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
-an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+  "the observability SDKs compare against '1', so anything else changes what the deployment does" <<CASES
+$SWITCH_CASES
 CASES
 
 check_env_row agent_web_search_enabled AGENT_WEB_SEARCH_ENABLED \
-  "the compose replica count reads the canonical spelling, so anything else changes what the deployment does" <<'CASES'
-an unquoted boolean true|true|1|accept
-a quoted true|"true"|1|accept
-an unquoted integer 1|1|1|accept
-a quoted 1|"1"|1|accept
-an unquoted boolean false|false|0|accept
-a quoted false|"false"|0|accept
-an unquoted integer 0|0|0|accept
-a quoted 0|"0"|0|accept
-a quoted capital True|"True"|1|accept
-a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
-an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+  "the compose replica count reads the canonical spelling, so anything else changes what the deployment does" <<CASES
+$SWITCH_CASES
 CASES
 
 # The DERIVED row: the pii-service runs when EITHER consumer needs it, so
@@ -1014,20 +1044,8 @@ CASES
 # while the tier is up (#3362). The helper binds ONE flag (the other
 # consumer stays off), which is exactly the agreement to pin.
 check_env_row okf_enabled PII_SERVICE_ENABLED \
-  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
-an unquoted boolean true|true|1|accept
-a quoted true|"true"|1|accept
-an unquoted integer 1|1|1|accept
-a quoted 1|"1"|1|accept
-an unquoted boolean false|false|0|accept
-a quoted false|"false"|0|accept
-an unquoted integer 0|0|0|accept
-a quoted 0|"0"|0|accept
-a quoted capital True|"True"|1|accept
-a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
-an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<CASES
+$SWITCH_CASES
 CASES
 
 # The SAME derivation, read from its OTHER leg: the helper binds one flag
@@ -1037,7 +1055,18 @@ CASES
 # leg is the one a mutation hides, because the other leg's cases still
 # pass.
 check_env_row agent_web_search_enabled PII_SERVICE_ENABLED \
-  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<CASES
+$SWITCH_CASES
+CASES
+
+# The topic-link switch (#3364): the consumer reads "off" only on the exact
+# `0` (it defaults ON — every other spelling switches the LLM-cost pass
+# back on), so the row must render the canonical 1/0 whatever the operator
+# wrote. Unlike the switches above, the row is CONDITIONAL: an unset flag
+# renders NO row at all (the consumer's default-on takes over), which the
+# `absent` row pins.
+check_env_row okf_topic_link_enabled OKF_TOPIC_LINK_ENABLED \
+  "the consumer reads off only on the exact 0, so a rendered True would run the pass the operator asked to skip" <<'CASES'
 an unquoted boolean true|true|1|accept
 a quoted true|"true"|1|accept
 an unquoted integer 1|1|1|accept
@@ -1048,9 +1077,9 @@ an unquoted integer 0|0|0|accept
 a quoted 0|"0"|0|accept
 a quoted capital True|"True"|1|accept
 a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
+an unset flag|unset|absent|-
 an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+an empty string|""|1|refuse
 CASES
 
 # The COUPLINGS are pinned like the expressions: the flag -> variable rows

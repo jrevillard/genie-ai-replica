@@ -107,7 +107,7 @@ Grafana queries all three behind `/grafana/`.
 |---|---|---|---|
 | `OTEL_TRACES_SAMPLER_RATE` | 100.0 | Yes | Probability percentage applied by the collector's `probabilistic_sampler` processor. Lower for high-volume prod; raise when diagnosing. Metrics and logs are not sampled. |
 | `KONG_TRACING_SAMPLING_RATE` | 1.0 | **No** | Declared for future use. The Kong OTel plugin config in `api-gateway-solution/new-config/kong_config.json` hardcodes `sampling_rate: 1.0`, and `restore-kong-config.sh` never PATCHes `config.sampling_rate` from the env var. Treat the Kong sampling rate as fixed at 1.0 today. |
-| `KONG_TRACING_INSTRUMENTATIONS` | `request` | **No** | Injected into the Kong container's environment by `docker-compose.yaml:377` and `deploy/ansible/templates/env.j2:792`, but the Kong OTel plugin schema does not expose an `instrumentations` field — neither in `kong_config.json` nor in `restore-kong-config.sh`. The env var has no effect on what spans Kong emits. |
+| `KONG_TRACING_INSTRUMENTATIONS` | `request` | **No** | Injected into the Kong container's environment by `docker-compose.yaml:377` and `deploy/ansible/templates/env.j2:798`, but the Kong OTel plugin schema does not expose an `instrumentations` field — neither in `kong_config.json` nor in `restore-kong-config.sh`. The env var has no effect on what spans Kong emits. |
 
 ## Retention
 
@@ -127,7 +127,7 @@ exposed) with Keycloak OIDC SSO.
 
 | Variable | Default | Required | Notes |
 |---|---|---|---|
-| `GRAFANA_PORT` | `3002` | No | Optional local-debug host port (default of `${GRAFANA_PORT:-3002}` is **commented out** in `docker-compose.yaml:3794`). Grafana is normally reached via Kong `/grafana/`. Uncomment the `ports:` block for local debugging only. |
+| `GRAFANA_PORT` | `3002` | No | Optional local-debug host port (default of `${GRAFANA_PORT:-3002}` is **commented out** in `docker-compose.yaml:3795`). Grafana is normally reached via Kong `/grafana/`. Uncomment the `ports:` block for local debugging only. |
 | `GRAFANA_ADMIN_USER` | `admin` | No | Local admin username (break-glass only — the login form is disabled by `GF_AUTH_DISABLE_LOGIN_FORM=true`). |
 | `GRAFANA_ADMIN_PASSWORD` | _(empty)_ | **Yes, when enabled** | Local admin password. |
 | `KC_GRAFANA_CLIENT_ID` | `grafana` | No | Keycloak OIDC client id for Grafana SSO. Created by `keycloak-config-cli`. |

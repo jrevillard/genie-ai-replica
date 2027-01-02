@@ -560,23 +560,43 @@ const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.sta
 const namesRootEntry = (segments) => ROOT_ENTRIES.has(segments[0]);
 
 /**
- * True when a path carries a `..` segment, leading or interior. The policy is
- * the claims block's — no legitimate path needs `..` (#3412 fix review): the
- * block fails the row and the prose scans skip the path, whether or not the
- * `..` cancels inside the tree (the first-segment gate cannot see an interior
- * one; for the `src/...` and `shared/lib/...` shorthands the join target is
- * BACKEND_ROOT / components/, not REPO_ROOT). One predicate for both, so the
- * rule cannot drift (#3416).
- *
- * The percent-encoded spellings count too (#3421): a router decodes
- * `%2e`/`%2E` before its dot-segment handling (WHATWG double-dot segments —
- * `..`, `.%2e`, `%2e.`, `%2e%2e`, case-insensitive), so GitLab serves
- * `docs/%2e%2e/x` as `docs/../x` while a literal read would resolve a
- * `%2e%2e` directory. Folding the encoded forms into this one predicate
- * keeps the block failing the row and the prose scans skipping the path,
- * exactly like the literal spelling.
+ * True when one path segment is a WHATWG single-dot segment (literal `.` or
+ * percent-encoded `%2e`, any case). Strict whole-segment match: a substring
+ * rewrite across a path would merge adjacent tokens or rewrite filenames that
+ * carry `%2e` literally (#3422).
  */
-const escapesRepoRoot = (segments) => segments.some((segment) => segment.replace(/%2e/gi, '.') === '..');
+const isSingleDotSegment = (segment) => /^(?:\.|%2e)$/i.test(segment);
+
+/**
+ * True when one path segment is a WHATWG double-dot segment (`..`, `.%2e`,
+ * `%2e.`, `%2e%2e`, case-insensitive). Each `%2e` is replaced by a single `.`,
+ * so only those four forms reduce to `..`.
+ */
+const isDoubleDotSegment = (segment) => segment.replace(/%2e/gi, '.') === '..';
+
+/**
+ * Resolve a scanned path's segments in one pass: drop WHATWG single-dot
+ * segments (`.` / `%2e`, any case — #3422) and return `null` when any segment
+ * is a double-dot segment (`..`, `.%2e`, `%2e.`, `%2e%2e`, any case — #3416,
+ * #3421). The policy is the claims block's — no legitimate path needs `..`,
+ * leading or interior, whether or not the `..` cancels inside the tree (for
+ * the `src/...` and `shared/lib/...` shorthands the join target is
+ * BACKEND_ROOT / components/, not REPO_ROOT), so the claims block fails the
+ * row and the prose scans skip the path. A router decodes `%2e`/`%2E` before
+ * its dot-segment handling, so GitLab serves `docs/%2e/secret.txt` as
+ * `docs/secret.txt` and `docs/%2e%2e/x` as `docs/../x`. One pass gives all
+ * four scan sites the same collapsed segment list (reports keep the document's
+ * spelling, a leading `%2e` fails `namesRootEntry`, and non-single-dot
+ * segments like `%2e..` or `%252e%252e` are never rewritten).
+ */
+const resolveRepoSegments = (raw) => {
+  const resolved = [];
+  for (const segment of raw.split('/')) {
+    if (isDoubleDotSegment(segment)) return null;
+    if (!isSingleDotSegment(segment)) resolved.push(segment);
+  }
+  return resolved;
+};
 // The project's path on its GitLab host: a blob link is read as a path of this
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.
@@ -816,7 +836,8 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (isSourcePlaceholder(text, m.index + m[0].length)) continue;
     // A `..` segment — literal or percent-encoded — is left alone; the
     // claims block fails its own rows for the same path (#3416, #3421).
-    if (escapesRepoRoot(raw.split('/'))) continue;
+    const resolvedSegments = resolveRepoSegments(raw);
+    if (!resolvedSegments) continue;
     // `src/...` or a bare `shared/lib/...` inside another component's path
     // (e.g. gov-chat-frontend) is not a repository-relative path.
     const isBackendRelative = raw.startsWith('src/');
@@ -824,10 +845,10 @@ function checkSourcePaths(file, lineNo, text, spans) {
     const previous = text.slice(Math.max(0, m.index - 2), m.index);
     if ((isBackendRelative || isBareShared) && /[A-Za-z0-9_-]\/$/.test(previous)) continue;
     const full = isBackendRelative
-      ? join(BACKEND_ROOT, raw)
+      ? join(BACKEND_ROOT, ...resolvedSegments)
       : isBareShared
-        ? join(REPO_ROOT, 'components', raw)
-        : join(REPO_ROOT, raw);
+        ? join(REPO_ROOT, 'components', ...resolvedSegments)
+        : join(REPO_ROOT, ...resolvedSegments);
     checkSourcePath(report, raw, full, m[2]);
   }
   for (const m of text.matchAll(PINNED_REPO_PATH)) {
@@ -842,11 +863,11 @@ function checkSourcePaths(file, lineNo, text, spans) {
     // The scan above owns a path that starts under the backend or the shared library.
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;
     if (raw.includes('...') || raw.includes('node_modules')) continue;
-    const segments = raw.split('/');
-    if (!namesRootEntry(segments)) continue;
     // A `..` segment — literal or percent-encoded — is left alone; the
     // claims block fails its own rows for the same path (#3416, #3421).
-    if (escapesRepoRoot(segments)) continue;
+    const resolvedSegments = resolveRepoSegments(raw);
+    if (!resolvedSegments) continue;
+    if (!namesRootEntry(resolvedSegments)) continue;
     // A bare name in prose that is a directory of the root (`site:1313`,
     // `charts:0.2.149`) is a port or a version, never a line reference. A pin
     // on a directory is never valid, so nothing is lost by leaving it alone.
@@ -854,7 +875,7 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (raw === m[1] && !raw.includes('/') && sourceStat(join(REPO_ROOT, raw))?.isDirectory()) {
       continue;
     }
-    checkSourcePath(report, raw, join(REPO_ROOT, raw), m[2]);
+    checkSourcePath(report, raw, join(REPO_ROOT, ...resolvedSegments), m[2]);
   }
   // An anchorless blob link to this project (no line pin) still claims the
   // file: the file must exist in the tree. Every match that carries a line
@@ -875,14 +896,14 @@ function checkSourcePaths(file, lineNo, text, spans) {
     const path = m[2].replace(/[.,;:]+$/, '');
     if (SOURCE_PATH_FAMILY.test(path)) continue;
     if (path.includes('...') || path.includes('node_modules')) continue;
-    const segments = path.split('/');
-    if (!namesRootEntry(segments)) continue;
     // A `..` segment — literal or percent-encoded — is left alone; the
     // claims block fails its own rows for the same path (#3416, #3421).
-    if (escapesRepoRoot(segments)) continue;
+    const resolvedSegments = resolveRepoSegments(path);
+    if (!resolvedSegments) continue;
+    if (!namesRootEntry(resolvedSegments)) continue;
     // With no pin spec the shared entry reports exactly the one claim this
     // shape makes: the file exists (a directory target is silently fine).
-    checkSourcePath(report, path, join(REPO_ROOT, path), undefined);
+    checkSourcePath(report, path, join(REPO_ROOT, ...resolvedSegments), undefined);
   }
   // A labeled blob link to this project whose LABEL carries a line pin
   // states that pin twice — in the label and in the #L anchor (#3378).  Prose
@@ -1143,24 +1164,27 @@ for (const file of files) {
     // `join(REPO_ROOT, raw)` would collapse `../` onto a file the repository
     // does not carry, and a `.env` row would read a file only a local
     // checkout has, red in CI and green on a laptop (#3412 review).
-    const segments = raw.split('/');
-    if (!namesRootEntry(segments)) {
-      claim.reason = "the pin path's first segment is not an entry of the repository root";
-      pinClaims.push(claim);
-      continue;
-    }
     // The first-segment gate misses a mid-path escape: join(REPO_ROOT, raw)
     // collapses `docs/../../secret.txt` onto a file outside the tree. No
     // legitimate claim row needs `..` — literal or percent-encoded — so any
     // such interior segment fails the row (#3412 fix review, #3421).
-    if (escapesRepoRoot(segments)) {
+    const resolvedSegments = resolveRepoSegments(raw);
+    if (!resolvedSegments) {
       claim.reason = 'the pin path escapes the repository root';
+      pinClaims.push(claim);
+      continue;
+    }
+    // Single-dot segments (`.` / `%2e`, any case) already dropped above
+    // (#3422), so a leading `%2e` cannot slip past `namesRootEntry` and
+    // resolve against the repository root as `.`.
+    if (!namesRootEntry(resolvedSegments)) {
+      claim.reason = "the pin path's first segment is not an entry of the repository root";
       pinClaims.push(claim);
       continue;
     }
     // Existence and range are the source-path scan's ladder — delegate to it
     // so the two can never disagree — and add only the content check.
-    const full = join(REPO_ROOT, raw);
+    const full = join(REPO_ROOT, ...resolvedSegments);
     checkSourcePath(
       (_path, reason) => {
         claim.reason = reason;

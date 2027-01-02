@@ -140,6 +140,8 @@ components/gov-chat-frontend/public/config/theme-variables.css
 components/gov-chat-frontend/public/index.html
 components/gov-chat-frontend/src/adapters/http/axios-instance.js
 components/gov-chat-frontend/src/adapters/http/base-url.js
+components/gov-chat-frontend/src/adapters/http/index.js
+components/gov-chat-frontend/src/ports/api-client.js
 components/gov-chat-frontend/src/components/SearchableCountryDropdown.vue
 components/gov-chat-frontend/src/components/UserProfileComponent.vue
 components/gov-chat-frontend/src/components/ds/Button.vue

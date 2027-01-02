@@ -288,7 +288,7 @@ The skin-tone selector on the feedback dialog is keyboard-operable via click; ea
 |---------|-------|-----|
 | Stream starts but no tokens appear | Backend returned 200 with empty body, or the SSE parser skipped all frames. | Check DevTools Network → the `/queries/stream` request. If `text/event-stream` is missing, the backend is misconfigured. |
 | Stream cuts off mid-response | Network blip, server restart, or the user's tab went to sleep. | The message stays in `isStreaming=true` state with partial content. The user can click retry (re-sends the prompt). |
-| Token expired mid-stream | The `Authorization: Bearer` header was rejected after rotation. | `httpService` 401 interceptor should re-auth; verify the silent-renew callback is registered (`store/modules/auth.js:37-53`). |
+| Token expired mid-stream | The `Authorization: Bearer` header was rejected after rotation. | The HTTP adapter's 401 interceptor (`components/gov-chat-frontend/src/adapters/http/axios-instance.js`) should re-auth; verify the silent-renew callback is registered (`store/modules/auth.js`). |
 | Confidence chip missing | Backend never sent the `metadata` frame, or sent `confidence_score: null`. | Inspect the SSE frames; both are valid (chip is gated on `confidenceScore != null && isGrounded !== false`). |
 | Grounding flag stays after a fix | The bot message's `isGrounded` is sticky once metadata arrives. | Re-send the message — each response carries fresh metadata. |
 | PDF export is empty | The chat history has no `marked.parse`-able content (e.g. only user messages). | Export requires at least one bot message; user-only chats are skipped with a toast. |

@@ -311,7 +311,7 @@ The auth getters (`accessToken`, `currentUser`, `isAuthenticated`) and the chatH
 |---------|------|----------------|
 | `keycloakAuthService` | `src/services/keycloakAuthService.js` | `oidc-client-ts` `UserManager` wrapper. Token storage in memory plus the per-tab and cross-tab-handoff footprints; silent renew; `/callback` processing; logout redirect. |
 | `chatHistoryService` | `src/services/chatHistoryService.js` | Folder + conversation CRUD against the backend BFF. `moveConversation(chatId, fromFolderId, toFolderId)`, `getFolder(folderId)`, `getUserFolders()`. |
-| `httpService` | `src/services/httpService.js` | Axios client with 401 retry and auth headers. |
+| `apiClient` (HTTP adapter) | `components/gov-chat-frontend/src/adapters/http/axios-instance.js`, `base-url.js`, `api-client.js`, `index.js` | Axios transport behind the frontend's `api-client` port (`components/gov-chat-frontend/src/ports/api-client.js`) with Bearer auth headers, 401 silent-refresh retry, and normalized errors. |
 
 The auth store itself **never** touches `localStorage`; the `keycloakAuthService` keeps tokens in memory and adds two documented footprints of its own — the per-tab oidc store in `sessionStorage` and the cross-tab renew handoff in `localStorage` (`genie.renew.user`) — plus the `genie_post_logout` block-flag. The chatHistory store does the opposite: it is persisted to `localStorage` via the plugin, but the underlying service calls the backend for anything user-visible.
 

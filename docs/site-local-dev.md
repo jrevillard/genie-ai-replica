@@ -95,7 +95,7 @@ not a directory.
 ```bash
 cd site
 node scripts/check-links.mjs            # report broken / redirect-only links
-node scripts/check-links.mjs --fix      # rewrite the links that can be repaired
+node scripts/check-links.mjs --fix      # rewrite repairable links, relocate repairable pin claims
 node --test scripts/check-links.test.mjs
 ```
 

@@ -136,12 +136,14 @@
 //   owned conversations with their messages, message-query, category and
 //   file-mapping rows, the queries their iss_sub owns (the Q&A records
 //   carrying the feedback), owned folders, and every edge anchored on
-//   either side. Contract: ownership is `edge.role == 'owner'` on both
-//   legs — a reset never destroys a row another user owns; a null issSub
-//   skips the queries leg; analytics rows stay (derived data, not chat
-//   history). Returns the per-kind removal counts (all removed edges
-//   lumped together). Semantics narrative: see purgeUserChatGraph in the
-//   ArangoDB adapter.
+//   either side — including edges OTHER users hold to a purged owned
+//   conversation or folder (they target a removed row; the target set is
+//   owner-derived, so a shared row's own edges are never swept). Contract:
+//   ownership is `edge.role == 'owner'` on both legs — a reset never
+//   destroys a row another user owns; a null issSub skips the queries
+//   leg; analytics rows stay (derived data, not chat history). Returns
+//   the per-kind removal counts (all removed edges lumped together).
+//   Semantics narrative: see purgeUserChatGraph in the ArangoDB adapter.
 // @property {(conversationId: string, messageId: string) => Promise<number>} deleteMessageGraph
 //   Removes, in one transaction, ONE message of the conversation: the
 //   message-query edges pointing at it, its reference-document rows, the

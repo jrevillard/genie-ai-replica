@@ -1375,6 +1375,43 @@ describe('adapters/arangodb conversation-store', () => {
     expect(ownerOccurrences).toBe(4);
   });
 
+  it('sweeps other users edges that target the purged conversations and folders (#3391)', async () => {
+    const db = fakeDb();
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    trx.step.mockImplementation(async (fn) => fn());
+    db.query.mockImplementation((template) => {
+      const row = template.query.includes('RETURN { convIds')
+        ? { convIds: ['conversations/c1'], folderIds: ['folders/f1'], convKeys: ['c1'], msgIds: [], queryIds: [] }
+        : { conversations: 1, messages: 0, folders: 1, queries: 0, edges: 3 };
+      return Promise.resolve({ next: jest.fn().mockResolvedValue(row) });
+    });
+
+    await createConversationStore({ getDb: () => db }).purgeUserChatGraph({ userKey: 'u1', issSub: null });
+
+    const readTemplate = db.query.mock.calls
+      .map(([template]) => template.query)
+      .find((q) => q.includes('RETURN { convIds'));
+    const removalTemplate = db.query.mock.calls
+      .map(([template]) => template.query)
+      .find((q) => !q.includes('RETURN { convIds'));
+
+    // The id-set reads stay owner-filtered — a shared edge must never feed
+    // the purge sets (#2441).
+    expect(readTemplate).not.toContain('edge._to IN');
+
+    // Another user's viewer/editor edge to a purged OWNED conversation or
+    // folder targets a removed row — garbage, swept with the purge. One
+    // sweep leg per user-edge collection, anchored on the owner-derived
+    // id set (never a fresh scan of the edge collection).
+    expect(removalTemplate).toMatch(
+      /FOR edge IN userConversations FILTER \(edge\._from == @\w+ AND edge\.role == 'owner'\) OR edge\._to IN @\w+/
+    );
+    expect(removalTemplate).toMatch(
+      /FOR edge IN userFolders FILTER \(edge\._from == @\w+ AND edge\.role == 'owner'\) OR edge\._to IN @\w+/
+    );
+  });
+
   it('skips the queries leg when the caller carries no iss_sub', async () => {
     const db = fakeDb();
     const trx = fakeTransaction();

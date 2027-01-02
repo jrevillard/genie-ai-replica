@@ -564,9 +564,10 @@ catch-all `/api` route. **Auth required**: **Yes** on every endpoint.
 }
 ```
 
-**`DELETE /folders/:folderId`** performs a **cascade soft-delete** on
-every conversation in it (the conversations are not hard-deleted — they
-survive a folder-recreate). See [Deletion semantics](#deletion-semantics).
+**`DELETE /folders/:folderId`** hard-deletes the folder and its membership
+edges; with `?deleteContents=true` every conversation in it (and in its
+subfolders) is hard-deleted exactly like a direct conversation delete —
+no restore path. See [Deletion semantics](#deletion-semantics).
 
 **`POST /conversations/:conversationId/messages`** body:
 
@@ -1141,24 +1142,27 @@ paging deep.
 
 ## Deletion semantics
 
-The BFF uses soft-delete for users, conversations, folders, files and
-labels — but NOT for the service-category tree, whose delete is permanent
+The only soft-delete on the BFF is the user record's: `/api/me/delete`
+keeps a tombstone (`deleted=true`, PII nullified). Conversations, folders,
+messages, files, labels and the service-category tree are all hard-deleted
 (see the table). Check the table when in doubt.
 
 | Endpoint                                                                | Behavior                                                                                                                                                                                                                           |
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /api/me/delete`                                                   | **Soft-delete with PII nullification** — Keycloak user is deleted, ArangoDB user is marked `deleted=true` and every PII field is overwritten with `null`. Irreversible. Subsequent requests with cached tokens return `FORBIDDEN`. |
-| `POST /api/me/reset-data`                                               | **Reset profile data** — clears custom profile fields but preserves `email`, `createdAt`, and Keycloak credentials so JIT re-bootstraps on next login. Reversible (re-login recreates).                                            |
-| `DELETE /api/chat/conversations/:id`                                    | **Soft-delete conversation** — sets `deleted=true` on the conversation; messages remain in ArangoDB but are filtered out by reads.                                                                                                 |
-| `DELETE /api/chat/folders/:folderId`                                    | **Cascade soft-delete** — sets `deleted=true` on the folder AND every conversation in it. Conversations are not hard-deleted; restoring the folder restores membership.                                                            |
+| `POST /api/me/reset-data`                                               | **Reset profile data and purge chat history** — clears custom profile fields but preserves `email`, `createdAt`, and Keycloak credentials so JIT re-bootstraps on next login (that half is reversible). It also purges the user's server-side chat history — conversations, messages, folders, queries and their feedback; analytics rows stay. The chat purge is not reversible. |
+| `DELETE /api/chat/conversations/:id`                                    | **Hard delete** — the conversation, its messages, their query-message edges, its category and folder edges, its file mappings and every user edge to it (including other users' shared viewer/editor edges) are removed in one transaction. No recovery path. |
+| `DELETE /api/chat/folders/:folderId`                                    | **Hard delete** — the folder and its membership edges (every user's user-folder edge, the folder-conversation links) are removed; subfolders are re-parented to the root. With `?deleteContents=true` every conversation in the folder and its subfolders is hard-deleted (same transaction shape as the conversation row above). No recovery path. |
 | `DELETE /api/chat/conversations/:conversationId/messages/:messageId`   | **Hard delete of one saved message** — the message document, its query-message edges and its reference-document rows are removed in one transaction, and the conversation's message count is decremented. Idempotent (an already-gone message answers `deleted=false`); no recovery path. |
-| `DELETE /api/files/:fileId`                                             | **Soft-delete file** — sets `deleted=true` on the file document; the underlying upload stays on disk until the periodic GC sweep.                                                                                                  |
+| `DELETE /api/files/:fileId`                                             | **Hard delete** (document-repository service) — the file's metadata document, the physical upload and its crawl job/log/metric rows are removed. A file still serving the corpus is refused (409) until it is retracted. No recovery path. |
 | `DELETE /api/service-categories/:categoryId` and `/services/:serviceId` | **Hard delete** — the service/category document, its translation documents and their graph edges are permanently removed. There is no `deleted` marker and no recovery path; deleting a category cascades to all of its services.  |
-| `DELETE /api/labels/:labelId`                                           | **Soft-delete** — the label and any descendants are marked deleted; `/api/labels/:labelId/with-children` cascades the soft-delete explicitly.                                                                                      |
+| `DELETE /api/labels/:labelId`                                           | **Hard delete** (document-repository service) — the label document is removed; `/api/labels/:labelId/with-children` removes the label and all its descendants. No recovery path.                                                   |
 
-The **permanent** deletes on the BFF are the service-category tree's and a
-saved chat message's (above); every other delete keeps a recovery path or a
-`deleted` marker.
+Every delete in this table is permanent. The user erase
+(`POST /api/me/delete`) keeps the tombstone (PII nullified, blocked
+re-registration) but is itself irreversible; chat history and feedback
+survive it — purge them first with `POST /api/me/reset-data` if that is
+not the intended end state.
 GDPR right-to-erasure is satisfied by `POST /api/me/delete`.
 
 ## Error response format

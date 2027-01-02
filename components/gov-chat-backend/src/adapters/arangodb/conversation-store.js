@@ -49,9 +49,13 @@ const queryLinkTraversal = (messageRef) => aql`
 
 // The ONE ownership predicate of the chat purge (#1473, the #2441 rule):
 // the caller's OWNER edge. A shared (viewer/editor) edge gives access, not
-// ownership. The id-set reads and the ownership-edge removals of
-// purgeUserChatGraph MUST use this same predicate — drift would delete a
-// shared row or leave an owned document dangling. `fromRef` is an AQL
+// ownership. The id-set reads and the ownership legs of purgeUserChatGraph
+// MUST use this same predicate — drift would delete a shared row or leave
+// an owned document dangling. Each user-edge removal adds a SWEEP leg,
+// `OR edge._to IN <the owner-derived purged ids>` (#3391): an edge
+// targeting a removed conversation or folder is garbage and goes with the
+// purge, whatever user holds it — the target set is the owner-derived one,
+// so a row another user still owns is never swept. `fromRef` is an AQL
 // fragment naming the user document id (a bound value or an AQL variable).
 const ownerEdgeFrom = (fromRef) => aql`edge._from == ${fromRef} AND edge.role == 'owner'`;
 
@@ -1273,8 +1277,13 @@ function createConversationStore({ getDb }) {
     // edge.role == 'owner' — the #2441 predicate: a shared (viewer/editor)
     // edge gives ACCESS, not ownership, so a reset must never destroy a
     // conversation or folder another user created and shared (the id sets
-    // and the ownership-edge removals use the same filter, so no shared
-    // row is removed and no owned document is left dangling). The id sets
+    // and the ownership legs use the same filter, so no shared row is
+    // removed and no owned document is left dangling). Each user-edge
+    // removal adds a sweep leg on the target id (#3391): another user's
+    // viewer/editor edge to a purged OWNED conversation or folder points
+    // at a removed row — garbage — and is removed with the purge; the
+    // target set is owner-derived, so a shared row's own edges are never
+    // swept. The id sets
     // are read in the first step and bound into the removal query, so the
     // removal can never race past a set it already computed. Analytics rows are NOT
     // touched: they are derived data, and the reset contract
@@ -1337,8 +1346,8 @@ function createConversationStore({ getDb }) {
               LET removedCategories = (FOR edge IN conversationCategories FILTER edge._from IN ${sets.convIds} REMOVE edge IN conversationCategories RETURN 1)
               LET removedFiles = (FOR doc IN conversationFiles FILTER doc.conversationId IN ${sets.convKeys} REMOVE doc IN conversationFiles RETURN 1)
               LET removedFolderConversations = (FOR edge IN folderConversations FILTER edge._to IN ${sets.convIds} OR edge._from IN ${sets.folderIds} REMOVE edge IN folderConversations RETURN 1)
-              LET removedUserConversations = (FOR edge IN userConversations FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userConversations RETURN 1)
-              LET removedUserFolders = (FOR edge IN userFolders FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userFolders RETURN 1)
+              LET removedUserConversations = (FOR edge IN userConversations FILTER (${ownerEdgeFrom(uid)}) OR edge._to IN ${sets.convIds} REMOVE edge IN userConversations RETURN 1)
+              LET removedUserFolders = (FOR edge IN userFolders FILTER (${ownerEdgeFrom(uid)}) OR edge._to IN ${sets.folderIds} REMOVE edge IN userFolders RETURN 1)
               LET removedConversations = (FOR c IN conversations FILTER c._id IN ${sets.convIds} REMOVE c IN conversations RETURN 1)
               LET removedFolders = (FOR f IN folders FILTER f._id IN ${sets.folderIds} REMOVE f IN folders RETURN 1)
               RETURN {

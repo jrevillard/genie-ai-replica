@@ -76,7 +76,6 @@ Express request handling, middleware, and ArangoDB queries (instrumented in
 |---|---|---|
 | `http_requests_total` | Counter | `http.method`, `http.status_code`, `http.route` (route template — no PII). |
 | `http_request_duration_seconds` | Histogram | Same as above, units in seconds. |
-| `log_record_dropped_total` | Counter | `reason` ∈ `{queue_full, otlp_unreachable, observability_disabled}` (cardinality-bounded enum from `components/shared/lib/metrics.js`). |
 
 ### Dataprep (Python/OPEA) — `with with_span(name, attributes={…}) as span:`
 

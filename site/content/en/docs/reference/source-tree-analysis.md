@@ -86,110 +86,76 @@ genie-ai/
 ```
 components/gov-chat-frontend/
 ├── public/                     # Static assets served directly
-│   ├── config/                 # Quick help configuration
-│   └── icons/                  # SVG icons (downloads, etc.)
-├── scripts/                    # Build and utility scripts
+│   ├── config/                 # Runtime branding, theme-variables.css, quickhelp/
+│   ├── icons/                  # UI icons (SVG, profile1-8.png, downloads/)
+│   └── runtime/                # Runtime config mount point
+├── scripts/                    # Build and utility scripts (validate-config-schema.js)
 ├── src/                        # Main application source
-│   ├── __tests__/              # Unit tests
-│   │   └── store/              # Store module tests
-│   ├── adapters/               # Transport adapters
-│   │   └── http/               # Axios instance, API client, base URL
-│   ├── assets/                 # Images, fonts, static resources
-│   ├── components/             # Reusable Vue components
-│   │   ├── ds/                 # Design System components
-│   │   │   ├── Button.vue      # DS button component
-│   │   │   ├── Card.vue        # DS card component
-│   │   │   ├── Input.vue       # DS input component
-│   │   │   ├── Modal.vue       # DS modal component
-│   │   │   ├── Select.vue      # DS select component
-│   │   │   ├── Spinner.vue     # DS loading spinner
-│   │   │   ├── StateDisplay.vue # DS state display (empty/error/loading)
-│   │   │   ├── Tabs.vue        # DS tab component
-│   │   │   ├── Pill.vue        # DS pill/tag component
-│   │   │   ├── Combobox.vue    # DS combobox component
-│   │   │   ├── FormGroup.vue   # DS form group wrapper
-│   │   │   └── StatusTag.vue   # DS status tag component
-│   │   ├── AnalyticsComponent.vue         # Analytics page
-│   │   ├── AnalyticsDashboard.vue         # Unified analytics dashboard
-│   │   ├── ChatHistoryComponent.vue       # Chat history sidebar
-│   │   ├── NavBarComponent.vue            # Top navigation bar
-│   │   ├── SideBarComponent.vue           # Main sidebar
-│   │   ├── RightSideBarComponent.vue      # Right sidebar (file details)
-│   │   ├── ServiceTreePanelComponent.vue  # Service category tree
-│   │   ├── ServiceCategoryPanelComponent.vue # Service category panel
-│   │   ├── UploadFilesDialog.vue          # File upload dialog
-│   │   ├── FileUploadComponent.vue        # File upload widget
-│   │   ├── FileDetailsDialog.vue          # File details modal
-│   │   ├── AddFromLinkDialog.vue          # Add document from URL
-│   │   ├── ConfirmDialog.vue              # Generic confirmation dialog
-│   │   ├── ModalDialog.vue                # Generic modal wrapper
-│   │   ├── OperationResultsModal.vue      # Operation results display
-│   │   ├── LogSearchDialog.vue            # Log search dialog
-│   │   ├── SplashScreen.vue               # Splash/loading screen
-│   │   ├── LanguageSelector.vue           # Language switcher
-│   │   └── SearchableCountryDropdown.vue  # Country selector
-│   ├── composables/               # Vue 3 composition API functions
-│   ├── config/                    # Application configuration
-│   ├── i18n/                      # Internationalization
-│   │   └── locales/               # Translation files
-│   │       ├── en.js              # English (source of truth)
-│   │       ├── fr.js              # French
-│   │       ├── es.js              # Spanish
-│   │       ├── sw.js              # Swahili
-│   │       ├── ar.js              # Arabic
-│   │       ├── pt.js              # Portuguese
-│   │       ├── ru.js              # Russian
-│   │       ├── de.js              # German
-│   │       ├── zh.js              # Chinese
-│   │       ├── th.js              # Thai
-│   │       ├── bn.js              # Bengali
-│   │       └── id.js              # Indonesian
-│   ├── services/                  # API service layer
-│   │   ├── keycloakAuthService.js # Keycloak OIDC integration
-│   │   ├── chatbotService.js      # Chat API client
-│   │   ├── fileService.js         # File upload/download
-│   │   ├── documentFileService.js # Document management
-│   │   ├── analyticsService.js    # Analytics API client
-│   │   ├── adminDashboardService.js # Admin API client
-│   │   ├── userService.js         # User profile API
-│   │   ├── userProfileService.js  # User profile (singleton)
-│   │   ├── serviceTreeService.js  # Service category tree
-│   │   ├── labelService.js        # Document labels
-│   │   ├── notificationService.js # Toast notifications
-│   │   ├── weatherService.js      # Weather widget
-│   │   ├── databaseOperationsService.js # DB operations
-│   │   └── index.js               # Service exports
-│   ├── store/                     # Vuex state management
-│   │   └── modules/               # Vuex modules
-│   │       └── auth.js            # Authentication state
-│   ├── utils/                     # Utility functions
-│   ├── views/                     # Page-level components
-│   │   ├── DashboardView.vue      # Main dashboard page
-│   │   └── CallbackView.vue       # OIDC callback handler
-│   ├── App.vue                    # Root component
-│   ├── main.js                    # Application entry point
-│   ├── router.js                  # Vue Router configuration
-│   ├── eventBus.js                # Event bus for component communication
-│   ├── fileDialogSafe.js          # File dialog utilities
-│   ├── theme-variables.css        # CSS custom properties (colors, spacing)
-│   ├── theme-components.css       # Component-specific theme styles
-│   └── charts-apex-overrides.css  # ApexCharts customization
-├── .eslintrc.json                 # ESLint configuration
-├── package.json                   # Dependencies and scripts
-├── vue.config.js                  # Vue CLI build configuration
-├── Dockerfile                     # Container image
-└── README.md                      # Component documentation
+│   ├── __tests__/              # Unit tests (Jest)
+│   ├── adapters/               # Transport adapters (hexagon)
+│   │   └── http/               # axios-instance.js, api-client.js, base-url.js, index.js
+│   ├── assets/                 # Images, SVGs, global-theme.css
+│   ├── components/             # Reusable Vue components (see UI Component Inventory for full catalogue)
+│   │   ├── admin/              # Admin console panels and QueryInspector/
+│   │   ├── charts/             # ApexCharts analytics widgets
+│   │   ├── ds/                 # Design System primitives (CI-pinned inventory)
+│   │   ├── okf/                # OKF Studio views, wizard, steps, and concept editor
+│   │   └── *.vue               # Top-level chat, sidebar, dialogs, analytics, admin, profile, and settings views
+│   ├── composables/            # Vue 3 composition functions (sidebarLayout.js, useChartTheme.js)
+│   ├── config/                 # Application configuration (languageConfig.js, oidcConfig.js)
+│   ├── core/                   # Leaf modules below all layers (eventBus.js)
+│   ├── i18n/                   # Internationalization (index.js, instance.js, whitelist.js)
+│   │   └── locales/            # 12 locale files (en.js source of truth, ar, bn, de, es, fr, id, pt, ru, sw, th, zh)
+│   ├── mixins/                 # Shared Vue mixins (translateMixin.js, evalContextSurfaceMixin.js)
+│   ├── ports/                  # Capability contracts (api-client.js)
+│   ├── services/               # Domain API services (keycloakAuthService, chatbotService,
+│   │                           #   chatHistoryService, fileService, documentFileService,
+│   │                           #   analyticsService, adminDashboardService, userService,
+│   │                           #   userProfileService, serviceTreeService, labelService,
+│   │                           #   notificationService, weatherService, databaseOperationsService,
+│   │                           #   studioService, repoOkfService, conceptService, evalContextService,
+│   │                           #   ragasService, index.js, etc.)
+│   ├── store/                  # Vuex state management
+│   │   ├── index.js            # Store entry point and localStorage persistence plugin
+│   │   ├── chatHistoryStore.js # Chat history module
+│   │   └── modules/            # auth.js, conversation.js, okf.js, status.js
+│   ├── styles/                 # Additive visual-effects layer (genie-visual-effects.css)
+│   ├── utils/                  # Shared utilities (ThemeManager, configResolver, documentStatus,
+│   │                           #   document-opener, localeDetection, okfCitation, etc.)
+│   ├── views/                  # Page-level components
+│   │   ├── DashboardView.vue   # Main dashboard page
+│   │   └── CallbackView.vue    # OIDC callback handler
+│   ├── App.vue                 # Root component
+│   ├── main.js                 # Application entry point
+│   ├── router.js               # Vue Router configuration and OIDC guard
+│   ├── config-loader.js        # Runtime window.APP_CONFIG loader
+│   ├── config-error-screen.js  # Boot-time config error screen
+│   ├── eventBus.js             # Legacy event-bus shim (forwards to core/eventBus.js)
+│   ├── fileDialogSafe.js       # File dialog utilities
+│   ├── theme-components.css    # Component-specific theme styles
+│   └── charts-apex-overrides.css # ApexCharts customization
+├── .eslintrc.cjs               # Legacy ESLint configuration
+├── eslint.config.js            # ESLint flat configuration
+├── babel.config.js             # Babel configuration
+├── jest.config.js              # Jest test configuration
+├── jsconfig.json               # Editor path aliases
+├── package.json                # Dependencies and scripts
+├── vue.config.js               # Vue CLI build configuration
+├── docker-entrypoint.sh        # Container startup script (generates runtime config.js)
+├── Dockerfile                  # Container image
+├── nginx.conf                  # In-container static file server config
+└── README.md                   # Component documentation
 ```
 
 ### Entry Points
 
 - **`src/main.js`**: Application bootstrap, Vue app initialization, plugin registration
 - **`src/App.vue`**: Root component with router-view
-- **`src/router.js`**: Route definitions (DashboardView, CallbackView)
+- **`src/router.js`**: Route definitions (DashboardView, CallbackView, UnifiedAnalytics, UserProfileComponent, SettingsComponent, AdminDashboard)
 
 ### Key Integration Points
 
-- **Backend API:** Via `/api/*` routes through Kong gateway (configured in `components/gov-chat-frontend/src/adapters/http/axios-instance.js` and `components/gov-chat-frontend/src/adapters/http/base-url.js`)
+- **Backend API:** Requests target `window.APP_CONFIG.apiUrl` (default `/api`) via `components/gov-chat-frontend/src/adapters/http/` (`api-client.js`, `base-url.js`, `axios-instance.js`); gateway `/api/*` routing is configured in `api-gateway-solution/` and the Helm charts
 - **Keycloak:** OIDC authentication flow (`src/services/keycloakAuthService.js`)
 - **i18n:** Translations synced with backend ArangoDB collections
 - **ArangoDB:** Direct vector search for service categories (via backend proxy)
@@ -275,45 +241,46 @@ components/gov-chat-backend/
 
 ```
 components/document-repository/
-├── __tests__/                    # Unit tests
-├── constants/                    # Application constants
-├── controllers/                  # HTTP request handlers
-├── design/                       # Design documentation
-├── middleware/                   # Express middleware
-├── routes/                       # API route definitions
-├── services/                     # Business logic layer
-│   └── translation/              # Translation configuration
-│       └── language-maps/        # Language mapping files
-├── scripts/                      # Utility scripts
-│   ├── migrations/               # Database migrations
-│   └── new-schema-scripts/       # Schema update scripts
-├── test-fixtures/                # Test data
-├── tests/                        # Integration tests
-├── uploads/                      # Temporary upload directory (gitignored)
-├── config.js                     # Environment configuration
-├── docker-entrypoint.sh          # Container startup script
+├── scripts/                      # Utility scripts (clamav-node.sh)
+├── src/                          # Application source
+│   ├── __tests__/                # Unit, contract, and integration tests (Jest)
+│   ├── config/                   # appConfig.js, rolePolicy.js, swaggerConfig.js
+│   ├── controllers/              # HTTP handlers (fileController.js, labelController.js)
+│   ├── middlewares/              # errorHandler.js, fileUpload.js, keycloak-auth-middleware.js
+│   ├── routes/                   # Express routers (fileRoutes.js, labelRoutes.js)
+│   ├── services/                 # fileService.js, labelService.js, metadataService.js, securityService.js
+│   ├── utils/                    # crawler.js, fileUtils.js, mimeTypeValidator.js
+│   ├── workers/                  # crawlWorker.js, crawlWorkerSupervisor.js, pageProcessor.js
+│   ├── app.js                    # Express app
+│   ├── server.js                 # Process entry point
+│   └── tracing.js                # OTel SDK init
+├── uploads/                      # Temporary upload directory (.gitkeep)
+├── .eslintrc.json                # Legacy ESLint configuration
+├── eslint.config.js              # ESLint flat configuration
+├── babel.config.js               # Babel configuration
+├── jest.config.js                # Jest test configuration
 ├── Dockerfile                    # Container image
-├── Dockerfile.migrations         # Database migrations image
-├── package.json                  # Dependencies and scripts
+├── package.json                  # Dependencies and scripts (main: src/server.js)
 ├── README.md                     # Component documentation
 ├── README_ingest&retract.md      # Document ingestion/retraction guide
 ├── README_labels.md              # Document labeling guide
 ├── README_labels_unused.md       # Unused label documentation
-├── README_metadata.md            # Metadata documentation
-└── DocumentTranslationServiceConfigurationGuide.md # Translation service config
+└── README_metadata.md            # Metadata documentation
 ```
 
 ### Entry Points
 
-- **`index.js`**: Application entry point (if follows Express pattern)
-- **`config.js`**: Environment configuration
+- **`src/server.js`**: Process entry point — validates required env vars, tunes HTTP server sockets, binds the HTTP listener and starts `crawlWorkerSupervisor`, and handles graceful shutdown
+- **`src/app.js`**: Express application setup — loads `src/tracing.js` first, configures Helmet/CORS/compression/Swagger UI, mounts `/api/files` and `/api/labels`, exposes `/health`
+- **`src/config/appConfig.js`**: Centralized environment configuration (ArangoDB, Dataprep, ClamAV, Keycloak, upload limits)
 
 ### Key Integration Points
 
-- **Backend Gov-Chat:** Receives upload requests via `/api/files/*` routes
-- **ClamAV:** Virus scanning on uploaded files
-- **ArangoDB:** Stores document metadata
-- **OPEA Dataprep:** Triggers document ingestion pipeline
+- **API Gateway / Frontend:** Serves `/api/files/*` (`src/routes/fileRoutes.js`) and `/api/labels/*` (`src/routes/labelRoutes.js`)
+- **Keycloak:** Token verification and role-based authorization (`src/middlewares/keycloak-auth-middleware.js` and `src/config/rolePolicy.js`)
+- **ClamAV:** Stream virus scanning on uploaded files (`src/services/securityService.js`)
+- **ArangoDB:** Persists document, label, and metadata records (`src/services/fileService.js`, `labelService.js`, `metadataService.js`)
+- **OPEA Dataprep:** Triggers document ingestion and retraction (`src/controllers/fileController.js`)
 
 ---
 

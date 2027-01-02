@@ -265,7 +265,7 @@ The dashboard is a route-level view (`/admin` — see `src/router/`). The route 
 this.$router.push('/admin');
 ```
 
-Most admin operations dispatch through dedicated services (`adminService`, `documentsService`, `userService`). Re-use them rather than calling `httpService` directly — they enforce the admin-role headers and add caching where appropriate.
+Most admin operations dispatch through dedicated services (`adminDashboardService`, `documentFileService`, `userService`). Re-use them rather than calling the HTTP adapter directly (`components/gov-chat-frontend/src/adapters/http/index.js`) — they enforce the admin-role headers and add caching where appropriate.
 
 ## Related
 

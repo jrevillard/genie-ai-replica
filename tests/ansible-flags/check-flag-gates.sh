@@ -209,16 +209,20 @@ _FILTER_STEP_RE = r"(?:\|\s*[a-z_][a-z0-9_]*(?:\([^()]*\))?)"
 _CMP_OR_TEST_CORE_RE = r"(?:==|!=|<=|>=|<|>|\bis\s+not\b|\bnot\s+in\b|\bis\b|\bin\b)"
 _CMP_OR_TEST_OP_RE = re.compile(_CMP_OR_TEST_CORE_RE)
 _CMP_OR_TEST_START_RE = re.compile(r"^\s*" + _CMP_OR_TEST_CORE_RE)
-# A filter chain (optionally parenthesized) followed by a comparison/test,
-# OR a standalone filter chain. Boolean combinators (`and`/`or`) and
-# string-preserving filters (`| trim`, `| string`) are NOT live on their own:
-# `'0'` is truthy in Jinja.
+# A filter chain (allowing parentheses around any sub-chain) followed by a
+# comparison/test, OR a standalone filter chain. Boolean combinators
+# (`and`/`or`) and string-preserving filters (`| trim`, `| string`) are NOT
+# live on their own: `'0'` is truthy in Jinja.
 FLAG01_FOLLOW_CHAIN_CMP_RE = re.compile(
-    r"^\s*\)?\s*(?:" + _FILTER_STEP_RE + r"\s*)*\)?\s*" + _CMP_OR_TEST_CORE_RE
+    r"^\s*\)*\s*(?:" + _FILTER_STEP_RE + r"\s*\)*\s*)*" + _CMP_OR_TEST_CORE_RE
 )
 FLAG01_FOLLOW_FILTER_CHAIN_RE = re.compile(
-    r"^\s*\)?\s*(?:" + _FILTER_STEP_RE + r"\s*)+"
+    r"^\s*\)*\s*(?:" + _FILTER_STEP_RE + r"\s*\)*\s*)+"
 )
+_FILTER_STEP_FWD_RE = re.compile(r"\|\s*[a-z_][a-z0-9_]*(?:\([^()]*\))?")
+_FILTER_STEP_BWD_RE = re.compile(r"(?:\|\s*[a-z_][a-z0-9_]*(?:\([^()]*\))?)$")
+_CLAUSE_STOP_BWD_RE = re.compile(r"(?:\b(?:and|or|if|else)\b|[,~+*/-])$")
+_CLAUSE_STOP_FWD_RE = re.compile(r"^(?:\b(?:and|or|if|else)\b|[,~+*/-])")
 _QUOTED_STR_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 _IF_KW_RE = re.compile(r"\bif\b")
 _ELSE_KW_RE = re.compile(r"\belse\b")
@@ -231,32 +235,95 @@ FLAG01_TAIL_INT_RE = re.compile(
 
 
 def _strip_quotes(text):
-    """Replace quoted string literals with empty quotes in O(N) so keyword
-    searches (`if`, `else`) never match inside string literals."""
-    return _QUOTED_STR_RE.sub("''", text)
+    """Replace quoted string contents with spaces in O(N), preserving exact
+    1-to-1 indices and quote delimiters so keyword searches (`if`, `else`)
+    never match inside string literals and paren scanning stays aligned."""
+    return _QUOTED_STR_RE.sub(
+        lambda mq: mq.group(0)[0] + " " * (len(mq.group(0)) - 2) + mq.group(0)[0],
+        text,
+    )
 
 
-def _has_surrounding_cmp(unquoted_before, after):
-    """True when `flag01(...)` participates in a comparison or membership test
-    on its left or right — walking past closing parens and string-preserving
-    filter steps so `'1' == flag01(x)`, `flag01(x) == flag01(y)`, and
-    `(flag01(x) | trim) == '1'` stay live while `{% if flag01(x) %}` and
-    `{% if flag01(x) | trim %}` remain dead."""
-    if _CMP_OR_TEST_OP_RE.search(unquoted_before) or _CMP_OR_TEST_OP_RE.search(after):
-        return True
-    pos = len(unquoted_before)
-    while pos > 0:
-        tail = unquoted_before[:pos].rstrip()
-        m_close = re.search(r"\)$", tail)
-        if m_close:
-            pos = m_close.start()
-            continue
-        m_filt = re.search(r"(?:" + _FILTER_STEP_RE + r")$", tail)
+def _skip_parens_fwd(text, idx):
+    """Given text[idx] == '(', return index after matching ')' or len(text)."""
+    depth = 0
+    quote = None
+    i = idx
+    while i < len(text):
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(text)
+
+
+def _in_direct_comparison(unquoted_expr, start, end):
+    """True when the call at unquoted_expr[start:end] directly participates in
+    a comparison/membership test within its OWN clause — walking outward past
+    whitespace, enclosing parens, and filter steps on 1-to-1 quote-stripped
+    text, and stopping immediately at clause boundaries (`and`/`or`/`if`/`else`,
+    `,`, `~`, arithmetic ops, or unmatched closing parens)."""
+    # Walk LEFT from start
+    i = start
+    while i > 0:
+        while i > 0 and unquoted_expr[i - 1].isspace():
+            i -= 1
+        if i == 0:
+            break
+        prefix = unquoted_expr[:i]
+        if _CMP_OR_TEST_OP_RE.search(prefix[-8:]) and _CMP_OR_TEST_OP_RE.search(prefix):
+            m_op = re.search(r"(?:==|!=|<=|>=|<|>|\bis\s+not\b|\bnot\s+in\b|\bis\b|\bin\b)$", prefix)
+            if m_op:
+                return True
+        if _CLAUSE_STOP_BWD_RE.search(prefix):
+            break
+        m_filt = _FILTER_STEP_BWD_RE.search(prefix)
         if m_filt:
-            pos = m_filt.start()
+            # Jump past the filter (and any parenthesized argument list)
+            i = m_filt.start()
             continue
-        break
-    return bool(_CMP_OR_TEST_OP_RE.search(unquoted_before[:pos]))
+        ch = unquoted_expr[i - 1]
+        if ch in ("(", ")"):
+            break
+        i -= 1
+
+    # Walk RIGHT from end
+    i = end
+    n = len(unquoted_expr)
+    while i < n:
+        while i < n and unquoted_expr[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        rest = unquoted_expr[i:]
+        if _CMP_OR_TEST_START_RE.match(rest):
+            return True
+        if _CLAUSE_STOP_FWD_RE.match(rest):
+            break
+        m_filt = _FILTER_STEP_FWD_RE.match(rest)
+        if m_filt:
+            i += m_filt.end()
+            continue
+        ch = unquoted_expr[i]
+        if ch == ")":
+            break
+        if ch == "(":
+            i = _skip_parens_fwd(unquoted_expr, i)
+            continue
+        i += 1
+    return False
 
 
 def _scan_parens(text, open_idx):
@@ -362,13 +429,13 @@ def flag_subjects(expr, boolean_ctx=False):
                 handled_spans.append((open_idx, span_end))
                 continue
         # 4. No comparison/test or terminal value-cast follows flag01(...):
-        #    - If a comparison/test encloses this call on the left or right
+        #    - If a comparison/test encloses this call within its OWN clause
         #      (e.g. `'1' == flag01(x)`, `flag01(x) == flag01(y)`,
         #      `(flag01(x) | trim) == '1'`), the string value is compared -> LIVE.
         #    - Otherwise the truthy string `'0'`/`'1'` is tested as a boolean:
         #      DEAD in boolean_ctx ({% if %}, when, assert) OR inside an O(N)
         #      quote-stripped ternary condition (`if ...` with no later `else`).
-        if _has_surrounding_cmp(unquoted_before, after):
+        if _in_direct_comparison(unquoted_expr, m.start(), close_idx + 1):
             continue
         if boolean_ctx:
             dead.append(subject)

@@ -902,9 +902,14 @@ def resolution_failures(occurrences, tracked):
                     f"does not exist in this repo, and is not a tracked path"
                 )
         elif shape == "internal":
-            bases = bases_by_file.setdefault(
-                relative, _chart_internal_bases(relative, context["chart_roots"])
-            )
+            # .get-then-store, not setdefault: setdefault evaluates its
+            # default eagerly on every call, and the memo would rebuild
+            # the bases per occurrence exactly like no memo at all.
+            bases = bases_by_file.get(relative)
+            if bases is None:
+                bases = bases_by_file[relative] = _chart_internal_bases(
+                    relative, context["chart_roots"]
+                )
             if (
                 _resolve_chart_internal(
                     pointer, bases, tracked, tracked_directories

@@ -394,10 +394,8 @@ class DocRepoIngestPayload(BaseModel):
     # is not an identity field, so it must never be parsed for one. Absent →
     # legacy graph-name-parse fallback.
     repoId: str | None = None
-    # OKF bundle doc file id (#1721): the bundle zip THIS concept was
-    # ingested from. The ingestion-log mirror targets it directly — never
-    # the repo's NEWEST bundle doc (a concurrent import of the same repo
-    # would cross the mirrors). Absent/None → legacy newest-doc resolution.
+    # OKF bundle doc file id (#1721): the exact ingestion-log mirror target,
+    # carried by the kick. Absent/None → legacy newest-doc resolution.
     bundleFileId: str | None = None
 
 

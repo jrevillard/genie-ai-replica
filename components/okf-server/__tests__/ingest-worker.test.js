@@ -2228,13 +2228,12 @@ describe('the mirror targets the EXACT bundle the drain belongs to (issues #1721
 
   // A kick-failure cycle is the shortest path that reaches the worker's own
   // mirror (writeBundleIngestionLog): WS5 retract OK, then the kick 503s.
-  // The mirror write is fire-and-forget — flush one macrotask before asserting.
+  // The mirror write is fire-and-forget — flushBundleLog() before asserting.
   function programKickFailure(row) {
     programQueries([row]);
     authedAxios.post.mockResolvedValueOnce({ status: 200 }); // WS5 retract OK
     authedAxios.post.mockRejectedValue(Object.assign(new Error('dataprep down'), { response: { status: 503 } }));
   }
-  const flush = () => new Promise((r) => setImmediate(r));
 
   test('the claim row carries bundle_file_id through KEEP (the job must know its mirror target)', async () => {
     programQueries(
@@ -2296,7 +2295,7 @@ describe('the mirror targets the EXACT bundle the drain belongs to (issues #1721
       bundle_file_id: 'bundle-777'
     });
     await worker._processOneJob();
-    await flush();
+    await flushBundleLog();
     const mirrorCall = authedAxios.post.mock.calls.find((c) => String(c[0]).includes('/ingestion-log'));
     expect(mirrorCall).toBeDefined();
     expect(String(mirrorCall[0])).toContain('/api/files/bundle-777/ingestion-log');
@@ -2315,7 +2314,7 @@ describe('the mirror targets the EXACT bundle the drain belongs to (issues #1721
     });
     authedAxios.get.mockResolvedValue({ data: { data: [{ file_id: 'bundle-resolved' }] } });
     await worker._processOneJob();
-    await flush();
+    await flushBundleLog();
     const mirrorCall = authedAxios.post.mock.calls.find((c) => String(c[0]).includes('/ingestion-log'));
     expect(mirrorCall).toBeDefined();
     expect(String(mirrorCall[0])).toContain('/api/files/bundle-resolved/ingestion-log');

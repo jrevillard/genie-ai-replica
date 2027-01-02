@@ -1859,6 +1859,13 @@ async function _processOneJob() {
     const startedAt = Date.now();
     const conceptId = job.concept_id;
     const fileId = conceptId; // the concept_id is the dataprep fileId (content-keyed)
+    // This job's mirror: every per-concept verdict site funnels here, so
+    // none can forget the drain's exact bundle doc (#1721) and silently
+    // degrade to the newest-doc resolution. The repo-level sites
+    // (drain-settle, refresh, sweeps) keep the raw writeBundleIngestionLog
+    // — they have no job.
+    const mirror = (level, stage, message) =>
+      writeBundleIngestionLog(job.repo_id, conceptId, level, stage, message, job.bundle_file_id);
 
     // 0b. STALE-RECLAIM LIVENESS PROBE (review 2026-10-15): a row whose previous
     //    claim timed out may still have a LIVE dataprep task — a claim past its
@@ -1930,14 +1937,7 @@ async function _processOneJob() {
       logger.warn(`Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}`, {
         concept_id: conceptId
       });
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'WARN',
-        'System',
-        `${intent} failed (aborting cycle, will retry): ` + err.message,
-        job.bundle_file_id
-      );
+      mirror('WARN', 'System', `${intent} failed (aborting cycle, will retry): ` + err.message);
       const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
         last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
         next_attempt_after: nextAttemptAfter(job.ingest_attempts)
@@ -1946,7 +1946,7 @@ async function _processOneJob() {
       // from the release itself (the lost lease, named with the row), and
       // the operator-facing bundle log gets its own row here.
       if (release !== 'landed') {
-        writeBundleIngestionLog(job.repo_id, conceptId, 'WARN', 'System', releaseOutcome(release), job.bundle_file_id);
+        mirror('WARN', 'System', releaseOutcome(release));
       }
       return { outcome: 'retract_failed', concept_id: conceptId };
     }
@@ -1976,10 +1976,9 @@ async function _processOneJob() {
           fileLabels: Array.isArray(job.ingest_labels) ? job.ingest_labels : [],
           graphName: job.graph_name || `OKF_${job.repo_id}`,
           bundleVersion: job.bundle_version != null ? job.bundle_version : null,
-          // #1721: the exact bundle doc this concept was ingested from —
-          // dataprep mirrors into IT, never into the repo's NEWEST bundle
-          // (a concurrent import of the same repo would cross the mirrors).
-          // Null on legacy rows → dataprep keeps the newest-doc resolution.
+          // #1721: the exact mirror target rides the kick (see
+          // writeBundleIngestionLog); null on legacy rows → dataprep keeps
+          // the newest-doc resolution.
           bundleFileId: job.bundle_file_id != null ? job.bundle_file_id : null,
           conceptId,
           // EXPLICIT callback identity (David, 2026-08-31): born-right graph
@@ -2073,14 +2072,7 @@ async function _processOneJob() {
         concept_id: conceptId,
         error: err.message
       });
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'ERROR',
-        'System',
-        'dataprep kick failed: ' + err.message,
-        job.bundle_file_id
-      );
+      mirror('ERROR', 'System', 'dataprep kick failed: ' + err.message);
       const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
         last_worker_error: `dataprep POST failed: ${err.message}`.slice(0, 500),
         // CLEAR the claim (live-fixed 2026-09-03): the touch above moves
@@ -2097,7 +2089,7 @@ async function _processOneJob() {
       // with the real cause — not the dataprep error), and the operator-
       // facing bundle log gets its own row here.
       if (release !== 'landed') {
-        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release), job.bundle_file_id);
+        mirror('ERROR', 'System', releaseOutcome(release));
       }
       return { outcome: 'error', concept_id: conceptId, error: err.message };
     }
@@ -2107,14 +2099,7 @@ async function _processOneJob() {
       // preserves the reaper's attempt accounting for it.
       const parked = kick.status >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
       logger.error('Ingest worker: dataprep rejected', { concept_id: conceptId, status: kick.status });
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'ERROR',
-        'System',
-        'dataprep rejected the concept (status ' + kick.status + ')',
-        job.bundle_file_id
-      );
+      mirror('ERROR', 'System', 'dataprep rejected the concept (status ' + kick.status + ')');
       const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
         last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
         ...(parked ? { next_attempt_after: parked } : {})
@@ -2124,7 +2109,7 @@ async function _processOneJob() {
       // with the real cause — not the dataprep status), and the operator-
       // facing bundle log gets its own row here.
       if (release !== 'landed') {
-        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release), job.bundle_file_id);
+        mirror('ERROR', 'System', releaseOutcome(release));
       }
       return { outcome: 'error', concept_id: conceptId, error: `dataprep status ${kick.status}` };
     }
@@ -2275,23 +2260,13 @@ async function _processOneJob() {
     // the System start/complete lines) already mirror to the bundle zip;
     // a worker "completed" entry would duplicate them.
     if (outcome === 'failed') {
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
+      mirror(
         'ERROR',
         'System',
-        'Concept ingestion failed: ' + terminal.status + (terminal.last_error ? ' — ' + terminal.last_error : ''),
-        job.bundle_file_id
+        'Concept ingestion failed: ' + terminal.status + (terminal.last_error ? ' — ' + terminal.last_error : '')
       );
     } else if (outcome === 'timeout') {
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'WARN',
-        'System',
-        `Concept ingestion timed out (${Math.round(window / 1000)}s window)`,
-        job.bundle_file_id
-      );
+      mirror('WARN', 'System', `Concept ingestion timed out (${Math.round(window / 1000)}s window)`);
     }
     auditService
       .writeAudit({

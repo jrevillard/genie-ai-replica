@@ -131,7 +131,7 @@ EXPECTED_PATTERNS='{"agent_web_search_enabled": "(?i)^(true|false|1|0)$", "certb
 #    flag nor listed in NOT_A_FLAG fails the coverage check.
 # ---------------------------------------------------------------------------
 python3 - "$DEPLOY" "$ENVJ2" "$TMP" <<'PYEOF'
-import json, os, re, sys, textwrap
+import json, os, re, sys
 
 try:
     import yaml
@@ -258,19 +258,24 @@ def flag_subjects(expr, boolean_ctx=False):
         before = expr[:m.start()]
         # Dead unquoted integer comparison: flag01(x) == 1 / flag01(x) != 0.
         # A quoted '1'/'0' is live; an unquoted 1/0 never equals string '0'/'1'.
-        if FLAG01_DEAD_INT_CMP_RE.match(after):
-            if FLAG01_DEAD_INT_CMP_RE.match(after).group(1) == "":
+        m_int = FLAG01_DEAD_INT_CMP_RE.match(after)
+        if m_int:
+            if m_int.group(1) == "":
                 dead.append(subject)
             continue
-        # Explicit comparison, membership test, boolean combinator, or filter
+        # Explicit comparison, membership test, filter, or boolean combinator
         # after flag01(...) is live (e.g. == '1', is match(...), | int, or ...).
+        # Continuing here ensures a filter like `flag01(x) | int else ...` is
+        # never misclassified as bare truthiness.
         if FLAG01_FOLLOW_OP_RE.match(after):
             continue
-        # No comparison/filter follows flag01(...):
+        # Nothing follows flag01(...) (except closing parens or ternary `else`):
         # - In boolean context ({% if %}, when, assert): bare truthiness bug
         #   (flag01 returns '0' when OFF, and bool('0') is True in Jinja).
         # - In ternary emit ({{ 'yes' if flag01(x) else 'no' }}): same bug.
-        if boolean_ctx or (re.search(r"\bif\s+$", before) and re.match(r"\s+else\b", after)):
+        if boolean_ctx and re.match(r"^\s*(?:\)|$)", after):
+            dead.append(subject)
+        elif re.search(r"\bif\s+$", before) and re.match(r"^\s*(?:else\b|$)", after):
             dead.append(subject)
     for m in OP_RE.finditer(expr):
         left = expr[:m.start()]
@@ -307,7 +312,9 @@ def take_jinja(source, value):
     """A vars entry holding a Jinja expression: {{ ... }} or {% if/elif ... %}."""
     if not isinstance(value, str):
         return
-    for m in re.finditer(r"\{\{\s*(.*?)\s*\}\}", value, re.S):
+    # Match up to `}}` (not single `}`), so nested calls like
+    # `{{ 'yes' if flag01(x) else 'no' }}` are not truncated at `flag01(x)`'s `}`.
+    for m in re.finditer(r"\{\{(.*?)\}\}", value, re.S):
         take(source, m.group(1), boolean_ctx=False)
     for m in re.finditer(r"\{%-?\s*(?:if|elif)\s+(.+?)\s*-?%\}", value, re.S):
         take(source, m.group(1), boolean_ctx=True)
@@ -406,7 +413,7 @@ for line in open(envj2).read().split("\n"):
         take(envj2, m.group(1), boolean_ctx=True)
     m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=(\{\{.*)$", stripped)
     if m:
-        for em in re.finditer(r"\{\{\s*(.*?)\s*\}\}", m.group(2)):
+        for em in re.finditer(r"\{\{(.*?)\}\}", m.group(2)):
             take(envj2, em.group(1), boolean_ctx=False)
 
 # A gate that reads a NORMALISED flag against an unquoted integer literal
@@ -1009,6 +1016,10 @@ ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" 
 # Drive every profile assertion loop from gc.PROFILE_SPELLINGS (#3414) so
 # adding or renaming a profile spelling is asserted automatically.
 while IFS= read -r spelling; do
+  for name in okf-on okf-off opea-off websearch-on; do
+    file="$TMP/profile-$name-$spelling.txt"
+    [ -f "$file" ] || fail "profile render output missing ($name-$spelling)"
+  done
   grep -q -- "--profile okf" "$TMP/profile-okf-on-$spelling.txt" ||
     fail "the okf profile is missing with okf_enabled=1 (okf-on-$spelling)"
   grep -q -- "--profile okf" "$TMP/profile-okf-off-$spelling.txt" &&
@@ -1019,7 +1030,6 @@ while IFS= read -r spelling; do
     fail "the agent profile is missing with agent_web_search_enabled=1 (websearch-on-$spelling)"
   for name in okf-on okf-off opea-off websearch-on; do
     file="$TMP/profile-$name-$spelling.txt"
-    [ -f "$file" ] || fail "profile render output missing ($name-$spelling)"
     if [ "$name" != "websearch-on" ]; then
       grep -q -- "--profile agent" "$file" &&
         fail "the agent profile is present with agent_web_search_enabled=0 ($name-$spelling)"
@@ -1393,8 +1403,11 @@ row = os.path.join(tmp, flag + "_row.j2")
 # The row fragment renders STANDALONE: a row that calls a template macro
 # (#3411) needs the macro carried with it, or the render fails on an
 # unknown callable.
+macros = gc.macros_of(text)
+if not macros:
+    sys.exit("FAIL: no Jinja macro definitions extracted from %s — expected flag01" % envj2)
 with open(row, "w") as fh:
-    fh.write("\n".join(gc.macros_of(text)) + "\n" + "\n".join(block) + "\n")
+    fh.write("\n".join(macros) + "\n" + "\n".join(block) + "\n")
 
 # One render task per rendered case, the flag written as a YAML literal.
 tasks = []

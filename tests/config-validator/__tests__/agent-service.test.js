@@ -559,13 +559,15 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // at "" renders the working endpoint, not the EMPTY value that (with
     // jinja's default firing on undefined only) used to flip this line.
     expect(envJ2).toMatch(/PII_SERVICE_URL=\{\{ pii_service_url \| default\('http:\/\/pii-service:8000', true\) \}\}/);
-    expect(envJ2).toMatch(
-      /AGENT_WEB_SEARCH_ENABLED=\{\{ '1' if \(agent_web_search_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\] else '0' \}\}/
-    );
+    // The switch contract (lowercase normalisation + off-list, empty = 0)
+    // is NAMED by the flag01 macro since #3411; the render contract per
+    // spelling is owned by tests/ansible-flags/check-flag-gates.sh's
+    // coupling table.
+    expect(envJ2).toMatch(/AGENT_WEB_SEARCH_ENABLED=\{\{ flag01\(agent_web_search_enabled\) \}\}/);
     // The DERIVATION, not a passthrough: the pii service runs when EITHER
     // consumer needs it — the OKF pillar or the agent's web search.
     expect(envJ2).toMatch(
-      /PII_SERVICE_ENABLED=\{\{ '1' if \(okf_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\] or \(agent_web_search_enabled \| default\('0', true\) \| string \| trim \| lower\) not in \['', 'false', '0'\] else '0' \}\}/
+      /PII_SERVICE_ENABLED=\{\{ '1' if flag01\(okf_enabled\) == '1' or flag01\(agent_web_search_enabled\) == '1' else '0' \}\}/
     );
 
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');

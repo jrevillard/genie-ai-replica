@@ -686,9 +686,14 @@ for path in sys.argv[1:]:
 PYEOF
 
 if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" "$TMP/out-quoted-word.txt" <<'PYEOF'
-import json, sys
-spellings = {name: json.loads(open(path).read())
-             for name, path in zip(("quoted", "unquoted", "boolean", "quoted-word"), sys.argv[1:5])}
+import json, re, sys
+# The spelling NAME comes from the file convention (out-<spelling>.txt), not
+# a hand-held tuple: a fifth spelling added to the run loop is then compared
+# automatically, instead of being silently truncated away by a hard count.
+spellings = {}
+for path in sys.argv[1:]:
+    name = re.search(r"out-([\w-]+)\.txt$", path).group(1)
+    spellings[name] = json.loads(open(path).read())
 quoted = spellings["quoted"]
 for name, other in spellings.items():
     if name == "quoted":
@@ -792,7 +797,11 @@ for spelling in ("quoted", "unquoted", "boolean"):
             bound = case[flag]
             if spelling == "quoted":
                 ok = isinstance(bound, str) and bound == ("1" if on else "0")
-            elif flag == "deploy_opea" or spelling == "unquoted":
+            elif spelling == "unquoted":
+                ok = (isinstance(bound, int) and not isinstance(bound, bool)
+                      and bound == (1 if on else 0))
+            elif flag == "deploy_opea":
+                # a count is not a switch: it keeps its integer spelling
                 ok = (isinstance(bound, int) and not isinstance(bound, bool)
                       and bound == (1 if on else 0))
             else:

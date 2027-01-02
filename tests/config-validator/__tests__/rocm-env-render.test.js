@@ -570,22 +570,14 @@ describeRender('Empty-string group-var fallback gate — flag rows (#3359)', () 
 
 describeRender('env rows the ansible gate cannot see (#3408)', () => {
   // The canonical-row spelling contract for OKF_ENABLED,
-  // ENABLE_OBSERVABILITY, AGENT_WEB_SEARCH_ENABLED and PII_SERVICE_ENABLED
-  // (every accepted spelling, thirteen cases each) is owned by
+  // ENABLE_OBSERVABILITY, AGENT_WEB_SEARCH_ENABLED, PII_SERVICE_ENABLED
+  // and EMAIL_SECURE (every accepted spelling) is owned by
   // tests/ansible-flags/check-flag-gates.sh at the strongest boundary — a
   // real ansible run. This block keeps only what that suite cannot see:
-  // the EMAIL_SECURE row's lowercase contract (a .env-only flag with no
-  // playbook gate), a NULL flag (a YAML null is DEFINED, so a reader that
-  // only tests the value's spelling sees "none" — which is in no
-  // off-list), and the observability BLOCK following its flag (the rows
-  // are one reader of the flag; the Grafana/OTel block is another).
-  test('email_secure renders the lowercase spelling the realm reads', () => {
-    // The Keycloak realm's `ssl:` and the compose SMTP pin read a lowercase
-    // spelling; "True" is a spelling neither compares against.
-    expect(variable(renderCase('nvidia', 'env', ['email_secure=true']), 'EMAIL_SECURE')).toBe('true');
-    expect(variable(renderCase('nvidia', 'env', ['email_secure=false']), 'EMAIL_SECURE')).toBe('false');
-  });
-
+  // a NULL flag (a YAML null is DEFINED, so a reader that only tests the
+  // value's spelling sees "none" — which is in no off-list), and the
+  // observability BLOCK following its flag (the rows are one reader of
+  // the flag; the Grafana/OTel block is another).
   test('a NULL flag reads as off — the rows and the observability block alike', () => {
     // A YAML null is DEFINED, so a reader that only tests the value's
     // spelling sees "none" — which is not in any off-list. The rows fall

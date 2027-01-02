@@ -59,14 +59,10 @@
       email_secure:
         # A .env-only flag (#3408): the row is rendered and validated, but
         # no playbook gate reads it, so the gate census does not apply. The
-        # vocabulary is the boolean words only: 1 / 0 and the QUOTED words
-        # ("yes", "no", "on", "off") render values its two consumers
-        # disagree about (the Keycloak realm's YAML `ssl:` reads 1 as true,
-        # Java's Boolean.parseBoolean reads it as false), and they are
-        # refused by name until the row learns the wider mapping (#3390).
-        # An unquoted yes / no is a YAML boolean: the play accepts it and
-        # the row renders the canonical true / false, exactly like
-        # true / false.
+        # vocabulary is the boolean words only — the full rationale (which
+        # spellings the two consumers disagree about, why an unquoted
+        # yes / no is accepted) lives with the case table that pins it in
+        # tests/ansible-flags/check-flag-gates.sh (#3390).
         pattern: '(?i)^(true|false)$'
         accepted: 'true or false — quoted or not'
       agent_web_search_enabled:

@@ -23,6 +23,7 @@ import json
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -454,9 +455,7 @@ def test_a_swapped_pointer_fails_the_census():
     so it sees it."""
     module = _load_module()
     occurrences = _shipped()
-    counts = {}
-    for pointer, _, _ in occurrences:
-        counts[pointer] = counts.get(pointer, 0) + 1
+    counts = Counter(pointer for pointer, _, _ in occurrences)
     unique = next((p for p, count in counts.items() if count == 1), None)
     assert unique is not None, "the census must hold a pointer seen once"
     swapped = [
@@ -475,9 +474,7 @@ def test_a_moved_census_fails_every_count_pin():
     occurrences = _shipped()
     files = {relative for _, relative, _ in occurrences}
 
-    counts = {}
-    for pointer, _, _ in occurrences:
-        counts[pointer] = counts.get(pointer, 0) + 1
+    counts = Counter(pointer for pointer, _, _ in occurrences)
     repeated = next((p for p, count in counts.items() if count > 1), None)
     assert repeated is not None, "the census must hold a pointer seen twice"
 
@@ -528,19 +525,14 @@ def test_a_stale_external_reference_row_fails():
 # --- chart-internal pointers (#3366) ----------------------------------------
 # A token whose first segment is a directory name under charts/ resolves
 # against a SET of bases, not one directory - the bases are what make a
-# single-base rule mis-resolve live pointers.
-
-
-def _chart_tree(tmp_path, comment, extra_files=(), top_level=("scripts",)):
-    """A chart tree with the sibling chart present, so the sibling-root
-    base is populated."""
-    return _tree(tmp_path, comment, extra_files=extra_files, top_level=top_level)
+# single-base rule mis-resolve live pointers. The fixtures build on _tree,
+# with extra_files carrying whatever the tested base needs.
 
 
 def test_an_owning_chart_root_token_resolves(tmp_path):
     """`templates/services/backend.yaml` named from the owning chart's
     values.yaml means the owning chart's own root."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "# see templates/services/backend.yaml\n",
         extra_files=("charts/genieai-umbrella/templates/services/backend.yaml",),
@@ -553,7 +545,7 @@ def test_an_owning_chart_root_token_resolves(tmp_path):
 def test_an_owning_templates_root_token_resolves(tmp_path):
     """`_lib/_env-rows.tpl` named from a template means the owning chart's
     templates/_lib, not the chart root."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "",
         extra_files=(
@@ -574,7 +566,7 @@ def test_an_owning_templates_root_token_resolves(tmp_path):
 def test_a_sibling_chart_root_token_resolves(tmp_path):
     """`files/genie-realm.yaml` named from the umbrella means the ASSETS
     chart's file - the sibling chart root is a base."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "",
         extra_files=(
@@ -595,7 +587,7 @@ def test_a_sibling_chart_root_token_resolves(tmp_path):
 def test_a_charts_root_token_resolves(tmp_path):
     """`genieai-umbrella/Chart.yaml` named from charts/README.md means the
     charts/-level path - the charts/ root is a base."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "",
         extra_files=(
@@ -616,7 +608,7 @@ def test_a_charts_root_token_resolves(tmp_path):
 def test_a_directory_token_resolves(tmp_path):
     """A chart-internal pointer may name a DIRECTORY: `templates/hooks` is
     a claim about the chart's hooks directory."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "# the hooks live in templates/hooks\n",
         extra_files=("charts/genieai-umbrella/templates/hooks/pre-install.yaml",),
@@ -629,7 +621,7 @@ def test_a_directory_token_resolves(tmp_path):
 def test_a_trailing_slash_token_is_normalized(tmp_path):
     """`templates/services/` is the directory token `templates/services`:
     the trailing slash is normalized away."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "# rendered from templates/services/\n",
         extra_files=("charts/genieai-umbrella/templates/services/backend.yaml",),
@@ -642,7 +634,7 @@ def test_a_trailing_slash_token_is_normalized(tmp_path):
 def test_a_dangling_chart_internal_file_fails_naming_it(tmp_path):
     """The mutation, chart-internal shape: the template the comment names
     does not exist under any base."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "# see templates/services/absent.yaml\n",
         extra_files=("charts/genieai-umbrella/templates/services/other.yaml",),
@@ -658,7 +650,7 @@ def test_an_extensionless_unresolvable_token_is_not_a_pointer(tmp_path):
     shorthand (`dashboards/observability/`) resolve under no base and
     carry no extension: they are not pointers, and a rule that read them
     would flood the census with false dangles."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "# architecture for the tooling images the hooks/test pods download\n"
         "# the dashboards mirror dashboards/observability/\n",
@@ -677,7 +669,7 @@ def test_a_top_level_first_segment_stays_a_repo_pointer(tmp_path):
     """`tests` is BOTH a top-level repo entry and a directory under charts/
     (templates/tests): a token starting with it is judged as a REPO
     pointer, never as a chart-internal one."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "# see tests/test_architecture.py\n",
         extra_files=("charts/genieai-umbrella/templates/tests/test.yaml",),
@@ -692,7 +684,7 @@ def test_prose_pairs_are_not_chart_internal_pointers(tmp_path):
     """The discriminator is REQUIRED: "AI/ML", "OTLP/HTTP" and
     "100m/128Mi" have no first segment that is a directory under charts/,
     and are never pointers."""
-    root = _chart_tree(tmp_path, "# the OTLP/HTTP receiver and the AI/ML tiers\n")
+    root = _tree(tmp_path, "# the OTLP/HTTP receiver and the AI/ML tiers\n")
     proc = _run(root)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert _pointers(root) == set()
@@ -762,7 +754,7 @@ def test_a_fenced_block_in_chart_markdown_is_still_scanned(tmp_path):
     """The chart tree keeps #3363's own semantics: EVERY line of a chart
     markdown file is prose - its census was pinned that way - and a fence
     changes nothing there."""
-    root = _chart_tree(
+    root = _tree(
         tmp_path,
         "",
         extra_files=("charts/genieai-umbrella/README.md",),

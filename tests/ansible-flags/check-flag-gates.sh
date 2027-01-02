@@ -876,11 +876,11 @@ if "{% if" in lines[start]:
             block.append(piece[begin:cut])
             break
         block.append(piece[begin:])
-        if balance == 0:
-            break
+        # balance reaches 0 only where cut is set above, so a line that
+        # leaves the walk open always carries the block to the next line;
+        # the loop exhausting without a cut IS the no-closing-endif case.
     else:
-        if balance != 0:
-            sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
+        sys.exit("the %s row in %s has no closing endif" % (flag, envj2))
 else:
     block = [lines[start]]
 row = os.path.join(tmp, flag + "_row.j2")
@@ -998,14 +998,13 @@ CASES
 #     operator wrote unquoted (`okf_enabled: true`) reaches the template as
 #     a BOOLEAN, and Jinja rendered it "True" — a spelling no consumer reads
 #     as on. The rows must emit the canonical 1/0 whatever the operator
-#     wrote, and the PII_SERVICE_ENABLED derivation must read the SAME
-#     spelling as the row it derives from (a flag and its derivation that
-#     disagree park the sidecar while the tier is up).
-#     The rows are extracted from env.j2 and rendered through a real ansible
-#     run, and the validation table is judged on the same values.
+#     wrote. The five couplings below pin that domain against different
+#     flag->variable rows from ONE shared case body: they test the SAME
+#     spellings, so a domain change is a one-place edit instead of five
+#     copies that drift (a missed copy would silently narrow one coupling's
+#     tested domain while no pin moves).
 # ---------------------------------------------------------------------------
-check_env_row okf_enabled OKF_ENABLED \
-  "the compose replica count and the backend's strict '1' read the canonical spelling, so anything else changes what the deployment does" <<'CASES'
+SWITCH_CASES=$(cat <<'CASESDEF'
 an unquoted boolean true|true|1|accept
 a quoted true|"true"|1|accept
 an unquoted integer 1|1|1|accept
@@ -1021,40 +1020,22 @@ an unset flag|unset|0|-
 # The table refuses what the row is never asked to render.
 an unreadable word|"yes"|-|refuse
 an empty string|""|0|refuse
+CASESDEF
+)
+
+check_env_row okf_enabled OKF_ENABLED \
+  "the compose replica count and the backend's strict '1' read the canonical spelling, so anything else changes what the deployment does" <<CASES
+$SWITCH_CASES
 CASES
 
 check_env_row enable_observability ENABLE_OBSERVABILITY \
-  "the observability SDKs compare against '1', so anything else changes what the deployment does" <<'CASES'
-an unquoted boolean true|true|1|accept
-a quoted true|"true"|1|accept
-an unquoted integer 1|1|1|accept
-a quoted 1|"1"|1|accept
-an unquoted boolean false|false|0|accept
-a quoted false|"false"|0|accept
-an unquoted integer 0|0|0|accept
-a quoted 0|"0"|0|accept
-a quoted capital True|"True"|1|accept
-a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
-an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+  "the observability SDKs compare against '1', so anything else changes what the deployment does" <<CASES
+$SWITCH_CASES
 CASES
 
 check_env_row agent_web_search_enabled AGENT_WEB_SEARCH_ENABLED \
-  "the compose replica count reads the canonical spelling, so anything else changes what the deployment does" <<'CASES'
-an unquoted boolean true|true|1|accept
-a quoted true|"true"|1|accept
-an unquoted integer 1|1|1|accept
-a quoted 1|"1"|1|accept
-an unquoted boolean false|false|0|accept
-a quoted false|"false"|0|accept
-an unquoted integer 0|0|0|accept
-a quoted 0|"0"|0|accept
-a quoted capital True|"True"|1|accept
-a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
-an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+  "the compose replica count reads the canonical spelling, so anything else changes what the deployment does" <<CASES
+$SWITCH_CASES
 CASES
 
 # The DERIVED row: the pii-service runs when EITHER consumer needs it, so
@@ -1063,20 +1044,8 @@ CASES
 # while the tier is up (#3362). The helper binds ONE flag (the other
 # consumer stays off), which is exactly the agreement to pin.
 check_env_row okf_enabled PII_SERVICE_ENABLED \
-  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
-an unquoted boolean true|true|1|accept
-a quoted true|"true"|1|accept
-an unquoted integer 1|1|1|accept
-a quoted 1|"1"|1|accept
-an unquoted boolean false|false|0|accept
-a quoted false|"false"|0|accept
-an unquoted integer 0|0|0|accept
-a quoted 0|"0"|0|accept
-a quoted capital True|"True"|1|accept
-a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
-an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<CASES
+$SWITCH_CASES
 CASES
 
 # The SAME derivation, read from its OTHER leg: the helper binds one flag
@@ -1086,20 +1055,8 @@ CASES
 # leg is the one a mutation hides, because the other leg's cases still
 # pass.
 check_env_row agent_web_search_enabled PII_SERVICE_ENABLED \
-  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<'CASES'
-an unquoted boolean true|true|1|accept
-a quoted true|"true"|1|accept
-an unquoted integer 1|1|1|accept
-a quoted 1|"1"|1|accept
-an unquoted boolean false|false|0|accept
-a quoted false|"false"|0|accept
-an unquoted integer 0|0|0|accept
-a quoted 0|"0"|0|accept
-a quoted capital True|"True"|1|accept
-a quoted capital False|"False"|0|accept
-an unset flag|unset|0|-
-an unreadable word|"yes"|-|refuse
-an empty string|""|0|refuse
+  "the derivation must follow the flag it derives from, or the sidecar is parked while the tier is up" <<CASES
+$SWITCH_CASES
 CASES
 
 # The topic-link switch (#3364): the consumer reads "off" only on the exact

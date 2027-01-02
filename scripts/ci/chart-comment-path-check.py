@@ -138,9 +138,6 @@ CHART_DIR = "charts"
 SCOPED_TREES = ("charts", ".claude/rules")
 SCOPED_FILES = ("CLAUDE.md", "README.md")
 
-# The file kinds whose comments the gate reads.
-YAML_SUFFIXES = (".yaml", ".yml", ".tpl")
-
 # --- pinned census (the SHIPPED tree) ----------------------------------------
 # The pointer census of the shipped chart tree: the pointers themselves, not
 # only how many there are. A COUNT cannot see WHICH pointer moved: an
@@ -651,11 +648,11 @@ def _fenced_markdown_comments(text, relative):
     claims, a FENCED code block is an example - a snippet that names a
     repo path demonstrates a shape, it does not swear the path is where
     the snippet says, and the fenced examples of a rule file go stale by
-    design. The fenced lines are dropped, the rest is prose."""
-    lines = text.split("\n")
-    fenced = set()
+    design. The fenced lines (delimiters and info strings included) are
+    dropped in the same walk; the rest is prose."""
+    prose = []
     fence = None
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text.split("\n"), 1):
         match = FENCE_LINE_RE.match(line)
         if match:
             token = match.group(1)
@@ -664,9 +661,9 @@ def _fenced_markdown_comments(text, relative):
             elif token[0] == fence[0] and len(token) >= fence[1] and line.strip() == token:
                 fence = None
             continue
-        if fence is not None:
-            fenced.add(number)
-    return [(number, line) for number, line in enumerate(lines, 1) if number not in fenced]
+        if fence is None:
+            prose.append((number, line))
+    return prose
 
 
 def _chart_dir_names(tracked):
@@ -723,13 +720,13 @@ def _chart_internal_bases(relative, chart_roots):
     return bases
 
 
-def _resolve_chart_internal(token, relative, tracked, chart_roots, directories):
+def _resolve_chart_internal(token, bases, tracked, directories):
     """The repo-relative path a chart-internal token names, or None.
 
     A token resolves to a TRACKED FILE or a TRACKED DIRECTORY under one
     of the bases (first hit wins); the resolved path is returned so the
     failure message can name where the pointer was understood to land."""
-    for base in _chart_internal_bases(relative, chart_roots):
+    for base in bases:
         resolved = f"{base}/{token}"
         if resolved in tracked or resolved in directories:
             return resolved
@@ -774,7 +771,7 @@ COMMENT_READERS = {
     ".md": _markdown_comments,
     ".json": _json_comments,
 }
-PROSE_COMMENT_READERS = dict(COMMENT_READERS, **{".md": _fenced_markdown_comments})
+PROSE_COMMENT_READERS = {**COMMENT_READERS, ".md": _fenced_markdown_comments}
 
 
 def _reader_for(relative):
@@ -803,6 +800,30 @@ def _scoped_relatives(tracked):
     )
 
 
+def _judge_context(tracked):
+    """The derived sets both passes judge from - ONE derivation of the
+    repo-pointer/chart-internal rule, so collection and resolution cannot
+    drift apart: each consumes the same context, never its own walk."""
+    return {
+        "top_level": _top_level_entries(tracked),
+        "chart_dir_names": _chart_dir_names(tracked),
+        "chart_roots": _chart_roots(tracked),
+        "directories": _directories(tracked),
+    }
+
+
+def _pointer_shape(pointer, context):
+    """"repo" when the pointer's first segment is a top-level entry of the
+    repo, "internal" when it is a directory name under charts/, None when
+    it is neither (a path inside a container or a package)."""
+    first = pointer.split("/")[0]
+    if first in context["top_level"]:
+        return "repo"
+    if first in context["chart_dir_names"]:
+        return "internal"
+    return None
+
+
 def collect_pointers(root, tracked):
     """The pointers of the scoped trees under `root`.
 
@@ -819,10 +840,8 @@ def collect_pointers(root, tracked):
     chart_dir = Path(root) / CHART_DIR
     if not chart_dir.is_dir():
         raise FileNotFoundError(f"no {CHART_DIR}/ tree under {root}")
-    top_level = _top_level_entries(tracked)
-    chart_dir_names = _chart_dir_names(tracked)
-    chart_roots = _chart_roots(tracked)
-    directories = _directories(tracked)
+    context = _judge_context(tracked)
+    tracked_directories = context["directories"]
     occurrences = []
     for relative in _scoped_relatives(tracked):
         path = Path(root) / relative
@@ -831,13 +850,16 @@ def collect_pointers(root, tracked):
         base_dir = str(Path(relative).parent)
         if base_dir == ".":
             base_dir = ""
+        # The bases depend on the FILE alone: built once per file, not per
+        # token per comment.
+        bases = _chart_internal_bases(relative, context["chart_roots"])
         for label, comment in comments:
             for token in _pointers_in(comment, base_dir):
                 pointer = token.rstrip(".,;:/")
-                first = pointer.split("/")[0]
-                if first not in top_level and first not in chart_dir_names:
+                shape = _pointer_shape(pointer, context)
+                if shape is None:
                     continue
-                if first in top_level:
+                if shape == "repo":
                     if pointer not in tracked and not EXTENSION_RE.search(pointer):
                         # No extension and not a tracked file: a directory, a
                         # Kubernetes resource, a glob - not a file pointer.
@@ -851,7 +873,7 @@ def collect_pointers(root, tracked):
                     if (
                         not EXTENSION_RE.search(pointer)
                         and _resolve_chart_internal(
-                            pointer, relative, tracked, chart_roots, directories
+                            pointer, bases, tracked, tracked_directories
                         )
                         is None
                     ):
@@ -866,30 +888,35 @@ def resolution_failures(occurrences, tracked):
     `tracked` is the set the collection saw: the same one, so the two
     cannot judge the repo differently."""
     failures = []
-    directories = _directories(tracked)
-    top_level = _top_level_entries(tracked)
-    chart_roots = _chart_roots(tracked)
+    context = _judge_context(tracked)
+    tracked_directories = context["directories"]
+    bases_by_file = {}
     for pointer, relative, label in occurrences:
         if pointer in EXTERNAL_REFERENCES:
             continue
-        if pointer.split("/")[0] in top_level:
-            if pointer not in tracked and pointer not in directories:
+        shape = _pointer_shape(pointer, context)
+        if shape == "repo":
+            if pointer not in tracked and pointer not in tracked_directories:
                 failures.append(
                     f"FAIL: {relative}:{label}: comment names {pointer}, which "
                     f"does not exist in this repo, and is not a tracked path"
                 )
-        elif (
-            _resolve_chart_internal(
-                pointer, relative, tracked, chart_roots, directories
+        elif shape == "internal":
+            bases = bases_by_file.setdefault(
+                relative, _chart_internal_bases(relative, context["chart_roots"])
             )
-            is None
-        ):
-            failures.append(
-                f"FAIL: {relative}:{label}: comment names {pointer}, which "
-                f"resolves under no chart (the owning chart's root, its "
-                f"templates/ root, the file's own directory, a chart root, "
-                f"or charts/) and is not a tracked path"
-            )
+            if (
+                _resolve_chart_internal(
+                    pointer, bases, tracked, tracked_directories
+                )
+                is None
+            ):
+                failures.append(
+                    f"FAIL: {relative}:{label}: comment names {pointer}, which "
+                    f"resolves under no chart (the owning chart's root, its "
+                    f"templates/ root, the file's own directory, a chart root, "
+                    f"or charts/) and is not a tracked path"
+                )
     return failures
 
 

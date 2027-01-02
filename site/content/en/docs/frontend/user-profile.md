@@ -13,7 +13,7 @@ pins:
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:150: router.post('/reset-data'"
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:217: router.post('/delete'"
   - "components/gov-chat-backend/src/host/http/routers/user-routes.js:290: router.put('/', keycloakAuthMiddleware"
-  - "components/gov-chat-backend/src/host/main.js:192: 'user-routes', paths: ['/api/me']"
+  - "components/gov-chat-backend/src/host/main.js:193: 'user-routes', paths: ['/api/me']"
   - "components/gov-chat-frontend/src/components/UserProfileComponent.vue:403: tabs: ["
 ---
 
@@ -34,7 +34,7 @@ search-backed country dropdown, and the backend surface.
   by the chat — see [Auth Flow](/docs/frontend/auth-flow/)).
 - The `userProfileService` configured on the backend (default `true`
   in `ROUTE_CONFIGS`). Mounted at `/api/me` per
-  [`components/gov-chat-backend/src/host/main.js:192`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L192).
+  [`components/gov-chat-backend/src/host/main.js:193`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L193).
 - The Vuex `currentUser` getter populated (the form is gated on this
   via `v-if="!isLoading && isAuthenticated && currentUser"` in
   `App.vue`).

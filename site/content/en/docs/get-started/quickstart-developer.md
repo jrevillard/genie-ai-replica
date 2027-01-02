@@ -7,9 +7,9 @@ persona: developer
 owner: "docs-stewards"
 last_reviewed: 2026-09-29
 pins:
-  - "components/gov-chat-backend/src/host/main.js:191: const ROUTE_CONFIGS = ["
-  - "components/gov-chat-backend/src/host/main.js:603: const routeModules = {"
-  - "components/gov-chat-backend/src/host/main.js:638: if (config.file === 'admin-routes') {"
+  - "components/gov-chat-backend/src/host/main.js:192: const ROUTE_CONFIGS = ["
+  - "components/gov-chat-backend/src/host/main.js:604: const routeModules = {"
+  - "components/gov-chat-backend/src/host/main.js:639: if (config.file === 'admin-routes') {"
 ---
 
 ## Goal
@@ -359,7 +359,7 @@ after a rebuild.
 Routes live in `components/gov-chat-backend/src/host/http/routers/<name>-routes.js`.
 New route modules export a factory that takes the injected service and returns an
 `express.Router()` (existing exceptions are special-cased in
-`components/gov-chat-backend/src/host/main.js:638-642`: `admin-routes.js` takes
+`components/gov-chat-backend/src/host/main.js:639-643`: `admin-routes.js` takes
 two services and `auth-routes.js` exports a plain router):
 
 ```js
@@ -391,7 +391,7 @@ publishes it on `/api-docs`. See existing route files for the pattern.
 
 ### B.2 — Register the route
 
-Add the router to the literal `routeModules` map (`src/host/main.js:603-615`):
+Add the router to the literal `routeModules` map (`src/host/main.js:604-616`):
 
 ```js
 // components/gov-chat-backend/src/host/main.js
@@ -401,7 +401,7 @@ const routeModules = {
 };
 ```
 
-Then add its mount to `ROUTE_CONFIGS` (`src/host/main.js:191-227`):
+Then add its mount to `ROUTE_CONFIGS` (`src/host/main.js:192-228`):
 
 ```js
 // components/gov-chat-backend/src/host/main.js

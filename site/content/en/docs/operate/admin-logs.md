@@ -9,7 +9,7 @@ persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-19
 pins:
-  - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
+  - "components/gov-chat-backend/src/host/main.js:540: app.use((err, req, res, _next) => {"
   - "components/shared/lib/logger.js:51: const buildTransports = () => ["
   - "components/shared/lib/melt/victorialogs-client.js:520: _normalizeRows(rawRows) {"
   - "docker-compose.yaml:3641: image: victoriametrics/victoria-logs:v1.50.0"
@@ -236,7 +236,7 @@ err.statusCode === 503
 err.body      === { error: 'vl_unreachable', message: '<human-readable>' }
 ```
 
-The global error middleware in `components/gov-chat-backend/src/host/main.js:539` reads
+The global error middleware in `components/gov-chat-backend/src/host/main.js:540` reads
 `err.statusCode` + `err.body` and renders them verbatim, so the API contract
 is `503 + {error: 'vl_unreachable', message}`.
 

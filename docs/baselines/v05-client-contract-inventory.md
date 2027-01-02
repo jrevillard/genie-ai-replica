@@ -77,7 +77,7 @@ Assembled by chatqna and forwarded verbatim (`genie-ai-overlay/chatqna/genieai_c
 
 ## 5. The error surface (global)
 
-- **Global error middleware** (`index.js:512-534`): typed errors (`AppError` subclasses) carry `statusCode`; an error carrying an explicit `body` object (e.g. `VlUnavailableError`) forwards that body verbatim (`{error, message}` shapes survive); otherwise `500 {message:'An unexpected error occurred', error?: err.message in development}`.
+- **Global error middleware** (`src/host/main.js:540-577`): typed errors (`AppError` subclasses) carry `statusCode`; an error carrying an explicit `body` object (e.g. `VlUnavailableError`) forwards that body verbatim (`{error, message}` shapes survive); otherwise `500 {message:'Internal server error', error?: err.message in development}`.
 - **404 handler** (`index.js:540-547`): `{message:'Resource not found'}` for every unmatched route.
 - **`process.on('unhandledRejection')`** (`index.js:989-998`): logs and `process.exit(1)` — a dangling rejection takes the process down; the streaming route deliberately awaits its translation chain for this reason (`query-routes.js:557-562`).
 - The language refusal body (`unsupportedLanguageBody`, via `:104-114`) names the refused side and never echoes the caller's raw value back.

@@ -627,7 +627,7 @@ describe('GET /api/chat/messages/:messageId/query', () => {
     expect(response.status).toBe(500);
     // The global error handler's generic body: the outage is NOT rendered as
     // the shared 404 message, and the shape is the 500 one, positively.
-    expect(response.body.message).toBe('An unexpected error occurred');
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 

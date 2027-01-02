@@ -14,9 +14,9 @@ pins:
   - "components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:111: if (!token) {"
   - "components/gov-chat-backend/src/host/http/routers/admin-routes.js:58: router.use(keycloakAuthMiddleware.requireAdmin);"
   - "components/gov-chat-backend/src/host/http/routers/admin-routes.js:148: router.get('/system-health'"
-  - "components/gov-chat-backend/src/host/main.js:434: app.get('/api/health'"
-  - "components/gov-chat-backend/src/host/main.js:516: registerRoutes(app, services || {});"
-  - "components/gov-chat-backend/src/host/main.js:539: app.use((err, req, res, _next) => {"
+  - "components/gov-chat-backend/src/host/main.js:435: app.get('/api/health'"
+  - "components/gov-chat-backend/src/host/main.js:517: registerRoutes(app, services || {});"
+  - "components/gov-chat-backend/src/host/main.js:540: app.use((err, req, res, _next) => {"
 ---
 
 > **For operators and load balancers.** GENIE.AI exposes two layered health
@@ -60,8 +60,8 @@ infrastructure, and how to interpret the results.
 | **Probes** | Backend only (no downstream calls) | Backend + ArangoDB + Keycloak + system metrics |
 | **Use for** | Liveness probe, dependency-free heartbeat | Readiness probe, post-deploy smoke, admin dashboard |
 | **Speed** | < 50 ms (in-memory) | 100–500 ms (queries ArangoDB) |
-| **Failure body** | `500 {"message": "Health check failed"}` | `401` (no token), `403` (wrong role), `500 {"message":"An unexpected error occurred"}` (service crash) |
-| **Defined at** | [`components/gov-chat-backend/src/host/main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434) | [`components/gov-chat-backend/src/host/http/routers/admin-routes.js:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/admin-routes.js#L148) |
+| **Failure body** | `500 {"message": "Health check failed"}` | `401` (no token), `403` (wrong role), `500 {"message":"Internal server error"}` (service crash) |
+| **Defined at** | [`components/gov-chat-backend/src/host/main.js:435`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L435) | [`components/gov-chat-backend/src/host/http/routers/admin-routes.js:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/admin-routes.js#L148) |
 
 ```mermaid
 flowchart TD
@@ -79,7 +79,7 @@ flowchart TD
 ## `/api/health` — public liveness probe
 
 The simplest endpoint, defined in
-[`components/gov-chat-backend/src/host/main.js:434`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L434).
+[`components/gov-chat-backend/src/host/main.js:435`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/main.js#L435).
 It is registered in the public-paths list
 ([`components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js:35`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js#L35))
 so Keycloak authentication is skipped.
@@ -152,10 +152,10 @@ A richer endpoint that probes the actual dependencies the backend talks to.
 Defined in
 [`components/gov-chat-backend/src/host/http/routers/admin-routes.js:148`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/host/http/routers/admin-routes.js#L148).
 Registered for `/api/admin` in the `ROUTE_CONFIGS` table at
-`components/gov-chat-backend/src/host/main.js:218-224` (entry
+`components/gov-chat-backend/src/host/main.js:219-225` (entry
 `{ file: 'admin-routes', paths: ['/api/admin'], serviceName: 'adminDashboardService', extraServiceName: 'logsService', keycloakAuth: true }`),
 mounted at runtime by `registerRoutes()` called at
-`components/gov-chat-backend/src/host/main.js:516`, then guarded by
+`components/gov-chat-backend/src/host/main.js:517`, then guarded by
 `keycloakAuthMiddleware.requireAdmin` at
 `components/gov-chat-backend/src/host/http/routers/admin-routes.js:58` —
 so **both authentication and the `admin` realm role are required**.
@@ -232,9 +232,9 @@ returns:
 - **403 `{"error":"FORBIDDEN","message":"Admin access required","details":{}}`** —
   JWT is valid but lacks the `admin` realm role (test:
   [`__tests__/routes/admin.test.js:149`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/__tests__/routes/admin.test.js#L149)).
-- **500 `{"message":"An unexpected error occurred","error":"<NODE_ENV-only>"}`** —
+- **500 `{"message":"Internal server error","error":"<NODE_ENV-only>"}`** —
   `getSystemHealth()` threw (ArangoDB unreachable, malformed config). Handled
-  by the error middleware at `components/gov-chat-backend/src/host/main.js:539`.
+  by the error middleware at `components/gov-chat-backend/src/host/main.js:540`.
 
 ### When to use it
 

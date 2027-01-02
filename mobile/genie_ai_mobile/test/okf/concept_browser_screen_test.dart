@@ -530,6 +530,51 @@ void main() {
     expect(rendered.contains(run), isFalse, reason: 'escaped ]( stays prose');
   });
 
+  testWidgets('a label with an escaped ] still exempts its destination', (
+    tester,
+  ) async {
+    // The bundled reader parses `[a\]b](dest)` as a real link (the `\]`
+    // is literal label content) — the exemption must reach the
+    // destination too, or the bound corrupts a URL the reader keeps
+    // whole (the fix-review round-1 finding).
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n[a\\]b]($url)\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('a label with a nested [ still exempts its destination', (
+    tester,
+  ) async {
+    // The bundled reader parses `[a[b]](dest)` as a real link too —
+    // the backscan must skip the balanced inner bracket pair, not
+    // abort on the first unescaped `]`.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n[a[b]]($url)\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered, contains(url));
+  });
+
   testWidgets('an angle-bracket destination is never broken', (tester) async {
     // CommonMark allows SPACES inside a `<…>` destination, so the bare
     // scan's whitespace termination would leave a long run inside one

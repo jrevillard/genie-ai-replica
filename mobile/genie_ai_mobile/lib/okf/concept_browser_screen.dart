@@ -163,6 +163,21 @@ bool _insideRanges(List<(int, int)> ranges, int offset) {
 /// renders as TEXT — exempting it would let the quadratic backtrack back
 /// in), a backslash-escaped bracket, or a destination without its closer
 /// stays prose, and its runs still get the bound's break.
+///
+/// The scanner is deliberately a SUPERSET of the reader's regions where
+/// the two disagree, and every divergence is over-exemption only (a run
+/// left whole that the reader would parse as prose — bounded jank, never
+/// corruption):
+///  - escapes are delimiter-blind inside code spans (the reader closes a
+///    span AT an escaped backtick, CommonMark having no escapes there),
+///  - a newline inside a `<…>` destination does not end the region (the
+///    reader refuses the link — CommonMark forbids the break),
+///  - the label backscan is bracket-blind across blocks and code spans
+///    (an unmatched `[` in an earlier paragraph, or inside a closed span,
+///    opens a region the reader would not).
+/// Under-exemption — breaking a run the reader kept literal — is the
+/// corruption class, and the label scan closes it (escaped and nested
+/// labels included, see [_hasLinkLabelBefore]).
 List<(int, int)> _inlineLiteralRanges(String body) {
   final ranges = <(int, int)>[];
   const backtick = 0x60;
@@ -250,25 +265,53 @@ List<(int, int)> _inlineLiteralRanges(String body) {
 
 /// Whether the `]` at [close] opens a CommonMark inline link/image
 /// destination: the bracket must be unescaped and a `[label` must sit
-/// before it — the label carrying no unescaped `]` between its opener
-/// and the close (a `\]` inside it is literal content). The backscan is
-/// bounded by the label's own length.
+/// before it. The label may carry ESCAPED brackets (`\]` is literal
+/// content — the bundled reader parses `[a\]b](dest)` as a real link)
+/// and nested balanced pairs (`[a[b]](dest)` parses as a link too), so
+/// the backscan skips a balanced `] … [` pair instead of aborting on
+/// the first `]`. An UNMATCHED `]` closes the label first (`[x] earlier
+/// text ](dest)` renders as prose, and the intervening-`]` guard keeps
+/// its run bound). The backscan is bounded by the label's own length.
 bool _hasLinkLabelBefore(String body, int close) {
+  // Odd backslashes behind a bracket mean the bracket is escaped.
+  bool escaped(int at) {
+    var slashes = 0;
+    var k = at - 1;
+    while (k >= 0 && body.codeUnitAt(k) == 0x5C) {
+      slashes++;
+      k--;
+    }
+    return slashes.isOdd;
+  }
+
   var j = close - 1;
   while (j >= 0) {
     final unit = body.codeUnitAt(j);
     if (unit == 0x5D /* ] */ ) {
-      return false; // an unescaped ] closes a label first — no link here
-    }
-    if (unit == 0x5B /* [ */ ) {
-      // Odd backslashes behind the bracket mean it is escaped.
-      var slashes = 0;
+      if (escaped(j)) {
+        j--; // literal content, keep scanning
+        continue;
+      }
+      // Skip this closer's own opener: the balanced inner pair of a
+      // nested label. No opener at all = the label was already closed —
+      // no link here.
       var k = j - 1;
-      while (k >= 0 && body.codeUnitAt(k) == 0x5C) {
-        slashes++;
+      while (k >= 0) {
+        if (body.codeUnitAt(k) == 0x5C) {
+          k -= 2; // the escaped character is label content
+          continue;
+        }
+        if (body.codeUnitAt(k) == 0x5B /* [ */ && !escaped(k)) {
+          break;
+        }
         k--;
       }
-      return slashes.isEven;
+      if (k < 0) return false;
+      j = k - 1;
+      continue;
+    }
+    if (unit == 0x5B /* [ */ ) {
+      return !escaped(j);
     }
     if (unit == 0x5C) {
       j -= 2; // the escaped character is label content, skip the pair

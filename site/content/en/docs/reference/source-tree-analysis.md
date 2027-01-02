@@ -95,32 +95,12 @@ components/gov-chat-frontend/
 │   ├── adapters/               # Transport adapters (hexagon)
 │   │   └── http/               # axios-instance.js, api-client.js, base-url.js, index.js
 │   ├── assets/                 # Images, SVGs, global-theme.css
-│   ├── components/             # Reusable Vue components
-│   │   ├── admin/              # Admin panels (AdminStatePanel, OperationWaitOverlay, QueryInspector/)
+│   ├── components/             # Reusable Vue components (see UI Component Inventory for full catalogue)
+│   │   ├── admin/              # Admin console panels and QueryInspector/
 │   │   ├── charts/             # ApexCharts analytics widgets
-│   │   ├── ds/                 # Design System primitives (21 components: Button, Card, Dialog,
-│   │   │                       #   Modal, Table, Tabs, OkfMarkdownEditor, etc.)
+│   │   ├── ds/                 # Design System primitives (CI-pinned inventory)
 │   │   ├── okf/                # OKF Studio views, wizard, steps, and concept editor
-│   │   ├── AdminDashboard.vue          # Admin console
-│   │   ├── ChatBotComponent.vue        # Main chat interface
-│   │   ├── ChatComposer.vue            # Chat message composer
-│   │   ├── ChatFolders.vue             # Chat folder list
-│   │   ├── ChatHistoryComponent.vue    # Chat history sidebar
-│   │   ├── ChatResponseFeedbackDialog.vue # Response feedback modal
-│   │   ├── FileDetailsDialog.vue       # File details modal
-│   │   ├── FileUploadComponent.vue     # File upload widget
-│   │   ├── UploadFilesDialog.vue       # Batch file upload dialog
-│   │   ├── AddFromLinkDialog.vue       # Add document from URL
-│   │   ├── NavBarComponent.vue         # Top navigation bar
-│   │   ├── SideBarComponent.vue        # Main sidebar
-│   │   ├── RightSideBarComponent.vue   # Right sidebar (file details)
-│   │   ├── ServiceTreePanelComponent.vue    # Service category tree
-│   │   ├── ServiceCategoryPanelComponent.vue # Service category panel
-│   │   ├── UnifiedAnalytics.vue        # Analytics view
-│   │   ├── UserProfileComponent.vue    # User profile view
-│   │   ├── SettingsComponent.vue       # User settings view
-│   │   └── ...                         # ConfirmDialog, ModalDialog, LogSearchDialog,
-│   │                                   #   OperationResultsModal, SplashScreen, WeatherPanel, etc.
+│   │   └── *.vue               # Top-level chat, sidebar, dialogs, analytics, admin, profile, and settings views
 │   ├── composables/            # Vue 3 composition functions (sidebarLayout.js, useChartTheme.js)
 │   ├── config/                 # Application configuration (languageConfig.js, oidcConfig.js)
 │   ├── core/                   # Leaf modules below all layers (eventBus.js)
@@ -268,14 +248,12 @@ components/document-repository/
 │   ├── controllers/              # HTTP handlers (fileController.js, labelController.js)
 │   ├── middlewares/              # errorHandler.js, fileUpload.js, keycloak-auth-middleware.js
 │   ├── routes/                   # Express routers (fileRoutes.js, labelRoutes.js)
-│   ├── services/                 # Business logic (fileService.js, labelService.js,
-│   │                             #   metadataService.js, securityService.js)
+│   ├── services/                 # fileService.js, labelService.js, metadataService.js, securityService.js
 │   ├── utils/                    # crawler.js, fileUtils.js, mimeTypeValidator.js
-│   ├── workers/                  # Background crawl worker (crawlWorker.js,
-│   │                             #   crawlWorkerSupervisor.js, pageProcessor.js)
-│   ├── app.js                    # Express app setup, middleware, Swagger UI, route mounts
-│   ├── server.js                 # HTTP server entry point, worker startup, graceful shutdown
-│   └── tracing.js                # OpenTelemetry SDK initialization (first import in app.js)
+│   ├── workers/                  # crawlWorker.js, crawlWorkerSupervisor.js, pageProcessor.js
+│   ├── app.js                    # Express app
+│   ├── server.js                 # Process entry point
+│   └── tracing.js                # OTel SDK init
 ├── uploads/                      # Temporary upload directory (.gitkeep)
 ├── .eslintrc.json                # Legacy ESLint configuration
 ├── eslint.config.js              # ESLint flat configuration

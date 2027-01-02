@@ -149,7 +149,6 @@ components/gov-chat-frontend/src/config-loader.js
 components/gov-chat-frontend/src/eventBus.js
 components/gov-chat-frontend/src/i18n/index.js
 components/gov-chat-frontend/src/main.js
-components/gov-chat-frontend/src/ports/api-client.js
 components/gov-chat-frontend/src/services/chatHistoryService.js
 components/gov-chat-frontend/src/services/chatbotService.js
 components/gov-chat-frontend/src/services/keycloakAuthService.js

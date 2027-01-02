@@ -34,6 +34,17 @@ function insideOpenFence(text, at) {
   return fences !== null && fences.length % 2 === 1;
 }
 
+/** The first match of the global `pattern` that sits OUTSIDE an open
+ * fenced code block — the one fence-aware "first candidate" scan the
+ * section's heading anchor and boundary share (#3418): a candidate
+ * inside a fence is fence content, never an anchor or a boundary. The
+ * pattern MUST carry the `g` flag. */
+function firstOutsideFence(pattern, text) {
+  let match = pattern.exec(text);
+  while (match && insideOpenFence(text, match.index)) match = pattern.exec(text);
+  return match;
+}
+
 /** The claim/section/fence machinery bound to one gate's error-message
  * prefix. */
 module.exports = (gate) => ({
@@ -52,52 +63,47 @@ module.exports = (gate) => ({
    * Primitives` sibling (the deeper level carries the marker as a prefix),
    * a longer heading (`### PrimitivesX`) or inline prose — any of those
    * would slice the section at the wrong place and read the wrong table.
-   * The marker must be a heading marker itself: one without leading `#`s
-   * names no section and throws a named error instead of an opaque
-   * TypeError (#3420). The whole scan is FENCE-AWARE (#3418): a
-   * same-level heading line inside an open fenced code block (a bash
-   * comment, a markdown sample) is fence content, never an ANCHOR or a
-   * BOUNDARY — a raw match would start or truncate the section there and
-   * the gate would read the wrong or a partial table. */
+   * The marker must be a heading marker itself — leading `#`s AND a
+   * section name: one without either names no section and throws a named
+   * error instead of an opaque TypeError or a silent wrong anchor
+   * (#3420). The whole scan is FENCE-AWARE (#3418): a same-level heading
+   * line inside an open fenced code block (a bash comment, a markdown
+   * sample) is fence content, never an ANCHOR or a BOUNDARY — a raw
+   * match would start or truncate the section there and the gate would
+   * read the wrong or a partial table. */
   section(text, headingMarker, doc) {
     const levelMatch = /^#+/.exec(headingMarker);
-    if (!levelMatch) throw new Error(`${gate} [${doc}]: the marker is not a heading: ${headingMarker}`);
-    const headingPattern = new RegExp(`^${escapeRegExp(headingMarker)}(?!\\w|#)`, 'gm');
-    let heading = headingPattern.exec(text);
-    while (heading && insideOpenFence(text, heading.index)) heading = headingPattern.exec(text);
-    if (!heading) throw new Error(`${gate} [${doc}]: no section matching ${headingMarker}`);
-    const level = levelMatch[0].length;
-    const needle = `\n${'#'.repeat(level)} `;
-    let next = -1;
-    let from = heading.index + headingMarker.length;
-    for (;;) {
-      const at = text.indexOf(needle, from);
-      if (at === -1) break;
-      if (!insideOpenFence(text, at)) {
-        next = at;
-        break;
-      }
-      from = at + 1;
+    if (!levelMatch || !/\s\S/.test(headingMarker.slice(levelMatch[0].length))) {
+      throw new Error(`${gate} [${doc}]: the marker is not a heading: ${headingMarker}`);
     }
-    return next === -1 ? text.slice(heading.index) : text.slice(heading.index, next);
+    const heading = firstOutsideFence(new RegExp(`^${escapeRegExp(headingMarker)}(?!\\w|#)`, 'gm'), text);
+    if (!heading) throw new Error(`${gate} [${doc}]: no section matching ${headingMarker}`);
+    const boundaryPattern = new RegExp(`^${'#'.repeat(levelMatch[0].length)} `, 'gm');
+    boundaryPattern.lastIndex = heading.index + 1;
+    const boundary = firstOutsideFence(boundaryPattern, text);
+    // The boundary match sits ON the boundary line's first character;
+    // step back over its newline so the slice keeps the exact end the
+    // raw indexOf scan produced.
+    return boundary ? text.slice(heading.index, boundary.index - 1) : text.slice(heading.index);
   },
 
-  /** The fenced block that CARRIES the claim at `index` — the last ```
-   * before it opens, the first ``` after it closes. The first fence of the
-   * text is not necessarily this block's, and a missing fence is the same
-   * loud failure as any other missing marker: slice() would otherwise
-   * extend the sketch past its block and harvest names from unrelated
-   * ones. The last ``` before the claim must also be an OPENING fence
-   * (#3419): a claim marker reworded into the prose BETWEEN two blocks
-   * makes that ``` the previous block's CLOSING fence, and the window
-   * would span that prose and harvest names from unrelated lines — the
-   * parity check refuses it with the same loud error. */
+  /** The fenced block that CARRIES the claim at `index` — its enclosing
+   * fence-line pair. One fence model everywhere (the line-anchored ```
+   * delimiters): an admission parity check AND the window's two bounds
+   * read the same delimiters, so an inline ``` inside the block body can
+   * never bound the window and the slice runs fence-line to fence-line.
+   * A claim marker reworded into the prose BETWEEN two blocks (#3419)
+   * sees an EVEN number of delimiters before it — the nearest one is the
+   * previous block's CLOSING fence, and the window would span that prose
+   * and harvest names from unrelated lines — and a missing or unclosed
+   * block is the same loud failure as any other missing marker. */
   fencedBlock(text, index, doc) {
-    const open = text.lastIndexOf('```', index);
-    const close = text.indexOf('```', index);
-    if (open === -1 || close === -1 || !insideOpenFence(text, index)) {
+    const fences = Array.from(text.matchAll(/^ {0,3}`{3,}/gm), (m) => m.index);
+    const before = fences.filter((at) => at <= index);
+    const close = fences.find((at) => at > index);
+    if (before.length % 2 === 0 || close === undefined) {
       throw new Error(`${gate} [${doc}]: the architecture sketch is not a closed fenced block`);
     }
-    return text.slice(open, close);
+    return text.slice(before[before.length - 1], close);
   }
 });

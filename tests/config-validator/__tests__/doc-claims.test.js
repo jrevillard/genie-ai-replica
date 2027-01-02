@@ -130,6 +130,16 @@ describe('doc-claims fencedBlock (#3419: the open fence must be an opening fence
     expect(block).toContain('second sketch');
     expect(block).not.toContain('first sketch');
   });
+
+  it('does not bound the window at an inline ``` inside the block body', () => {
+    // The bounds and the parity check read the SAME line-anchored fence
+    // delimiters: a mid-line ``` inside the sketch (prose mentioning
+    // fences) is not a fence line and must not close the window early.
+    const text = ['```', '├── Button.vue', 'a sketch line mentioning ``` fences', '├── Card.vue', '```'].join('\n');
+    const block = fencedBlock(text, text.indexOf('Button.vue'), DOC);
+    expect(block).toContain('├── Button.vue');
+    expect(block).toContain('├── Card.vue');
+  });
 });
 
 describe('doc-claims section (#3420: non-heading marker throws the named error)', () => {
@@ -143,5 +153,14 @@ describe('doc-claims section (#3420: non-heading marker throws the named error)'
     expect(() => section(text, 'Summary', DOC)).toThrow(
       /test-gate \[fixture\.md\]: the marker is not a heading: Summary/
     );
+  });
+
+  it('throws the named not-a-heading error for a heading-only marker with no section name', () => {
+    // A bare `###` marker names no specific section: without the name
+    // half of the #3420 guard it would silently anchor at the first
+    // line of that level — the fixture carries one so the silent path
+    // is reachable.
+    const bare = ['###', '', 'content under the bare heading'].join('\n');
+    expect(() => section(bare, '###', DOC)).toThrow(/test-gate \[fixture\.md\]: the marker is not a heading: ###/);
   });
 });

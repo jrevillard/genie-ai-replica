@@ -49,10 +49,15 @@ const queryLinkTraversal = (messageRef) => aql`
 
 // The ONE ownership predicate of the chat purge (#1473, the #2441 rule):
 // the caller's OWNER edge. A shared (viewer/editor) edge gives access, not
-// ownership. The id-set reads and the ownership-edge removals of
-// purgeUserChatGraph MUST use this same predicate — drift would delete a
-// shared row or leave an owned document dangling. `fromRef` is an AQL
-// fragment naming the user document id (a bound value or an AQL variable).
+// ownership. The id-set reads of purgeUserChatGraph MUST use this same
+// predicate — drift would delete a shared row or leave an owned document
+// dangling. The user-edge removals sweep by TARGET id (`edge._to IN <the
+// owner-derived purged ids>`, #3391): an edge targeting a removed
+// conversation or folder is garbage and goes with the purge, whatever
+// user holds it — the owner's own edges are subsumed by the sweep (their
+// _to IS the set), and the target set being owner-derived is what keeps a
+// shared row's own edges unswept. `fromRef` is an AQL fragment naming the
+// user document id (a bound value or an AQL variable).
 const ownerEdgeFrom = (fromRef) => aql`edge._from == ${fromRef} AND edge.role == 'owner'`;
 
 /**
@@ -1269,12 +1274,13 @@ function createConversationStore({ getDb }) {
     // userConversations OWNER edge names, their messages and message-query
     // edges, their queries (the Q&A records that carry the feedback), the
     // folders their userFolders OWNER edge names, and every edge or
-    // reference row anchored on either side. Both ownership legs filter on
-    // edge.role == 'owner' — the #2441 predicate: a shared (viewer/editor)
-    // edge gives ACCESS, not ownership, so a reset must never destroy a
-    // conversation or folder another user created and shared (the id sets
-    // and the ownership-edge removals use the same filter, so no shared
-    // row is removed and no owned document is left dangling). The id sets
+    // reference row anchored on either side — including another user's
+    // viewer/editor edge to a purged OWNED conversation or folder (#3391):
+    // it points at a removed row — garbage — and is swept with the purge.
+    // Ownership is the #2441 predicate (see ownerEdgeFrom): the id-set reads
+    // filter on it, so a shared row is never destroyed. The user-edge
+    // removals are plain target sweeps of those owner-derived sets — the
+    // owner's own edges are subsumed (their _to IS the set). The id sets
     // are read in the first step and bound into the removal query, so the
     // removal can never race past a set it already computed. Analytics rows are NOT
     // touched: they are derived data, and the reset contract
@@ -1337,8 +1343,8 @@ function createConversationStore({ getDb }) {
               LET removedCategories = (FOR edge IN conversationCategories FILTER edge._from IN ${sets.convIds} REMOVE edge IN conversationCategories RETURN 1)
               LET removedFiles = (FOR doc IN conversationFiles FILTER doc.conversationId IN ${sets.convKeys} REMOVE doc IN conversationFiles RETURN 1)
               LET removedFolderConversations = (FOR edge IN folderConversations FILTER edge._to IN ${sets.convIds} OR edge._from IN ${sets.folderIds} REMOVE edge IN folderConversations RETURN 1)
-              LET removedUserConversations = (FOR edge IN userConversations FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userConversations RETURN 1)
-              LET removedUserFolders = (FOR edge IN userFolders FILTER ${ownerEdgeFrom(uid)} REMOVE edge IN userFolders RETURN 1)
+              LET removedUserConversations = (FOR edge IN userConversations FILTER edge._to IN ${sets.convIds} REMOVE edge IN userConversations RETURN 1)
+              LET removedUserFolders = (FOR edge IN userFolders FILTER edge._to IN ${sets.folderIds} REMOVE edge IN userFolders RETURN 1)
               LET removedConversations = (FOR c IN conversations FILTER c._id IN ${sets.convIds} REMOVE c IN conversations RETURN 1)
               LET removedFolders = (FOR f IN folders FILTER f._id IN ${sets.folderIds} REMOVE f IN folders RETURN 1)
               RETURN {

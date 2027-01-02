@@ -276,7 +276,9 @@ acting. The feedback you submit helps the operators find and fix bad answers.
 Chats* tab and click the trash icon. Confirm in the dialog. Deletion is
 immediate and irreversible — the conversation, its messages and their
 links are removed from the database. Feedback you submitted on its
-answers is retained in aggregated analytics.
+answers survives as a per-answer record your organization's admins can
+read in the moderation tools; it is removed only by the account data
+reset (your profile settings' *Reset User Data* action).
 
 **Can I export a chat?** Click the *Export Chat* icon (a document icon next
 to the save button). Choose a filename and click **Export**. The chat is

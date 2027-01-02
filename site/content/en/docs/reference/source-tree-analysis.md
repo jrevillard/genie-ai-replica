@@ -645,8 +645,7 @@ flowchart TB
     Browser -- "/, /api/*" --> Nginx
     Mobile -- "HTTPS 443" --> Nginx
     Nginx -- "/ → static SPA" --> Browser
-    Nginx -- "/auth/*" --> KC
-    Nginx -- "/api/*" --> Kong
+    Nginx -- "/api/*, /auth/*" --> Kong
     Kong --> BE
     Kong --> DocRepo
     Kong --> OKF

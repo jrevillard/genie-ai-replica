@@ -537,11 +537,12 @@ void main() {
     // whose opener sits inside but whose closer lies beyond records to
     // the edge. The span here opens at 19 298 and closes at 20 499:
     // 701 A's sit inside the window and the run bound's candidate break
-    // lands at the 500th — a mutation as small as `end - 1` (or
-    // deleting the edge-record) leaves that break in, splitting the
-    // prefix and turning this red. The lead is punctuation so the lead
-    // inserts no breaks of its own and the preview cut sits exactly at
-    // the cap.
+    // lands at the 500th — deleting the edge-record leaves that break
+    // in, splitting the prefix and turning this red (`end - 1` by
+    // contrast is behavior-inert: the candidate break stays inside the
+    // shrunken record and the last in-window A can never host a break).
+    // The lead is punctuation so the lead inserts no breaks of its own
+    // and the preview cut sits exactly at the cap.
     const cap = 20000;
     final lead = '- ' * 9648; // 19 296 non-alnum chars
     final blob = 'A' * 1200;

@@ -568,7 +568,7 @@ describeRender('Empty-string group-var fallback gate — flag rows (#3359)', () 
   });
 });
 
-describeRender('Boolean flag spelling gate (#3362)', () => {
+describeRender('env rows the ansible gate cannot see (#3408)', () => {
   // The canonical-row spelling contract for OKF_ENABLED,
   // ENABLE_OBSERVABILITY, AGENT_WEB_SEARCH_ENABLED and PII_SERVICE_ENABLED
   // (every accepted spelling, thirteen cases each) is owned by

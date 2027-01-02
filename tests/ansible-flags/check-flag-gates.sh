@@ -1191,11 +1191,13 @@ CASES
 # The RENDERED-ONLY row (#3408): email_secure is a .env-only flag — the row
 # is rendered and validated, but no playbook gate reads it, so its spelling
 # contract is the domain row plus this check (the coupling census still
-# pins it). The vocabulary is the boolean words only, for now: 1 / 0 /
-# yes / no render values its two consumers disagree about (the Keycloak
+# pins it, and requires one coupling per pinned rendered-only flag). The
+# vocabulary is the boolean words only, for now: 1 / 0 and the QUOTED
+# words render values its two consumers disagree about (the Keycloak
 # realm's YAML `ssl:` reads 1 as true, Java's Boolean.parseBoolean reads it
 # as false), so the table refuses them by name until the row learns the
-# wider mapping (#3390).
+# wider mapping (#3390). An unquoted yes / no is a YAML boolean and is
+# accepted, rendering the canonical true / false.
 check_env_row email_secure EMAIL_SECURE \
   "the realm's ssl and the compose SMTP pin read the lowercase spelling, so anything else changes what the deployment does" <<'CASES'
 an unquoted boolean true|true|true|accept
@@ -1217,13 +1219,24 @@ CASES
 # this script renders, and the size of each table. Deleting a coupling, or
 # dropping the rows that pin a spelling, narrows the coverage in silence —
 # the gate stays green over a defect it no longer probes.
-python3 - "$TMP/couplings.txt" "$EXPECTED_COUPLINGS" <<'PYEOF'
+python3 - "$TMP/couplings.txt" "$EXPECTED_COUPLINGS" "$EXPECTED_RENDERED_ONLY" <<'PYEOF'
 import json, sys
 seen = {}
 for line in open(sys.argv[1]):
     name, rendered, judged = line.split()
     seen[name] = [int(rendered), int(judged)]
 expected = json.loads(sys.argv[2])
+# A pinned rendered-only flag must carry a row check: a domain entry whose
+# value nothing renders is dead enforcement, and a check_env_row coupling
+# is what proves the template row exists (the check refuses a missing row).
+missing_rows = [f for f in json.loads(sys.argv[3])
+                if not any(name.startswith(f + "->") for name in expected)]
+if missing_rows:
+    print("FAIL: %s is pinned as rendered-only but no row check pins its "
+          "spelling — add a check_env_row coupling for it (the row itself "
+          "must exist in env.j2, or the check refuses)" % missing_rows,
+          file=sys.stderr)
+    sys.exit(1)
 diffs = []
 for name in sorted(set(expected) | set(seen)):
     want, got = expected.get(name), seen.get(name)

@@ -159,8 +159,11 @@ SCOPED_TREES = ("charts", ".claude/rules", "docs", "site/content")
 # is the pair's third spelling). The stragglers of the #3410 widening
 # join here too (#3417): the exact-path SCOPED_FILES list half-applied
 # the pair convention (only the measured READMEs were read; a new
-# CLAUDE.md / AGENTS.md beside one went unscanned). Vendored/generated
-# trees under these trees stay out through EXEMPTED_PATHS below.
+# CLAUDE.md / AGENTS.md beside one went unscanned). The empty row is
+# valid only through _under_name_tree - never feed this tuple to
+# _under_any, where the root row silently matches nothing. Vendored/
+# generated trees under these trees stay out through EXEMPTED_PATHS
+# below.
 SCOPED_NAME_TREES = (
     "",
     "components",

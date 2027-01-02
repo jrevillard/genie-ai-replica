@@ -529,6 +529,36 @@ void main() {
     );
   });
 
+  testWidgets('a code span crossing the scan window stays whole', (
+    tester,
+  ) async {
+    // The scan window pins the window invariant: the consumer never
+    // consults offsets at or past the 20k preview cap, and a region
+    // whose opener sits inside but whose closer lies beyond records to
+    // the edge. The span here opens at 19 299 and closes at 20 500:
+    // 700 A's sit inside the window and the run bound's candidate break
+    // lands at the 500th — a mutation as small as `end - 1` (or
+    // deleting the edge-record) leaves that break in, splitting the
+    // prefix and turning this red. The lead is punctuation so the lead
+    // inserts no breaks of its own and the preview cut sits exactly at
+    // the cap.
+    const cap = 20000;
+    final lead = ('- ' * 9648) + '-'; // 19 297 non-alnum chars
+    final blob = 'A' * 1200;
+    final body = '$lead\n\n`$blob`\n\nTail';
+    final openerAt = body.indexOf('`');
+    final blobStart = openerAt + 1;
+    final inWindow = cap - blobStart;
+    expect(openerAt, lessThan(cap), reason: 'test setup: opener inside');
+    expect(
+      blobStart + blob.length,
+      greaterThan(cap),
+      reason: 'test setup: closer beyond the window',
+    );
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(blob.substring(0, inWindow)));
+  });
+
   testWidgets('a ]( … ) with no link label is not a literal region', (
     tester,
   ) async {

@@ -110,7 +110,7 @@ an unwired, undocumented directory is how the drift starts.
 | `legacy/` | archived manual harnesses (2026-03 RAG parameter-grid sweep) — renamed off `*_test.py` so a bare pytest never collects them | nothing; revive manually if the grid sweep is needed |
 | `log-assertions/` | polyglot (js+py) log-assertion helpers from the admin-logs VL work — no runner wired | manual library |
 | `metrics-overhead/` | k6 metrics-overhead probe | manual / venue-only |
-| `okf-smoke-routes/` | the OKF smoke-harness route-citation gate (`check-smoke-routes.sh`, #2540): extracts okf-server's route table and every `/api/okf` route the `run-smoke-*` harnesses cite, fails on a citation that is retired (a registration wrapped in `retired(...)`, `components/okf-server/lib/retired-route.js` — #2729) or not live; census pinned, carries its own mutation-gate self-test | CI `lint:smoke-routes` |
+| `okf-smoke-routes/` | the OKF smoke-harness route-citation gate (`check-smoke-routes.sh`, #2540): extracts okf-server's route table and every `/api/okf` route the `run-smoke-*` harnesses cite, fails on a citation that is retired (a registration wrapped in `retired(...)`, `components/okf-server/src/host/http/lib/retired-route.js` — #2729) or not live; census pinned, carries its own mutation-gate self-test | CI `lint:smoke-routes` |
 | `otel-collector/` | PII-redactor smoke (`run-pii-smoke.sh`), redactor self-test, VL fixture producer | manual — no CI job covers it |
 | `rag-benchmarks/` | RAG accuracy/performance benchmarks + `eval/` suite + baseline capture | CI `test:rag-benchmarks` + manual |
 | `test-fixtures/` | shared fixture data (logs, ssl) consumed by the manual probes | n/a |
@@ -243,4 +243,4 @@ All test runners produce JUnit XML reports as CI artifacts. Pipeline blocks MR o
 - **Shared fixtures**: `genie-ai-overlay/tests/conftest.py` provides pytest fixtures for all OPEA services
 - **Mock infrastructure**: Fixtures mock the `comps` library (vendored at build time), ArangoDB, and external model endpoints
 - **Tracing tests**: `test_tracing_with_span.py`, `test_*_tracing.py` validate OTel span emission
-- **Contract suite (`contracts/`, real `comps`)**: runs INSIDE the built image against the real vendored `comps` — deliberately a SIBLING of `tests/`, because `tests/conftest.py` stubs `comps` in `sys.modules` (a parent conftest would contaminate any nested dir, and `pytest.ini` `testpaths = tests` would collect it into the mocked run). See `genie-ai-overlay/contracts/README.md`.
+- **Contract suite (`contracts/`, real `comps`)**: runs INSIDE the built image against the real vendored `comps` — deliberately a SIBLING of `tests/`, because `genie-ai-overlay/tests/conftest.py` stubs `comps` in `sys.modules` (a parent conftest would contaminate any nested dir, and `pytest.ini` `testpaths = tests` would collect it into the mocked run). See `genie-ai-overlay/contracts/README.md`.

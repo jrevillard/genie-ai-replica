@@ -12,8 +12,8 @@ pins:
   - "api-gateway-solution/nginx/entrypoint.sh:89: VOLUME_CERT_PATH"
   - "docker-compose.yaml:535: source: ./secrets/ssl"
   - "docker-compose.yaml:943: NODE_TLS_REJECT_UNAUTHORIZED=$"
-  - "docker-compose.yaml:1174: NODE_TLS_REJECT_UNAUTHORIZED=$"
-  - "docker-compose.yaml:2442: NODE_TLS_REJECT_UNAUTHORIZED=$"
+  - "docker-compose.yaml:1175: NODE_TLS_REJECT_UNAUTHORIZED=$"
+  - "docker-compose.yaml:2443: NODE_TLS_REJECT_UNAUTHORIZED=$"
   - "env:1220: Default: 1 (strict, production)"
   - "env:2260: NODE_TLS_REJECT_UNAUTHORIZED=0"
 ---

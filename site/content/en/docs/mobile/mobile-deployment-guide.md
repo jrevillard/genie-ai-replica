@@ -8,8 +8,8 @@ persona: developer
 owner: "docs-stewards"
 last_reviewed: 2026-09-18
 pins:
-  - "docker-compose.yaml:3348: KC_SMTP_PORT=${EMAIL_PORT:-587}"
-  - "docker-compose.yaml:3435: KEYCLOAK_RESET_PASSWORD=${KEYCLOAK_RESET_PASSWORD:-true}"
+  - "docker-compose.yaml:3349: KC_SMTP_PORT=${EMAIL_PORT:-587}"
+  - "docker-compose.yaml:3436: KEYCLOAK_RESET_PASSWORD=${KEYCLOAK_RESET_PASSWORD:-true}"
 ---
 
 ## Overview

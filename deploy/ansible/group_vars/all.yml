@@ -211,8 +211,9 @@ agent_retrieval_service_url: ""
 # The web-search knob pair: the agent declares the web source only when
 # BOTH are set (the query is redacted through the pii-service before the
 # meta-search call, failing closed). Empty = no web source (the shipped
-# posture). pii_service_url is deliberately ABSENT here: env.j2 line 358
-# renders it with | default('http://pii-service:8000', true) — the
+# posture). pii_service_url is deliberately ABSENT here: env.j2's
+# PII_SERVICE_URL row renders it with
+# | default('http://pii-service:8000', true) — the
 # empty-string flag (#3359) means a group-var definition, even at "",
 # falls back on the working endpoint instead of rendering EMPTY.
 agent_searxng_url: ""

@@ -74,6 +74,13 @@
         # Same spelling contract as agent_web_search_enabled (#3362).
         pattern: '(?i)^(true|false|1|0)$'
         accepted: 'true (on) or false (off), or 1 / 0 — quoted or not'
+      okf_topic_link_enabled:
+        # Same spelling contract as okf_enabled (#3364). The consumer reads
+        # "off" only on the exact `0` (it defaults ON), so the row must
+        # render the canonical 1/0 — a raw boolean renders "False", which
+        # reads as ON and runs the LLM-cost pass the operator asked to skip.
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (on) or false (off), or 1 / 0 — quoted or not'
       deploy_opea:
         pattern: '^[0-9]+$'
         accepted: 'a non-negative integer (0 = not deployed)'

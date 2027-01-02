@@ -1065,10 +1065,11 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - VL_QUERY_TIMEOUT_MS=${VL_QUERY_TIMEOUT_MS:-30000}
       # Forwarded so operator overrides in .env (or Ansible group_vars via
-      # env.j2 lines 243-244) actually reach the container — without
-      # these entries, shared/lib/melt/victorialogs-client.js silently
-      # falls back to the code defaults `http://victorialogs:9428` and
-      # tenant `0:0`, defeating staging-VL routing.
+      # the env.j2 VICTORIALOGS_URL / VICTORIALOGS_TENANT_ID rows) actually
+      # reach the container — without these entries,
+      # shared/lib/melt/victorialogs-client.js silently falls back to the
+      # code defaults `http://victorialogs:9428` and tenant `0:0`,
+      # defeating staging-VL routing.
       - VICTORIALOGS_URL=${VICTORIALOGS_URL:-http://victorialogs:9428}
       - VICTORIALOGS_TENANT_ID=${VICTORIALOGS_TENANT_ID:-0:0}
       # CORS (deployment-specific, localhost defaults)

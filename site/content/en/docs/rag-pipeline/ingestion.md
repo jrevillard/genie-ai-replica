@@ -9,9 +9,9 @@ persona: deployer
 owner: "docs-stewards"
 last_reviewed: 2026-09-20
 pins:
-  - "docker-compose.yaml:3142: DATAPREP_CHUNK_SIZE: ${DATAPREP_CHUNK_SIZE:-500}"
-  - "docker-compose.yaml:3149: DATAPREP_CHUNK_SIZE_MD"
-  - "docker-compose.yaml:3173: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
+  - "docker-compose.yaml:3143: DATAPREP_CHUNK_SIZE: ${DATAPREP_CHUNK_SIZE:-500}"
+  - "docker-compose.yaml:3150: DATAPREP_CHUNK_SIZE_MD"
+  - "docker-compose.yaml:3174: CONTEXTUAL_STRATEGY: ${CONTEXTUAL_STRATEGY:-per_chunk}"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:1001: CONTEXTUAL_STRATEGY = os.getenv"
   - "genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py:3245: async def _load_and_chunk"
 ---

@@ -10,8 +10,8 @@ archive. A deleted file stays recoverable in history forever; a copy under
 `_bmad-output/archived/<key>/`; under the current rule those copies are
 themselves delete candidates — **unless a permanent surface names a file
 inside them** (e.g. `archived/opea-1.5-upgrade/`'s spec files, which the
-`env` template, `genie-ai-overlay/retriever/config.py` and the `v02` baseline
-all point at; that archive stays).
+`env` template and the `docs/baselines/v02-opea-query-path-contract.md`
+baseline all point at; that archive stays).
 
 Hard rules:
 

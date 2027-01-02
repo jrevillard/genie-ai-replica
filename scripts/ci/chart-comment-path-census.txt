@@ -1,4 +1,6 @@
-
+# Pinned pointer census of scripts/ci/chart-comment-path-check.py - the gate
+# fails the run when this file's set or the script's counts move; update
+# consciously and review the move in its diff (#3410).
 .claude/rules/CVE-REMEDIATION.md
 .claude/rules/DEBUGGING-TRACING.md
 .claude/rules/E2E-TESTING.md

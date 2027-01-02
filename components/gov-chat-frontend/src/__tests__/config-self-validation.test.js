@@ -11,41 +11,24 @@
 // happened in production: the file carried the schema of one shape and the
 // data of another, the loader rejected it, and the deploy reported success.
 // This test makes that disagreement fail the build instead.
+//
+// WEB SOURCE ONLY. The mobile app's bundled copy is a DATA-only document
+// (its schema block was stripped, #3394 — the mobile never compiles one,
+// and the loader treats a schema-less config as legal), so there is no
+// self-agreement to assert on it: its contract is the id/shape gate the
+// quickhelp contract test walks it through, plus the mobile's own Dart
+// gate and contract test. It was a dialect fork of the web schema before
+// that — every web schema change owed it a hand-port.
 
 const fs = require('fs');
 const path = require('path');
 const Ajv = require('ajv');
 
-const CONFIG_DIR = path.join(__dirname, '..', '..', 'public', 'config');
+const { WEB_CONFIG_DIR: CONFIG_DIR, shippedConfigFiles } = require('./helpers/configSources');
 
-// The mobile app bundles its own dialect of the document under
-// assets/config/ — on the mobile the schema block is inert metadata the
-// app never compiles (#3386), but it is a shipped runtime configuration
-// all the same and is bound by the same agreement: it must satisfy the
-// schema it declares. The quickhelp contract test deliberately does not
-// check that agreement (it pins the id contract instead), so this file
-// is where the document's self-consistency is enforced.
-const MOBILE_CONFIG_PATH = path.join(
-  __dirname,
-  '..',
-  '..',
-  '..',
-  '..',
-  'mobile',
-  'genie_ai_mobile',
-  'assets',
-  'config',
-  'genie-ai-config.json'
-);
+const files = shippedConfigFiles(CONFIG_DIR);
 
-const files = fs
-  .readdirSync(CONFIG_DIR)
-  .filter((name) => /^genie-ai-config.*\.json$/.test(name))
-  .sort();
-
-const configs = files
-  .map((name) => ({ name, path: path.join(CONFIG_DIR, name) }))
-  .concat([{ name: 'genie-ai-config.json (mobile bundled copy)', path: MOBILE_CONFIG_PATH }]);
+const configs = files.map((name) => ({ name, path: path.join(CONFIG_DIR, name) }));
 
 describe('runtime config self-validation', () => {
   it('discovers every runtime config on disk', () => {
@@ -54,14 +37,18 @@ describe('runtime config self-validation', () => {
     expect(files.length).toBeGreaterThanOrEqual(7);
   });
 
-  it('finds the mobile bundled copy', () => {
-    // A moved or renamed mobile file must fail as a named assertion,
-    // not as a raw ENOENT stack inside the walk below.
-    expect(fs.existsSync(MOBILE_CONFIG_PATH)).toBe(true);
-  });
-
   it.each(configs)('$name satisfies the schema it declares', ({ path }) => {
     const doc = JSON.parse(fs.readFileSync(path, 'utf8'));
+
+    // The document must DECLARE a schema before its self-agreement can be
+    // asserted: Ajv compiles a data-only document into a trivially-true
+    // schema, so a stripped or emptied `properties` block would pass the
+    // walk below vacuously — the gate gone silent, not gone green (truth
+    // on `properties: {}`). The section named is the one every shipped
+    // file carries; a schema-less config is legal to the LOADER (a legacy
+    // config, not a violation), but not to the files that ship: they are
+    // the reference documents the flavour copies derive from.
+    expect(doc.properties.app).toBeTruthy();
 
     let validate;
     expect(() => {

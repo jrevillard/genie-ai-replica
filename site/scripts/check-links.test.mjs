@@ -974,6 +974,51 @@ test('still reports a dead in-tree path on a page that also carries an interior 
   assert.doesNotMatch(r.out, /absent\.txt/);
 });
 
+// #3421: a percent-encoded dot segment decodes before the router's
+// dot-segment handling — GitLab serves `docs/%2e%2e/x` as `docs/../x`. The
+// escape gate reads segments as written, so the encoded spelling passes
+// both gates and `join()` resolves a literal `%2e%2e` directory — an
+// answer about a path the repository does not carry at that spelling. The
+// same doctrine as #3416 applies to the encoded spelling: prose leaves the
+// path alone, the claims block fails its row.
+test('leaves a prose path with a percent-encoded .. segment alone — even when the escaped file exists', () => {
+  const outside = outsideDir();
+  writeFileSync(join(outside, 'secret.txt'), 'one\n');
+  const root = rootedPage(`See \`docs/%2e%2e/${basename(outside)}/secret.txt:99\`.\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /secret\.txt/);
+});
+
+test('leaves a prose path with a percent-encoded .. segment alone in every spelling', () => {
+  const outside = outsideDir();
+  const root = rootedPage(
+    `See \`docs/%2E%2E/${basename(outside)}/absent.txt:1\`, \`docs/%2E%2e/${basename(outside)}/absent.txt:1\` and \`docs/.%2e/${basename(outside)}/absent.txt:1\`.\n`
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /absent\.txt/);
+});
+
+test('leaves a backend source path that escapes through a percent-encoded .. segment alone', () => {
+  const outside = outsideDir();
+  writeFileSync(join(outside, 'secret.txt'), 'one\n');
+  const root = sourcePage(`See \`components/gov-chat-backend/%2e%2e/${basename(outside)}/secret.txt:99\`.\n`);
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /secret\.txt/);
+});
+
+test('leaves an anchorless blob link whose path escapes through a percent-encoded .. segment alone', () => {
+  const outside = outsideDir();
+  const root = rootedPage(
+    `[probe](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/%2e%2e/${basename(outside)}/absent.txt)\n`
+  );
+  const r = run(root, { repoRoot: root });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /absent\.txt/);
+});
+
 const BLOB_LINK =
   'international-telecommunications-union/genie-ai/-/blob/main/api-gateway-solution/new-config/kong_config.json#L11';
 
@@ -1354,5 +1399,18 @@ test('rejects a pin claim whose path escapes through an interior .. segment', ()
   assert.equal(r.code, 1);
   assert.match(r.out, /escapes the repository root/);
   assert.ok(r.out.includes('docs/../../secret.txt:1'), r.out);
+  assert.doesNotMatch(r.out, /relocated/);
+});
+
+test('rejects a pin claim whose path escapes through a percent-encoded .. segment', () => {
+  // The encoded spelling of the interior-`..` escape (#3421): the router
+  // decodes `docs/%2e%2e/secret.txt` and serves the climbed path, so the
+  // row must fail like its literal twin — nothing is searched, read or
+  // relocated for it (the gate is mode-independent, hence the --fix run).
+  const root = claimPage('title: "Page"\npins:\n  - "docs/%2e%2e/secret.txt:1: services"');
+  const r = run(root, { fix: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /escapes the repository root/);
+  assert.ok(r.out.includes('docs/%2e%2e/secret.txt:1'), r.out);
   assert.doesNotMatch(r.out, /relocated/);
 });

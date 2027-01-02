@@ -175,8 +175,10 @@ variables:
   # root and block the whole dependency-scanning job; it is not a fix for an
   # observed failure.
   DS_EXCLUDED_PATHS: "_bmad/**,_bmad-output/**,.claude/**,.agents/**"
-  # Pin DS_MAX_DEPTH explicitly so the analyzer's search bound matches
-  # gemnasium-per-lock.test.js instead of relying on an implicit default.
+  # Pin gemnasium-python's default search depth explicitly in-tree (2) so
+  # shallow depth-1/2 service locks remain inside the analyzer's bound and
+  # depth drift is visible in git. gemnasium-per-lock.test.js enforces
+  # whole-tree resolution independent of depth (even DS_MAX_DEPTH=-1).
   DS_MAX_DEPTH: "2"
 
 # Prevent duplicate branch+MR pipelines — first match wins
@@ -1387,9 +1389,10 @@ gemnasium-python-dependency_scanning:
 # no after_script cleanup, and existing census verdicts keep their path
 # identity (#3247). `tests/config-validator/__tests__/gemnasium-per-lock.test.js`
 # pins that no scan-copy shim returns, every PIP_REQUIREMENTS_FILE is a bare
-# filename, blocking jobs' filenames are tree-unique across the repo, and
-# shared-name locks (agent-service's requirements*.txt) resolve first-match
-# to their expected directory across the repo.
+# filename, dedicated lock filenames (such as dataprep's requirements-slim.txt)
+# are tree-unique across the repo, and shared-name locks (agent-service's
+# requirements*.txt) are visited first in gemnasium-python's sorted directory
+# traversal across the repo.
 .gemnasium-per-lock-base:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
@@ -1439,6 +1442,12 @@ gemnasium-python-dependency_scanning:
       # zero vulnerabilities (no "identifiers" in the DS report), an SBOM
       # under "$GEMNASIUM_LOCK_DIR/" must exist. A wrong-directory scan
       # writes its SBOM under the wrong directory and fails here.
+      # (Live-verified on gemnasium-python v6.6.10 across dataprep-slim and
+      # all four agent-service jobs: SBOM lands at
+      # "$GEMNASIUM_LOCK_DIR/gl-sbom-pypi-pip.cdx.json" with
+      # metadata.properties["gitlab:dependency_scanning:input_file:path"] set
+      # to "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"; re-verify on DS v2
+      # migration in #2244.)
       if ! grep -qF "\"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE\"" "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json 2>/dev/null; then
         echo "ERROR no SBOM under $GEMNASIUM_LOCK_DIR/ cites $GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE - this job measured the wrong directory"
         exit 1
@@ -7290,20 +7299,19 @@ e2e:playwright:
 # established for the OPEA slim locks), so the surviving layer really does
 # carry what the retired one carried.
 #
-# The reports are advisory inputs to the licence rule (fallback_behavior:
-# fail: open): a job that cannot parse a lock degrades the coverage rather
-# than failing the pipeline. The exact-version disclosure therefore also
-# rides the record THIRD_PARTY.md points at
-# (docs/dependencies/agent-service-dependency-evidence.json).
-# Inherits .gemnasium-per-lock-base (blocking, bare-filename guard, SBOM
-# directory guard, and report-path guard). Each job passes a bare filename
-# (no directory component) so gemnasium-python emits no directory-component
-# warning. Unlike requirements-slim.txt, requirements.txt and
-# requirements-test.txt are shared names across services; their paths keep
+# Inherits .gemnasium-per-lock-base: jobs are BLOCKING (allow_failure: false)
+# so an unparseable lock or wrong-directory scan fails the pipeline loudly
+# instead of silently degrading coverage. The GitLab licence policy rule
+# itself still reads the reports with fail: open, and the exact-version
+# disclosure also rides the record THIRD_PARTY.md points at
+# (docs/dependencies/agent-service-dependency-evidence.json). Each job passes
+# a bare filename (no directory component) so gemnasium-python emits no
+# directory-component warning. Unlike requirements-slim.txt, requirements.txt
+# and requirements-test.txt are shared names across services; their paths keep
 # their existing GitLab vulnerability identities because
-# components/agent-service/ sorts lexicographically first in the tree, and
-# gemnasium-per-lock.test.js enforces that first-match order plus the
-# runtime SBOM/report-path guards.
+# components/agent-service/ is visited first in gemnasium-python's sorted
+# directory traversal, and gemnasium-per-lock.test.js enforces that DFS
+# first-match order plus the runtime SBOM/report-path guards.
 .gemnasium-agent-lock-base:
   extends: .gemnasium-per-lock-base
 gemnasium-python-agent-service:

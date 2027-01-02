@@ -33,8 +33,8 @@
 //   5. Across the WHOLE tracked repository (independent of `DS_MAX_DEPTH`, so
 //      even `DS_MAX_DEPTH=-1` cannot shadow a lock):
 //      - non-agent-service locks have a strictly tree-unique basename;
-//      - agent-service locks sort lexicographically first across the tree
-//        (matching gemnasium-python's first-match resolution without
+//      - agent-service locks are visited first in segment-by-segment DFS
+//        order (matching gemnasium-python's sorted directory walk without
 //        re-minting GitLab vulnerability identities).
 
 const path = require('path');
@@ -105,6 +105,35 @@ function extendsTransitively(job, jobsMap, targetNames, seen = new Set()) {
   return false;
 }
 
+function compareCodePoints(a, b) {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+}
+
+// Segment-by-segment pre-order DFS comparator matching Go's filepath.Walk +
+// os.ReadDir (how gemnasium-python traverses the repo): at the first differing
+// segment, compare directory/file names by code point (e.g. `agent-cache` <
+// `agent-service`), and when one path is a prefix of the other (`agent-service`
+// vs `agent-service-2`), the shallower directory is entered BEFORE sibling
+// `agent-service-2` (unlike raw string sort where '-' < '/').
+function compareDfsPath(a, b) {
+  const segA = a.split('/');
+  const segB = b.split('/');
+  const len = Math.min(segA.length, segB.length);
+  for (let i = 0; i < len; i += 1) {
+    const cmp = compareCodePoints(segA[i], segB[i]);
+    if (cmp !== 0) {
+      return cmp;
+    }
+  }
+  return segA.length - segB.length;
+}
+
 function readGlobalVariable(ciConfig, varName) {
   if (ciConfig && ciConfig.variables && ciConfig.variables[varName] !== undefined) {
     return ciConfig.variables[varName];
@@ -141,7 +170,7 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
   }
 
   const trackedSet = new Set(trackedPaths);
-  const sortedTracked = [...trackedPaths].sort();
+  const dfsSortedTracked = [...trackedPaths].sort(compareDfsPath);
   const perLockBases = Object.entries(ciConfig).filter(
     ([name, job]) =>
       isTemplateKey(name) &&
@@ -239,14 +268,14 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
       });
     }
 
-    if (
-      !scriptText.includes('gl-sbom-*.cdx.json') ||
-      !scriptText.includes('"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"')
-    ) {
+    const sbomGuardRe =
+      /^\s*if\s+!\s+grep\s+-[a-zA-Z]*F[a-zA-Z]*\s+(?:"\\"?\$GEMNASIUM_LOCK_DIR\/\$PIP_REQUIREMENTS_FILE\\"?"|'\\"\$GEMNASIUM_LOCK_DIR\/\$PIP_REQUIREMENTS_FILE\\"')\s+"\$GEMNASIUM_LOCK_DIR"\/gl-sbom-\*\.cdx\.json(?:\s+2>\s*\/dev\/null)?\s*;\s*then$/;
+    const sbomGuardOk = scriptText.split('\n').some((line) => sbomGuardRe.test(line));
+    if (!sbomGuardOk) {
       errors.push({
         job: baseName,
         message:
-          'script must verify an SBOM under $GEMNASIUM_LOCK_DIR/ cites "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"'
+          'script must verify an SBOM under "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json cites escaped "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE"'
       });
     }
 
@@ -400,8 +429,8 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
 
     // Whole-tree basename check (depth-independent): even if DS_MAX_DEPTH is
     // raised (e.g. -1), non-agent locks stay strictly tree-unique and
-    // agent-service locks still sort lexicographically first.
-    const allMatches = sortedTracked.filter((p) => path.posix.basename(p) === reqRaw);
+    // agent-service locks are visited first in gemnasium-python's DFS walk.
+    const allMatches = dfsSortedTracked.filter((p) => path.posix.basename(p) === reqRaw);
     if (lockDir === AGENT_LOCK_DIR) {
       if (allMatches[0] !== fullPath) {
         errors.push({
@@ -422,5 +451,6 @@ function validateGemnasiumPerLock(ciConfig, trackedPaths) {
 
 module.exports = {
   EXPECTED_DS_MAX_DEPTH,
+  compareDfsPath,
   validateGemnasiumPerLock
 };

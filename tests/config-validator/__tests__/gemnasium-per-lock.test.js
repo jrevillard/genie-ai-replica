@@ -14,7 +14,7 @@ const { extractCiShellBlocks } = require('../validators/extract-ci-shell');
 const { gitlabGlobMatches } = require('../validators/gitlab-glob');
 const { parseGitlabCiJobChanges } = require('../validators/parse-compose');
 const { trackedFiles } = require('../validators/tracked-files');
-const { validateGemnasiumPerLock } = require('../validators/validate-gemnasium-per-lock');
+const { compareDfsPath, validateGemnasiumPerLock } = require('../validators/validate-gemnasium-per-lock');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const CI_FILE = path.join(ROOT, '.gitlab-ci.yml');
@@ -42,7 +42,9 @@ function validFixture(overrides = {}) {
         '/analyzer run',
         [
           'if [ ! -f gl-dependency-scanning-report.json ]; then exit 1; fi',
-          'if ! grep -qF "\\"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE\\"" "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json 2>/dev/null; then exit 1; fi',
+          'if ! grep -qF "\\"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE\\"" "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json 2>/dev/null; then',
+          '  exit 1',
+          'fi',
           'if grep -q \'"identifiers"\' gl-dependency-scanning-report.json',
           '   && ! grep -qF "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE" gl-dependency-scanning-report.json; then',
           '  exit 1',
@@ -140,6 +142,41 @@ describe('gemnasium per-lock validator: fixtures', () => {
     expect(errors.some((e) => /SBOM/.test(e.message))).toBe(true);
   });
 
+  test('rejects a neutered or wrong-target SBOM directory guard even when the report guard is intact', () => {
+    const neutered = validFixture();
+    neutered['.gemnasium-per-lock-base'].script[1] = [
+      'if [ ! -f gl-dependency-scanning-report.json ]; then exit 1; fi',
+      'if ! true && grep -qF "\\"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE\\"" "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json 2>/dev/null; then exit 1; fi',
+      'if grep -q \'"identifiers"\' gl-dependency-scanning-report.json',
+      '   && ! grep -qF "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE" gl-dependency-scanning-report.json; then',
+      '  exit 1',
+      'fi'
+    ].join('\n');
+    expect(validateGemnasiumPerLock(neutered, defaultFiles).errors.some((e) => /SBOM/.test(e.message))).toBe(true);
+
+    const wrongTarget = validFixture();
+    wrongTarget['.gemnasium-per-lock-base'].script[1] = [
+      'if [ ! -f gl-dependency-scanning-report.json ]; then exit 1; fi',
+      'if ! grep -qF "\\"$GEMNASIUM_LOCK_DIR/wrong.txt\\"" "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json 2>/dev/null; then exit 1; fi',
+      'if grep -q \'"identifiers"\' gl-dependency-scanning-report.json',
+      '   && ! grep -qF "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE" gl-dependency-scanning-report.json; then',
+      '  exit 1',
+      'fi'
+    ].join('\n');
+    expect(validateGemnasiumPerLock(wrongTarget, defaultFiles).errors.some((e) => /SBOM/.test(e.message))).toBe(true);
+
+    const suppressed = validFixture();
+    suppressed['.gemnasium-per-lock-base'].script[1] = [
+      'if [ ! -f gl-dependency-scanning-report.json ]; then exit 1; fi',
+      'if ! grep -qF "\\"$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE\\"" "$GEMNASIUM_LOCK_DIR"/gl-sbom-*.cdx.json 2>/dev/null || true; then exit 1; fi',
+      'if grep -q \'"identifiers"\' gl-dependency-scanning-report.json',
+      '   && ! grep -qF "$GEMNASIUM_LOCK_DIR/$PIP_REQUIREMENTS_FILE" gl-dependency-scanning-report.json; then',
+      '  exit 1',
+      'fi'
+    ].join('\n');
+    expect(validateGemnasiumPerLock(suppressed, defaultFiles).errors.some((e) => /SBOM/.test(e.message))).toBe(true);
+  });
+
   test('rejects an after_script cleanup block on the per-lock base', () => {
     const ci = validFixture();
     ci['.gemnasium-per-lock-base'].after_script = ['rm -f "$GEMNASIUM_LOCK_DIR"/requirements-slim-scan-*.txt'];
@@ -183,6 +220,34 @@ describe('gemnasium per-lock validator: fixtures', () => {
     const files = ['genie-ai-overlay/dataprep/requirements-slim.txt', 'a/b/c/requirements-slim.txt'];
     const { errors } = validateGemnasiumPerLock(validFixture(), files);
     expect(errors.some((e) => /not unique across tracked files/.test(e.message))).toBe(true);
+  });
+
+  test('models gemnasium-python DFS walk order (agent-service before agent-service-2, agent-cache before agent-service)', () => {
+    const ordered = [
+      'components/agent-service/requirements.txt',
+      'components/agent-service-2/requirements.txt',
+      'components/agent-cache/requirements.txt',
+      'components/agent-service/sub/requirements.txt'
+    ].sort(compareDfsPath);
+    expect(ordered).toEqual([
+      'components/agent-cache/requirements.txt',
+      'components/agent-service/requirements.txt',
+      'components/agent-service/sub/requirements.txt',
+      'components/agent-service-2/requirements.txt'
+    ]);
+
+    const ci = validFixture({
+      '.gemnasium-agent-lock-base': { extends: '.gemnasium-per-lock-base' },
+      'gemnasium-python-agent-service': {
+        extends: '.gemnasium-agent-lock-base',
+        variables: {
+          GEMNASIUM_LOCK_DIR: 'components/agent-service',
+          PIP_REQUIREMENTS_FILE: 'requirements.txt'
+        }
+      }
+    });
+    const filesWithLaterSibling = [...defaultFiles, 'components/agent-service-2/requirements.txt'];
+    expect(validateGemnasiumPerLock(ci, filesWithLaterSibling).errors).toEqual([]);
   });
 
   test('rejects an agent-service lock shadowed by an earlier-sorting path', () => {
@@ -332,6 +397,23 @@ describe('gemnasium per-lock runtime shell guards (extracted from .gitlab-ci.yml
       });
       expect(res.status).not.toBe(0);
       expect(res.stdout + res.stderr).toMatch(/bare filename/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('before_script accepts a valid bare filename under POSIX sh', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemnasium-guard-'));
+    try {
+      const fullBeforeScript = blocks
+        .filter((b) => b.owner === guardBlocks[0].owner && b.key === 'before_script')
+        .map((b) => b.text)
+        .join('\n');
+      const res = runPosixSh(fullBeforeScript, tmpDir, {
+        GEMNASIUM_LOCK_DIR: 'genie-ai-overlay/dataprep',
+        PIP_REQUIREMENTS_FILE: 'requirements-slim.txt'
+      });
+      expect(res.status).toBe(0);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

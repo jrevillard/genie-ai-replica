@@ -56,8 +56,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=20
-EXPECTED_PER_FLAG='{"agent_web_search_enabled": 2, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "email_secure": 1, "enable_observability": 3, "okf_enabled": 2, "rocm_pooling": 2, "translation_cache": 1}'
+EXPECTED_EXPRESSIONS=24
+EXPECTED_PER_FLAG='{"agent_web_search_enabled": 4, "certbot_replicas": 3, "certbot_staging": 1, "chat_streaming_enabled": 1, "deploy_opea": 4, "email_secure": 1, "enable_observability": 4, "okf_enabled": 3, "okf_topic_link_enabled": 1, "rocm_pooling": 2, "translation_cache": 1}'
 
 # The flags whose domain ACCEPTS the boolean spelling — every one of its
 # four forms: the capitalised form a YAML boolean takes and the lowercase
@@ -74,12 +74,7 @@ EXPECTED_PER_FLAG='{"agent_web_search_enabled": 2, "certbot_replicas": 3, "certb
 # spelling (the removal direction), and no other flag may accept even one
 # of them (the addition direction — a COUNT whose domain accepts a boolean
 # reads "false" as not-zero, i.e. ON).
-# okf_topic_link_enabled left this census with #3411: its row's switch now
-# lives inside the flag01 macro, so the flag is no longer among the
-# extracted gate expressions the boolean probe embeds — its spelling
-# contract is the domain row plus its render coupling (see
-# EXPECTED_RENDERED_ONLY).
-EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "email_secure", "enable_observability", "okf_enabled", "rocm_pooling", "translation_cache"]'
+EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streaming_enabled", "email_secure", "enable_observability", "okf_enabled", "okf_topic_link_enabled", "rocm_pooling", "translation_cache"]'
 
 # The flags whose domain accepts a WORD form (`yes`, `no`, `on`, `off`).
 # A raw literal gate misreads every one of them the same way it misreads
@@ -116,12 +111,11 @@ EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10, "37f815fec91f8d
 # remove), and a flag listed here must never gain a gate — then it joins
 # EXPECTED_PER_FLAG and leaves this list. email_secure left this list when
 # its env.j2 row gained the canonical-vocabulary expression (#3390), which
-# is exactly the move this list's own contract names — and
-# okf_topic_link_enabled made the REVERSE move (#3411): its row's switch
-# now lives inside the flag01 macro, the extractor sees no comparison to
-# census, and its spelling contract is the domain row plus its render
-# coupling (12 spellings through a real ansible run).
-EXPECTED_RENDERED_ONLY='["okf_topic_link_enabled"]'
+# is exactly the move this list's own contract names. flag01(...) calls in
+# env.j2 (including OKF_TOPIC_LINK_ENABLED) have their flag arguments
+# extracted directly into the gate census (#3411), so they stay in
+# EXPECTED_PER_FLAG and EXPECTED_SWITCHES rather than moving here.
+EXPECTED_RENDERED_ONLY='[]'
 
 # The accepted-value PATTERNS are pinned verbatim (#3409): the pattern IS
 # the accepted-value vocabulary the play enforces, and the probe never
@@ -148,8 +142,8 @@ deploy, envj2, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 ANSIBLE_DIR = os.path.dirname(deploy)
 
 # Jinja/Ansible words that are not variables. flag01 is the env.j2 switch
-# macro's NAME (a callable, #3411), not a variable: the census reads the
-# flags a call names, not the callee.
+# macro's NAME (a callable, #3411), not a variable: flag_subjects() reads the
+# first argument of each flag01(<arg>, ...) call as the gated flag subject.
 STOP = {"and", "or", "not", "in", "if", "else", "is", "defined", "default", "string",
         "trim", "length", "bool", "int", "match", "item", "key", "value", "pattern",
         "accepted", "hostvars", "inventory_hostname", "search", "regex_search", "none",
@@ -206,6 +200,12 @@ def operand_of(expr, op_end):
     return tail[:cut.start()] if cut else tail
 
 
+# A call to env.j2's canonical 1/0 switch macro: flag01(<arg>[, empty_default=...]).
+# Extracting <arg> directly keeps every macro-backed row in section 2's
+# cross-spelling probe and in the switch/word-acceptor censuses (#3411).
+FLAG01_CALL_RE = re.compile(r"\bflag01\(\s*([^,)]+)")
+
+
 def flag_subjects(expr):
     """The flag variables this expression gates on, and any of them a
     comparison reads against an UNQUOTED integer literal. After the
@@ -214,6 +214,11 @@ def flag_subjects(expr):
     wrote, which is the defect this script exists to close."""
     out = []
     dead = []
+    for m in FLAG01_CALL_RE.finditer(expr):
+        subject = subject_of(m.group(1).strip())
+        if subject is None or subject in STOP or subject in NOT_A_FLAG:
+            continue
+        out.append(subject)
     for m in OP_RE.finditer(expr):
         left = expr[:m.start()]
         operand = operand_of(expr, m.end())
@@ -230,7 +235,7 @@ def flag_subjects(expr):
         out.append(subject)
         if not re.search(r"(?<![\w.])['\"][01]['\"]", operand[:32]):
             dead.append(subject)
-    return out, dead
+    return list(dict.fromkeys(out)), list(dict.fromkeys(dead))
 
 
 def take(source, expr):
@@ -521,6 +526,10 @@ COUNT = "count"
 
 def flags_matching(flags, domains, spellings, quantifier=all):
     """Flags whose domain pattern matches spellings under quantifier (all/any)."""
+    missing = [f for f in flags if f not in domains]
+    if missing:
+        sys.exit("FAIL: flags_matching received flag(s) absent from profile_flag_domains: %s"
+                 % ", ".join(sorted(missing)))
     return {f for f in flags
             if quantifier(re.match(domains[f]["pattern"], s) for s in spellings)}
 
@@ -595,9 +604,9 @@ PYEOF
 # ---------------------------------------------------------------------------
 # The probe playbook is GENERATED: each extracted expression is embedded in
 # the template SOURCE (an expression handed to a loop as an ITEM would be
-# rendered as its source text, and the three renderings would then compare
-# equal no matter what the gate decided), and the per-case values bind the
-# DERIVED flag set — a gate on a new flag must be probed like the others.
+# rendered as its source text, and every spelling would then compare equal no
+# matter what the gate decided), and the per-case values bind the DERIVED flag
+# set — a gate on a new flag must be probed like the others.
 python3 - "$TMP" "$ENVJ2" "$EXPECTED_SWITCHES" "$EXPECTED_WORD_ACCEPTORS" <<'PYEOF'
 import json, os, sys
 
@@ -610,11 +619,11 @@ flags = json.load(open(tmp + "/flags.json"))
 
 # the probe playbook: each extracted expression is embedded in the template
 # SOURCE (an expression handed to a loop as an ITEM would be rendered as its
-# source text, and the three renderings would then compare equal no matter what
-# the gate decided), and the per-case values bind the DERIVED flag set — a
-# gate on a new flag must be probed like the others. The template's macro
-# definitions are carried verbatim ahead of the expressions: a row may call
-# one (#3411), and a fragment without its macro does not render.
+# source text, and every spelling would then compare equal no matter what the
+# gate decided), and the per-case values bind the DERIVED flag set — a gate on
+# a new flag must be probed like the others. The template's macro definitions
+# are carried verbatim ahead of the expressions: a row may call one (#3411),
+# and a fragment without its macro does not render.
 lines = [
     "- name: GENIE.AI profile-gate probe",
     "  hosts: localhost",
@@ -819,13 +828,14 @@ for name, cases in spellings.items():
                   "never reaches the expressions that gate on it" % (flag, name), file=sys.stderr)
             sys.exit(1)
 
-quoted = spellings[gc.REFERENCE_SPELLING]
+ref_name = gc.REFERENCE_SPELLING
+quoted = spellings[ref_name]
 diff_found = False
 for name, other in spellings.items():
-    if name == gc.REFERENCE_SPELLING or quoted == other:
+    if name == ref_name or quoted == other:
         continue
     diff_found = True
-    print("--- the gate results differ between the quoted and the %s spelling ---" % name,
+    print("--- the gate results differ between the %s and the %s spelling ---" % (ref_name, name),
           file=sys.stderr)
     if len(quoted) != len(other):
         print("  case counts differ: %d vs %d" % (len(quoted), len(other)), file=sys.stderr)
@@ -838,11 +848,11 @@ for name, other in spellings.items():
             print("    expression count differs: %d vs %d" % (len(a_lines), len(b_lines)), file=sys.stderr)
         for line, (x, y) in enumerate(zip(a_lines, b_lines), 1):
             if x != y:
-                print("    expression %d: quoted %r vs %s %r" % (line, x, name, y), file=sys.stderr)
+                print("    expression %d: %s %r vs %s %r" % (line, ref_name, x, name, y), file=sys.stderr)
 sys.exit(1 if diff_found else 0)
 PYEOF
 then
-  fail "a gate reads the flag's raw type — the spellings in gate_common.SPELLING_NAMES do not gate identically"
+  fail "probe verification failed (vacuity or cross-spelling equivalence — see diagnostics above)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1026,29 +1036,38 @@ judge_verdicts() {
   # every coupling at once: host case_k binds every flag's k-th judged
   # case as local hostvars (JSON inventory preserves YAML types — int,
   # bool, str — verbatim).
-  #   host case_k with empty expected refuses  -> PLAY RECAP ok>=1, failed=0,
+  #   host case_k with empty expected refuses  -> PLAY RECAP ok=1 (the single
+  #                                               assert task succeeded),
+  #                                               skipped=0, failed=0,
   #                                               unreachable=0, no failed items
   #   host case_k with expected refuses [a, b] -> PLAY RECAP ok=0 (the single
   #                                               assert task failed),
-  #                                               failed=1 (one failed task),
-  #                                               unreachable=0, AND the
-  #                                               failed items for [case_k]
-  #                                               must be exactly {a, b}
+  #                                               skipped=0, failed=1 (one
+  #                                               failed task), unreachable=0,
+  #                                               AND the failed items for
+  #                                               [case_k] must be exactly {a, b}
   # A wrong refusal mismatches the item set; a swallowed refusal shows up
-  # as failed=0 against a non-empty expected set; an unreachable/infra
-  # failure or extra task crash shows up as unreachable>0, ok!=0,
-  # failed!=1, or item-count drift on a refusing host. The ~124 per-case
-  # launches collapse to ONE ansible-playbook launch.
-  # ANSIBLE_STDOUT_CALLBACK=default + ANSIBLE_FORCE_COLOR=0 + ANSIBLE_NOCOLOR=1
-  # pin plain standard recap + per-item `failed: [case_k] (item=<flag>)` lines
-  # regardless of any operator callback or color env configured in ansible.cfg.
+  # as failed=0 against a non-empty expected set; a skipped task or
+  # unreachable/infra failure shows up as skipped!=0, ok!=expected,
+  # unreachable>0, failed!=1, or item-count drift. The 128 raw (86
+  # deduplicated) per-case verdicts collapse to ONE ansible-playbook launch.
+  # ANSIBLE_CONFIG=<empty temp ansible.cfg> + ANSIBLE_STDOUT_CALLBACK=default +
+  # ANSIBLE_FORCE_COLOR=0 + ANSIBLE_NOCOLOR=1 isolate the launch from any
+  # operator ansible.cfg callback or color env.
   python3 - "$TMP/all-verdicts.txt" "$TMP/validate.yml" "$TMP" <<'PYEOF'
 import json, os, re, subprocess, sys
 
 rows, playbook, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 per_flag = {}
-for line in open(rows):
-    flag, extra, verdict = line.rstrip("\n").split("|")
+for lineno, raw_line in enumerate(open(rows), 1):
+    line = raw_line.rstrip("\r\n")
+    if not line:
+        continue
+    parts = line.split("|")
+    if len(parts) != 3:
+        sys.exit("FAIL: malformed row in %s:%d (expected flag|extra|verdict): %r"
+                 % (rows, lineno, line))
+    flag, extra, verdict = parts
     if verdict not in ("accept", "refuse"):
         sys.exit("FAIL: unknown validation verdict %r for %s (%s) — expected 'accept' or 'refuse'"
                  % (verdict, flag, extra))
@@ -1056,12 +1075,13 @@ for line in open(rows):
     # one coupling's table may repeat a pair another coupling already
     # carries for the same flag (the shared SWITCH_CASES body): judge each
     # distinct (value, verdict) pair once — the coupling census still
-    # counts every coupling's own table. The dedupe reads the JSON TEXT,
-    # never parsed values: Python dict equality reads `True == 1` as equal,
-    # and collapsing the boolean row into the unquoted-integer row would
-    # silently drop the integer spelling from the judged launches.
-    if not any(e == extra and v == verdict for e, v in per_flag[flag]):
-        per_flag[flag].append((extra, verdict))
+    # counts every coupling's own table. Dedupe on canonical JSON text
+    # (sort_keys=True): immune to whitespace/key-order drift while never
+    # using Python value equality (where `True == 1` would silently drop
+    # the integer spelling from the judged launches).
+    canonical = json.dumps(json.loads(extra), sort_keys=True)
+    if not any(e == canonical and v == verdict for e, v in per_flag[flag]):
+        per_flag[flag].append((canonical, verdict))
 
 if not per_flag:
     sys.exit("FAIL: no validation-table verdicts collected — check_env_row tables carry no judged cases")
@@ -1077,60 +1097,96 @@ for k in range(count):
         if k >= len(seq):
             continue  # a shorter table leaves the flag unset: the play skips it
         extra, verdict = seq[k]
-        hvars.update(json.loads(extra))
+        parsed = json.loads(extra)
+        collisions = set(parsed) & set(hvars)
+        if collisions:
+            sys.exit("FAIL: hostvar collision on %s for key(s) %s (flag %s) — "
+                     "verdict payloads must carry disjoint keys"
+                     % (host, sorted(collisions), flag))
+        hvars.update(parsed)
         if verdict == "refuse":
             refuses.append(flag)
     hosts[host] = hvars
     expected_refuses[host] = sorted(refuses)
 
 inv_path = os.path.join(tmp, "verdict-hosts.json")
+cfg_path = os.path.join(tmp, "ansible.cfg")
 log_path = os.path.join(tmp, "verdict-batch.log")
 with open(inv_path, "w") as fh:
     json.dump({"all": {"hosts": hosts}}, fh)
+with open(cfg_path, "w") as fh:
+    fh.write("")
 
-env = dict(os.environ, ANSIBLE_STDOUT_CALLBACK="default",
+env = dict(os.environ, ANSIBLE_CONFIG=cfg_path,
+           ANSIBLE_STDOUT_CALLBACK="default",
            ANSIBLE_FORCE_COLOR="0", ANSIBLE_NOCOLOR="1")
-proc = subprocess.run(
-    ["ansible-playbook", "-i", inv_path, playbook],
-    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    text=True, env=env,
-)
+try:
+    proc = subprocess.run(
+        ["ansible-playbook", "-i", inv_path, playbook],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, env=env, timeout=180,
+    )
+except subprocess.TimeoutExpired as exc:
+    captured = exc.output or ""
+    if isinstance(captured, bytes):
+        captured = captured.decode("utf-8", "replace")
+    sys.exit("FAIL: batched verdict launch timed out after 180s\n%s"
+             % "\n".join(captured.splitlines()[-20:]))
 with open(log_path, "w") as fh:
     fh.write(proc.stdout)
 
-# Parse per-host PLAY RECAP and per-item failures.
-recap = {
-    h: (int(ok), int(unr), int(fail))
-    for h, ok, unr, fail in re.findall(
-        r"^(case_\d+)\s+:\s+ok=(\d+)\s+changed=\d+\s+unreachable=(\d+)\s+failed=(\d+)",
-        proc.stdout, re.M,
-    )
-}
-failed_items = {}
-for host, item in re.findall(r"^failed:\s+\[(case_\d+)\]\s+\(item=([^)]+)\)", proc.stdout, re.M):
-    failed_items.setdefault(host, []).append(item)
+lines = [ln.rstrip("\r") for ln in proc.stdout.splitlines()]
 
-# Play-level / inventory failure with no per-host recap: report as launch failure.
-if not recap and proc.returncode != 0:
-    sys.exit("FAIL: batched verdict launch failed without a play recap "
+# Parse per-host PLAY RECAP by counter name (order- and extra-counter-agnostic)
+# and per-item failures from normalized lines.
+recap = {}
+for ln in lines:
+    m = re.match(r"^(case_\d+)\s+:\s+(.*)$", ln)
+    if not m:
+        continue
+    counters = dict(re.findall(r"([a-z]+)=(\d+)", m.group(2)))
+    recap[m.group(1)] = (
+        int(counters.get("ok", 0)),
+        int(counters.get("skipped", 0)),
+        int(counters.get("unreachable", 0)),
+        int(counters.get("failed", 0)),
+    )
+
+failed_items = {}
+for ln in lines:
+    m = re.match(r"^failed:\s+\[(case_\d+)\]\s+\(item=([^)]+)\)", ln)
+    if m:
+        failed_items.setdefault(m.group(1), []).append(m.group(2).strip())
+
+def host_tail(host):
+    scoped = [ln for ln in lines if host in ln]
+    return "\n".join((scoped or lines)[-20:])
+
+# Empty recap is always a launch failure, regardless of return code.
+if not recap:
+    sys.exit("FAIL: batched verdict launch produced no play recap "
              "(rc %s) — debug the launch, not the verdict tables\n%s"
-             % (proc.returncode, "\n".join(proc.stdout.splitlines()[-20:])))
+             % (proc.returncode, "\n".join(lines[-20:])))
 
 for host in sorted(hosts):
     refuses = expected_refuses[host]
     if host not in recap:
         sys.exit("FAIL: verdict %s missing from PLAY RECAP (rc %s) — debug "
                  "the launch, not the verdict tables\n%s"
-                 % (host, proc.returncode, "\n".join(proc.stdout.splitlines()[-20:])))
-    ok_cnt, unr_cnt, fail_cnt = recap[host]
+                 % (host, proc.returncode, host_tail(host)))
+    ok_cnt, skip_cnt, unr_cnt, fail_cnt = recap[host]
     if unr_cnt != 0:
         sys.exit("FAIL: verdict %s unreachable (unreachable=%d, rc=%s) — debug "
                  "the launch, not the verdict tables\n%s"
-                 % (host, unr_cnt, proc.returncode, "\n".join(proc.stdout.splitlines()[-20:])))
+                 % (host, unr_cnt, proc.returncode, host_tail(host)))
+    if skip_cnt != 0:
+        sys.exit("FAIL: verdict %s skipped %d task(s) (ok=%d, failed=%d, rc=%s) — "
+                 "the validation assert did not run cleanly\n%s"
+                 % (host, skip_cnt, ok_cnt, fail_cnt, proc.returncode, host_tail(host)))
     raw_failed = failed_items.get(host, [])
     named = sorted(set(raw_failed))
     if not refuses:
-        if fail_cnt != 0 or ok_cnt == 0 or named:
+        if fail_cnt != 0 or ok_cnt != 1 or named:
             sys.exit("FAIL: verdict %s expected every flag to validate but the play "
                      "failed (ok=%d, failed=%d, named %s) — the table and the play "
                      "disagree" % (host, ok_cnt, fail_cnt, named))
@@ -1144,7 +1200,7 @@ for host in sorted(hosts):
                      "failed_items=%d, expected refuses %s) — a task failed "
                      "outside the expected assertions\n%s"
                      % (host, ok_cnt, fail_cnt, len(raw_failed), refuses,
-                        "\n".join(proc.stdout.splitlines()[-20:])))
+                        host_tail(host)))
         if named != refuses:
             sys.exit("FAIL: verdict %s refusal attribution drifted — expected %s, "
                      "the play named %s" % (host, refuses, named))

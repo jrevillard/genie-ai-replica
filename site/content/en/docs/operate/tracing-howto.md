@@ -66,11 +66,21 @@ yields no results (see [Reading a trace](#reading-a-trace) below).
 
 ## Span taxonomy
 
-### Backend (Node.js) — `tracing.withSpan(name, fn)`
+### Backend (Node.js)
 
-Created via the shared wrapper (never the global tracer). Key spans cover
-Express request handling, middleware, and ArangoDB queries (instrumented in
-`components/gov-chat-backend/src/host/observability/db-tracing.js`). Backend metrics are emitted by `components/shared/lib/metrics-middleware.js`:
+The backend initializes the OpenTelemetry `NodeSDK` in
+`components/gov-chat-backend/src/host/tracing.js` (which exports
+`{ sdk, getTracer, SERVICE_NAME }`, with Express route and HTTP spans created
+automatically by `@opentelemetry/auto-instrumentations-node`). ArangoDB queries
+are traced via `traceQuery` in
+`components/gov-chat-backend/src/host/observability/db-tracing.js` (using the
+registered global tracer provider). For background tasks, timers, and shutdown
+work whose logs must inherit the active span, the backend uses
+`withBackgroundSpan` / `runInBackgroundSpan` from
+`components/shared/lib/tracing-background.js`. The Node.js `withSpan(name, fn)`
+helper lives in `components/shared/lib/tracing.js` (used by Node.js services
+such as `components/okf-server/`, not exported by the backend host `tracing.js`).
+Backend metrics are emitted by `components/shared/lib/metrics-middleware.js`:
 
 | Instrument | Type | Attributes |
 |---|---|---|

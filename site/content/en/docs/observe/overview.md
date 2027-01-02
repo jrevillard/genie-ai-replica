@@ -31,8 +31,14 @@ Every application service initialises the OpenTelemetry SDK and emits telemetry
 through OTLP. Instrumentation helpers enforce one way to create spans (so PII
 filtering and attribute conventions stay consistent across the codebase):
 
-- **Node.js (backend, document-repository)** — `tracing.withSpan(name, fn)`.
-  Never create spans via the global tracer directly.
+- **Node.js (`gov-chat-backend`, `document-repository`)** — `NodeSDK` with
+  auto-instrumentation (`components/gov-chat-backend/src/host/tracing.js`,
+  `components/document-repository/src/tracing.js`), `PIIRedactionProcessor`
+  (`components/shared/lib/pii-span-processor.js`), and
+  `withBackgroundSpan` / `runInBackgroundSpan`
+  (`components/shared/lib/tracing-background.js`) for background tasks and timers.
+- **Node.js (`okf-server`)** — `withSpan(name, fn)` from
+  `components/shared/lib/tracing.js` alongside OTel auto-instrumentation.
 - **Python (OPEA services)** — FastAPI auto-instrumentation is enabled globally
   in `setup_tracing()` (no per-endpoint decorator), and
   `with with_span(name, attributes={…}) as span:` is used for inner RAG-stage spans.

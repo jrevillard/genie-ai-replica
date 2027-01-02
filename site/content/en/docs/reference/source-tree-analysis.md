@@ -23,15 +23,16 @@ last_reviewed: 2026-09-29
 6. [Part 4: Mobile (Flutter App)](#part-4-mobile-flutter-app)
 7. [Part 5: AI/ML (OPEA Microservices)](#part-5-aiml-opea-microservices)
 8. [Part 6: API Gateway (Kong/Nginx)](#part-6-api-gateway-kongnginx)
-9. [Integration Points](#integration-points)
-10. [Configuration & Deployment](#configuration--deployment)
-11. [Testing Structure](#testing-structure)
+9. [Part 7: Agentic & Knowledge Services (`agent-service`, `okf-server`)](#part-7-agentic--knowledge-services-agent-service-okf-server)
+10. [Integration Points](#integration-points)
+11. [Configuration & Deployment](#configuration--deployment)
+12. [Testing Structure](#testing-structure)
 
 ---
 
 ## Overview
 
-GENIE.AI is a sovereign, DPG-compliant RAG (Retrieval-Augmented Generation) system with multilingual support. The monorepo is organized into 6 main parts:
+GENIE.AI is a sovereign, DPG-compliant RAG (Retrieval-Augmented Generation) system with multilingual support. The monorepo is organized into 7 main parts:
 
 ```
 genie-ai/
@@ -39,8 +40,12 @@ genie-ai/
 ├── components/gov-chat-backend/      # Part 2: Node.js/Express API
 ├── components/document-repository/   # Part 3: File upload/processing
 ├── mobile/genie_ai_mobile/           # Part 4: Flutter mobile app
-├── genie-ai-overlay/                 # Part 5: Python/FastAPI OPEA services
+├── genie-ai-overlay/                 # Part 5: Python/FastAPI OPEA services (dataprep)
 ├── api-gateway-solution/             # Part 6: Kong/Nginx gateway
+├── components/agent-service/         # Part 7: Python/FastAPI agentic RAG runtime
+├── components/retrieval-service/     # Part 7: Python/FastAPI search & rerank service
+├── components/okf-server/            # Part 7: Node.js/Express Open Knowledge Format server
+├── components/shared/lib/            # Shared Node.js helpers (auth, tracing, logging, MELT)
 ├── deploy/                           # Ansible playbooks
 ├── configs/                          # Service configurations
 ├── docs/                             # Documentation
@@ -59,7 +64,7 @@ genie-ai/
 ├── _bmad/                      # BMAD framework scripts and configs
 ├── _bmad-output/               # BMAD planning artifacts
 ├── api-gateway-solution/       # Part 6: API Gateway
-├── components/                 # Parts 1-3: Frontend, Backend, Doc Repo
+├── components/                 # Parts 1-3 & 7: Frontend, Backend, Doc Repo, Agent Service, Retrieval Service, OKF Server, Shared Lib
 ├── configs/                    # Service configurations (prompts, Keycloak, PostgreSQL)
 ├── data/                       # Country-specific data and backups
 ├── deploy/                     # Ansible deployment playbooks
@@ -208,7 +213,8 @@ components/gov-chat-backend/
 ├── docker-entrypoint.sh          # Container startup script
 ├── Dockerfile                    # Container image
 ├── Dockerfile.migrations         # Database migrations image
-├── eslint.config.js              # ESLint configuration
+├── .eslintrc.json                # Legacy ESLint configuration
+├── eslint.config.js              # ESLint flat configuration
 ├── package.json                  # Dependencies and scripts
 ├── package-lock.json             # Locked dependencies
 ├── README.md                     # Component documentation
@@ -519,6 +525,74 @@ api-gateway-solution/
 
 ---
 
+## Part 7: Agentic & Knowledge Services (`agent-service`, `okf-server`)
+
+Active domain services under `components/` alongside the core BFF and document repository: the agentic answering stack (which replaced the legacy OPEA query services) and the governed Open Knowledge Format (OKF) knowledge layer.
+
+### Agent Service (`components/agent-service/`)
+**Purpose:** Internal-only governed agentic RAG runtime serving the `POST /v1/runs` SEAM SSE stream (consumed by the BFF)  
+**Tech Stack:** Python 3.11+, FastAPI, uvicorn, OpenTelemetry, uv
+
+```
+components/agent-service/
+├── agent/                        # Core agent kernel and runtimes
+├── capabilities/                 # Search capability and leaf service adapters
+│   └── adapters/                 # External connectors (ArangoDB, TEI, vLLM, doc-repo, OKF, MCP)
+├── measurement/                  # Deployment probes, harnesses, and evaluation pipelines
+├── packs/                        # Out-of-kernel capability packs (e.g., packs/pii/)
+├── pipelines/                    # Pipeline orchestration modules
+├── preparation/                  # Query/context preparation modules
+├── tests/                        # Unit, architecture, and integration tests (pytest)
+├── app.py                        # FastAPI application and admission/slot pool
+├── assembly.py                   # Lazy per-process dependency assembly
+├── auth.py                       # Ingress Bearer token validation
+├── tracing.py                    # OpenTelemetry tracing, PII redaction, with_span/background_span
+├── Dockerfile                    # Container image (exposes 8010)
+└── pyproject.toml                # Python dependencies and Ruff/pytest configuration
+```
+
+**Entry Points & Integration:**
+- **`app.py`**: FastAPI entry point (`POST /v1/runs`, `/ready`), validates forwarded Bearer tokens via `auth.py`
+- **Downstream:** Calls `components/retrieval-service/`, vLLM, TEI, ArangoDB, `components/document-repository/`, and `components/okf-server/` through injected adapters
+
+### Retrieval Service (`components/retrieval-service/`)
+**Purpose:** Internal-only search and reranking microservice (embed → ArangoDB vector/graph search → rerank) paired with `agent-service`  
+**Tech Stack:** Python 3.11+, FastAPI, uvicorn, OpenTelemetry
+
+- **Key paths:** `app.py` (exposes port `7010`, `/v1/retrieve`, `/ready`), `assembly.py`, `tracing.py`, `retrieval_service/core/`, `retrieval_service/adapters/`, `tests/`
+- **Integration:** Called by `components/agent-service/`; queries ArangoDB and TEI embedding/reranker endpoints
+
+### OKF Server (`components/okf-server/`)
+**Purpose:** Governed Open Knowledge Format (OKF) serving, curation, import/conversion, PII gating, and evaluation-suite layer  
+**Tech Stack:** Node.js, Express, ArangoDB driver, OpenTelemetry (`shared-lib/tracing`), Jest
+
+```
+components/okf-server/
+├── src/
+│   ├── domain/                   # Pure domain services (access, repository, ingest, frontmatter,
+│   │                             #   graph-lifecycle, pii, ragas, topic-link, crawl-conversion, etc.)
+│   ├── ports/                    # Capability contracts
+│   ├── adapters/                 # Tool adapters (arangodb, crawl, doc-repo, frontmatter, pii, etc.)
+│   └── host/                     # Composition root, Express HTTP routers/controllers, jobs, workers
+│       ├── main.js               # Process entry point (requires shared-lib/tracing and metrics first)
+│       └── http/                 # /api/okf/* and internal health/API routers
+├── services/                     # Cross-cutting services (e.g., authz-resolver-service.js)
+├── scripts/                      # Utility scripts
+├── __tests__/                    # Unit and contract tests (Jest)
+├── eslint.config.js              # ESLint flat configuration
+├── Dockerfile                    # Container image (exposes 3002)
+└── package.json                  # Dependencies and scripts (main: src/host/main.js)
+```
+
+**Entry Points & Integration:**
+- **`src/host/main.js`**: Express server listening on port `3002` (initializes `components/shared/lib/tracing.js` and `metrics.js` first)
+- **Frontend / Gateway:** Serves `/api/okf/*` through Kong; consumed by the OKF Studio UI (`components/gov-chat-frontend/src/components/okf/`) and BFF
+- **Downstream:** Coordinates with Keycloak (`okf:*` scopes), ArangoDB, `components/document-repository/`, `components/pii-service/`, and Dataprep (`genie-ai-overlay/dataprep/`)
+
+*(Other supporting directories under `components/` include `components/pii-service/`, `components/ragas-service/`, `components/mock-scheduler/`, and `components/shared/lib/`.)*
+
+---
+
 ## Integration Points
 
 ### Cross-Part Communication Flow
@@ -589,7 +663,7 @@ flowchart TB
 ## Configuration & Deployment
 
 ### Docker Compose Structure
-**Purpose:** Single-file orchestration for all 6 parts (dual-mode: `docker compose up` and `docker stack deploy`)
+**Purpose:** Single-file orchestration for all 7 parts (dual-mode: `docker compose up` and `docker stack deploy`)
 
 #### Service Groups
 
@@ -787,6 +861,8 @@ docs/e2e-tests/
 | TEI Embedding | 80 |
 | TEI Reranker | 80 |
 | Agent service | 8010 |
+| Retrieval service | 7010 |
+| OKF server | 3002 |
 | Translation | 9031 |
 
 ---

@@ -949,9 +949,7 @@ test('leaves a prose path with an interior .. alone — without reporting the es
 test('leaves a backend source path that climbs out of the tree alone', () => {
   const outside = outsideDir();
   writeFileSync(join(outside, 'secret.txt'), 'one\n');
-  const root = sourcePage(
-    `See \`components/gov-chat-backend/../../../${basename(outside)}/secret.txt:99\`.\n`
-  );
+  const root = sourcePage(`See \`components/gov-chat-backend/../../../${basename(outside)}/secret.txt:99\`.\n`);
   const r = run(root, { repoRoot: root });
   assert.equal(r.code, 0, r.out);
 });

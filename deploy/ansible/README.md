@@ -532,7 +532,7 @@ Every variable below is emitted by `env.j2` with the value in the "Default" colu
 
 Keycloak is proxied by NGINX at `/auth/*`. The `keycloak-config` service automatically applies realm configuration (clients, roles, mappers) on startup.
 
-See `site/content/en/docs/configuration/keycloak-admin-guide.md` for admin console access and `site/content/en/docs/configuration/external-idp-integration-guide.md` for external IdP setup.
+See `site/content/en/docs/configure/keycloak-admin-guide.md` for admin console access and `site/content/en/docs/configure/external-idp-integration-guide.md` for external IdP setup.
 
 ### Let's Encrypt Certificate Management (optional)
 
@@ -848,7 +848,7 @@ Three Ansible variables control TLS verification for self-signed certificates in
 
 `—` = use default (verify certs). All three are opt-in via `group_vars/<env>/vars.yml`.
 
-For detailed explanations of each variable and the underlying mechanisms, see [Self-Signed Certificates](../docker-compose-setup.md#self-signed-certificates--decision-matrix).
+For detailed explanations of each variable and the underlying mechanisms, see [Self-Signed Certificates](../../site/content/en/docs/deploy/docker-compose-setup.md#option-a--self-signed-default-dev-only).
 
 ### ROCm GPU Node (AMD Strix Halo — gfx1151)
 

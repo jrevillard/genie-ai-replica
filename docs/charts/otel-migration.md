@@ -79,7 +79,7 @@ containerd stdout ──► agent collector (DaemonSet, filelog receiver)
 
 ## 5. Porting the collector config — rules
 
-1. **Copy, don't rewrite.** `cp configs/otel/otel-collector-config.yaml charts/genieai-umbrella/configs/otel-collector-config.yaml`, then edit.
+1. **Copy, don't rewrite.** Start from a byte-identical copy of `configs/otel/otel-collector-config.yaml` (the copy rode the chart's own `configs/` tree, retired after the migration - today the collector config ships only from `configs/otel/`), then edit.
 2. **Remove:** the `fluent_forward` receiver block and its entry in the logs pipeline `receivers:` list (replaced by agent → OTLP).
 3. **Keep verbatim:** `pii_redact` OTTL statements, `stamp_log_metadata_from_msg`, healthcheck, memory_limiter, batch.
 4. **Mind the double-unescape trap:** the regexes are double-escaped (`\\s`, `\\.`) because YAML single-quoted scalars are literal AND OTTL string literals unescape once more. Single-escaping "looks correct" and kills the whole log pipeline (collector exits 1 on OTTL parse error). The port must not touch these strings.

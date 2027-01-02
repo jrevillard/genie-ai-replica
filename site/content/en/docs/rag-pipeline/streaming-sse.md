@@ -13,7 +13,7 @@ last_reviewed: 2026-12-30
 The client-facing answer stream is the **backend's** (BFF's)
 `POST /api/queries/stream`: the BFF opens a governed run on the
 agent-service, parses the seam stream, and writes every client frame
-itself (`services/agent-frame-writer.js`). Each event is one line
+itself (`components/gov-chat-backend/services/agent-frame-writer.js`). Each event is one line
 `data: <json>\n\n`; the terminal frame is `type: done`.
 
 This page documents the frames a chat client renders. The internal

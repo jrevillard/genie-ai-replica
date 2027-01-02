@@ -6,7 +6,7 @@ The RAGAS surface they drive lives in the okf-server + the RAGAS sidecar.
 
 **This README is the directory's manifest**: every script in the tree carries
 a row here, and CI refuses a script the tables do not name
-(`scripts/ci/lab-inventory-check.py`). Scratch does not land in this tree:
+(`scripts/ci/lab-inventory-check.cjs`). Scratch does not land in this tree:
 experiment code either productizes like `head-test-service.js` did, or stays
 out of the repo. The 19 one-shot probes and incident repairs removed on
 2026-12-04 live in git history (see DW-440).
@@ -35,7 +35,7 @@ out of the repo. The 19 one-shot probes and incident repairs removed on
 record):** these probes embed the RAW query without the BGE
 query-instruction prefix. Production chatqna embedded WITH the prefix
 (`Represent this sentence for searching relevant passages: ` —
-`genie-ai-overlay/core/embedding_query_prefix.py`, deleted with the
+`core/embedding_query_prefix.py`, deleted with the
 legacy-query family, #3143). The Story 1-8
 `head-test-service.js` applies the prefix; numbers from these scripts
 are therefore not byte-faithful to production routing.

@@ -2,12 +2,12 @@
 
 > Audience: anyone working under `components/agent-service/agent/`. Parent
 > guide: `../CLAUDE.md`. Project rules: `.claude/rules/*` (Hexa rules in
-> `tests/test_architecture.py`).
+> `components/agent-service/tests/test_architecture.py`).
 
 ## Why this directory exists
 
 It is the CORE layer: it DECIDES. No I/O library is imported here (rule R1
-of `tests/test_architecture.py`), no adapter is imported here (R2) except
+of `components/agent-service/tests/test_architecture.py`), no adapter is imported here (R2) except
 through the host's injection. Everything in this directory is pure
 decision logic over ports — plus the deployment's knob reads
 (`config.py`), which read the environment and decide nothing.

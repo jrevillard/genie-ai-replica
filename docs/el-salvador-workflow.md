@@ -57,7 +57,7 @@ to the user — do not reset.
    untracked-but-intentional files block the reset.
 
 2. **No in-flight deploy** on `.102`: confirm `repo_branch` in
-   `deploy/ansible/group_vars/itu_rtx_el_salvador/vars.yml` is **not**
+   `group_vars/itu_rtx_el_salvador/vars.yml` is **not**
    `dev/el-salvador` AND that no service on `.102` is currently tagged
    with a `dev-el-salvador` image. SSH reachability is not a guarantee
    here — only the absence of an in-flight deploy is.
@@ -280,7 +280,7 @@ Every deploy on `.102` (validation or production) MUST use an explicit
 artifact can be traced back to a specific commit SHA, regardless of which
 branch was used.
 
-Never modify `deploy/ansible/group_vars/itu_rtx_el_salvador/vars.yml` to
+Never modify `group_vars/itu_rtx_el_salvador/vars.yml` to
 track a feature branch — that breaks the MR-clean principle (per
 `feedback_no_feature_branch_vars_yml.md`).
 
@@ -338,7 +338,7 @@ SHA-pinned tag:
 The SHA-pinned tag is immutable; it will not move if you push new
 commits.
 
-The Ansible template (`templates/env.j2`) renders per-service
+The Ansible template (`deploy/ansible/templates/env.j2`) renders per-service
 `GENIE_AI_<NAME>_IMAGE_TAG` vars, so docker-compose pulls the overridden
 tag for that image only.
 

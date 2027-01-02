@@ -13,7 +13,7 @@ is the **slot pool** behind `DATAPREP_INGEST_CONCURRENCY`: each concurrent
 ingest slot is a lock file; a worker that cannot `flock(LOCK_EX | LOCK_NB)` a
 slot backs off and dataprep answers **429** (slot busy) instead of queueing
 unboundedly. The whole capacity model documented in
-`CLAUDE.md` § *Import capacity* and `.claude/rules/CAPACITY-SIZING.md`
+`CLAUDE.md` § *Import capacity* and `.claude/rules/OKF-SIZING.md`
 assumes this lock semantics.
 
 ## Why `typings/fcntl.pyi` exists

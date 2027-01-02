@@ -311,7 +311,7 @@ restates the image's own (`vllm serve`), the image pin falls back to
 published ports are the historical 443/80.
 {{% alert title="`env.strixhalo` is the single-server profile" color="warning" %}}
 Its `EMBEDDING_BACKEND=vllm` pin hard-fails on a compose **split** venue:
-the static gpu-proxy (`configs/nginx-gpu/gpu-proxy.conf`) hardcodes the TEI
+the static gpu-proxy (`deploy/ansible/templates/gpu-proxy.conf.j2`) hardcodes the TEI
 upstreams, so an embedder pointed at `vllm-embedding` has nothing to
 reach. On a compose-managed split venue unset `EMBEDDING_BACKEND` (the
 compose path keeps TEI), or deploy with the Ansible path, where Section 18 /

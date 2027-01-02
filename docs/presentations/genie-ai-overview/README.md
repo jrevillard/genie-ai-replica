@@ -45,7 +45,7 @@ and the clock. Open it with **Speaker notes** or the **S** key.
 | `src/diagrams.json` | Diagram placement and animated routes — the accessible descriptions live in `src/i18n/en.json` (`diagram.NN.description`) |
 | `src/render-diagrams.cjs` | SVG rendering and animated diagram paths |
 | `src/assets/` | Artwork, images, logos, flags and fonts |
-| `tests/verify-deck.cjs` | Browser checks for slide order, diagrams, logos, playback and every language |
+| `docs/presentations/genie-ai-overview/tests/verify-deck.cjs` | Browser checks for slide order, diagrams, logos, playback and every language |
 
 The text source uses `# Chapter|Timing` and `@layout|Slide title`. The prefixes
 `?`, `=`, `!` and `~` mark an eyebrow, a takeaway, speaker notes and reference

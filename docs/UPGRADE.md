@@ -153,7 +153,7 @@ answering path, and the switches around it are gone.
 - The BFF legacy relay (`OPEA_HOST`, `OPEA_PORT`, the `/v1/chatqna`
   payload/worker/SSE path) and the `configs/opea-config/` directory.
 - The okf-server flat `services/` duplicates (except
-  `services/authz-resolver-service.js`, which the composition still requires).
+  `components/okf-server/services/authz-resolver-service.js`, which the composition still requires).
 
 **Renamed variables (update your `.env` / Ansible vars):**
 

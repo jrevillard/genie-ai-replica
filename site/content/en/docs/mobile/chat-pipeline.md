@@ -141,7 +141,7 @@ Tapping **Save** in the conversation sidebar opens a title dialog (default: firs
 
 ### Chat history tabs
 
-The sidebar (`components/sidebar/chat_folders_panel.dart`) has three tabs:
+The sidebar (`mobile/genie_ai_mobile/lib/components/sidebar/chat_folders_panel.dart`) has three tabs:
 
 | Tab | Source | Notes |
 |-----|--------|-------|
@@ -155,7 +155,7 @@ The sidebar supports folders with CRUD operations (create, rename, delete, drag-
 
 ## 7. Service tree
 
-The service tree (`components/sidebar/service_tree_panel.dart`) renders the institutional service hierarchy from the backend:
+The service tree (`mobile/genie_ai_mobile/lib/components/sidebar/service_tree_panel.dart`) renders the institutional service hierarchy from the backend:
 
 ```
 Service categories (top-level)
@@ -202,7 +202,7 @@ If translation fails (network error, backend returns 5xx), the FAQ renders in En
 
 ## 11. User Profile
 
-`UserProfileComponent` (`components/user/user_profile_component.dart`) is a 12-tab government-style identity profile, each tab editing a dedicated section of the `/api/me` JSON document:
+`UserProfileComponent` (`mobile/genie_ai_mobile/lib/components/user/user_profile_component.dart`) is a 12-tab government-style identity profile, each tab editing a dedicated section of the `/api/me` JSON document:
 
 | Tab | Fields (per `assets/i18n/.../userProfile.fields`) |
 |-----|--------------------------------------------------|
@@ -219,9 +219,9 @@ If translation fails (network error, backend returns 5xx), the FAQ renders in En
 | `transport` | vehicleReg, trafficViolations, licenseHistory, publicTransportCard |
 | `civic` | voterRegistration, electionHistory, partyMembership, militaryStatus, publicServiceRoles |
 
-Each tab also supports `profileIcon` (image picker → `/api/me` PUT) — this lives in `personalIdentification` and is independent of the per-tab field list above. No `biometric` field is wired in the current build. All tabs read/write through `currentUserApiProvider` → `CurrentUserApi.apiMeGetWithHttpInfo()` / `apiMePutWithHttpInfo()` (see `mobile/CLAUDE.md`).
+Each tab also supports `profileIcon` (image picker → `/api/me` PUT) — this lives in `personalIdentification` and is independent of the per-tab field list above. No `biometric` field is wired in the current build. All tabs read/write through `currentUserApiProvider` → `CurrentUserApi.apiMeGetWithHttpInfo()` / `apiMePutWithHttpInfo()` (see `mobile/genie_ai_mobile/CLAUDE.md`).
 
-Notifications (UI toasts), Theme (light / dark / system), Language, Reset data, and Delete account are **not** part of `UserProfileComponent` — they live in `components/settings/settings_component.dart`. Star/Archive are managed by `components/sidebar/chat_folders_panel.dart` (also outside `UserProfileComponent`). See the Settings section of the mobile deployment guide.
+Notifications (UI toasts), Theme (light / dark / system), Language, Reset data, and Delete account are **not** part of `UserProfileComponent` — they live in `mobile/genie_ai_mobile/lib/components/settings/settings_component.dart`. Star/Archive are managed by `mobile/genie_ai_mobile/lib/components/sidebar/chat_folders_panel.dart` (also outside `UserProfileComponent`). See the Settings section of the mobile deployment guide.
 
 ## 12. Failure modes and debug
 

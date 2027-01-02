@@ -760,9 +760,8 @@ docs/e2e-tests/
 #### Mobile Tests
 
 - `config/keycloak_config_test.dart` - Keycloak config tests
-- `services/api_service_test.dart` - API service tests
-- `services/sse_parser_test.dart` - SSE parser tests
-- `services/keycloak/keycloak_service_test.dart` - Keycloak service tests
+- `mobile/genie_ai_mobile/test/services/sse_parser_test.dart` - SSE parser tests
+- `mobile/genie_ai_mobile/test/services/keycloak/keycloak_service_test.dart` - Keycloak service tests
 - `services/auth/*_test.dart` - Auth service tests (token storage, auth notifier, etc.)
 
 #### Frontend Tests

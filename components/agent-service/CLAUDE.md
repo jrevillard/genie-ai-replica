@@ -16,7 +16,7 @@ to the external services (ArangoDB, TEI, vLLM, doc-repo, OKF, MCP).
 
 ## The layers (enforced, not prose)
 
-`tests/test_architecture.py` classifies every module into a layer (host,
+`components/agent-service/tests/test_architecture.py` classifies every module into a layer (host,
 core, capability, leaf adapters, the measurement surfaces, plus the packs)
 and fails the suite on a violation. Read it before adding a module. R1/R2
 are a ratchet: the known violations are asserted equal to a listed set, so
@@ -94,12 +94,12 @@ and the seam is enforced (ADR agentic-018 T3).
   manifest row and forwarding it on compose + chart.
 - **Tests mirror the module name**: `test_adapters_<adapter>.py`,
   `test_agent_<topic>.py`, `test_app*.py`. Shared fixtures live in
-  `tests/fixtures/` and `tests/conftest.py`.
+  `tests/fixtures/` and `components/agent-service/tests/conftest.py`.
 
 ## Contracts to keep in mind
 
 - **The SEAM stream**: the envelope in `agent/events.py` is the service's
-  whole output. The BFF's `tests/test_wire_contract.py` guards the
+  whole output. The BFF's `components/agent-service/tests/test_wire_contract.py` guards the
   vocabulary drift, so a rename here fails the agent-service lane too.
 - **Admission**: a run is admitted through the store slot pool BEFORE any
   stream byte exists. Saturated lane → `429` (JSON naming the saturation,

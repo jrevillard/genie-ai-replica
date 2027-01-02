@@ -17,7 +17,7 @@ The same helpers exist under three names depending on context:
 
 | Context | Path | Resolves to |
 |---|---|---|
-| Source tree (Jest) | `components/shared/lib/X.js` | real filesystem |
+| Source tree (Jest) | `components/shared/lib/<file>.js` | real filesystem |
 | Docker runtime image | `/app/shared-lib/X.js` | Dockerfile `COPY shared/lib ./shared-lib` (drops `/lib/` segment) |
 | Within a component (Jest) | `<component>/shared-lib/X.js` | **does not exist** — resolved via `jest.moduleNameMapper` |
 
@@ -126,8 +126,8 @@ different image than runtime, so they also do not catch this.
 
 ### Pitfall 1: tracing.js deep imports (PRD-shipped bug)
 
-`components/gov-chat-backend/tracing.js:59,62` and
-`components/document-repository/src/tracing.js:45,48` historically used
+`components/gov-chat-backend/src/host/tracing.js` and
+`components/document-repository/src/tracing.js` historically used
 `require('../shared/lib/boolean-env')` and similar. **These crash at runtime
 in Docker** (Docker drops `/lib/` from the path) but **pass in Jest**
 (Jest sees the source tree). Backend + document-repository crash-loop on

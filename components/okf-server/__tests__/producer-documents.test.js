@@ -1451,6 +1451,65 @@ describe('producer-service — startDocumentsConversion + run', () => {
     expect(loser.source_documents).toBeUndefined();
   });
 
+  it('refuses a documents import while a CRAWL holds the same file in flight — the cross-writer direction (#3400)', async () => {
+    // The crawl start claims its source's file id after its queued write
+    // (#3400) and releases on its refused path. The claim is ONE registry
+    // for BOTH writers: a documents import starting while the crawl is
+    // parked between its queued write and its metadata fetch is refused
+    // IN_FLIGHT — the direction the crawl-side tests do not cover (there,
+    // a foreign import holds the claim and the CRAWL is refused).
+    const crawlConversion = require('../src/host/composition').crawlConversionService;
+    const claims = require('../src/host/composition').contentClaims;
+    const RID2 = '88888888-8888-4888-8888-888888888888';
+    await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
+    await mockDb
+      .collection('okf_repositories')
+      .save({ _key: RID2, repo_id: RID2, name: 'Crawl target', domain: 'social' });
+    let releaseCrawlMeta;
+    const crawlMeta = new Promise((_resolve, reject) => {
+      releaseCrawlMeta = () =>
+        reject(Object.assign(new Error('verification went away'), { code: 'SOURCE_UNVERIFIABLE' }));
+    });
+    // The crawl is parked BEFORE its metadata fetch: past its queued write,
+    // holding its file claim.
+    authedAxios.get.mockImplementationOnce(() => crawlMeta);
+    const claimHeld = async () => {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        try {
+          claims.claimContent('probe', 'file', ['f1']);
+          claims.releaseContent('probe', ['file:f1']);
+        } catch {
+          return; // someone holds f1 — the crawl's claim is in place
+        }
+        if (Date.now() > deadline) throw new Error('the crawl never claimed its file');
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+    const crawlStart = crawlConversion.startConversion({
+      repo_id: RID2,
+      file_id: 'f1',
+      url: 'https://crawl.example/seed',
+      split_mode: 'B',
+      requested_name: 'crawl-x'
+    });
+    try {
+      await claimHeld();
+      const second = await producer
+        .startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'y' })
+        .catch((err) => err);
+      expect(second).toMatchObject({ code: 'DUPLICATE_CONTENT_IN_FLIGHT', status: 409 });
+      const documentsLoser = await mockDb.collection('okf_repositories').document(RID);
+      expect(documentsLoser.source_documents).toBeUndefined();
+    } finally {
+      releaseCrawlMeta(); // the crawl's fetch fails → its refused-start close releases the claim
+      await expect(crawlStart).rejects.toMatchObject({ code: 'SOURCE_UNVERIFIABLE', status: 502 });
+    }
+    // the crawl's refusal released ITS claim: f1 is claimable again
+    claims.claimContent('probe2', 'file', ['f1']);
+    claims.releaseContent('probe2', ['file:f1']);
+  });
+
   it('releases the content claim when a start fails — the next import of the same content is not refused', async () => {
     // The claim is the CONCURRENT-window guard: once the run is over it must
     // not keep the content spoken for. Here the run fails in the duplicate

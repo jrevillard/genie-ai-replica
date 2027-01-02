@@ -42,6 +42,8 @@ jest.mock('../src/domain/ingest/service', () => {
 
 const { Readable } = require('stream');
 const conv = require('../src/host/composition').crawlConversionService;
+// the #1744 per-process claim registry itself (composition getter, #3400)
+const claims = require('../src/host/composition').contentClaims;
 const dbService = require('../shared-lib/db-connection-service');
 const { authedAxios } = require('../src/host/composition').serviceToken;
 const ingestService = require('../src/host/composition').ingestService;
@@ -695,6 +697,61 @@ describe('the crawl import enters the duplicate-content source model (issue #179
     // replace=true (mergeObjects false) + the restored record as the patch
     expect(close[1].mergeObjects).toBe(false);
     expect(close[1].patch).toMatchObject({ status: 'done', pages_done: 5 });
+  });
+
+  test('a crawl whose content is IN FLIGHT into another repository is refused 409 DUPLICATE_CONTENT_IN_FLIGHT (#3400)', async () => {
+    // The durable source_documents[] entry lands only at the stamp, minutes
+    // into a crawl — the #1744 in-process claim registry is what closes the
+    // gate's check-then-act window (the documents path claims; so must the
+    // crawl). Here the OTHER repository's import holds the hash claim while
+    // the crawl starts.
+    claims.resetContentClaims();
+    try {
+      claims.claimContent('r-other', 'hash', ['HASH-C1']);
+      authedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: { file: { file_name: 'crawl.md', file_size: 96, file_hash: 'HASH-C1' } }
+      });
+      await expect(startJob()).rejects.toMatchObject({ code: 'DUPLICATE_CONTENT_IN_FLIGHT', status: 409 });
+
+      // the refused start released its OWN claim and closed its record —
+      // the repository is re-startable immediately
+      expect(conv.live.has('r1')).toBe(false);
+      expect(() => claims.claimContent('r1', 'file', ['f1'])).not.toThrow();
+      // the foreign claim survives the crawl's refusal
+      expect(() => claims.claimContent('r1', 'hash', ['HASH-C1'])).toThrow(/in flight/);
+      const close = mockDb.query.mock.calls.find(
+        ([t]) => typeof t === 'string' && t.includes('started_at == @startedAt')
+      );
+      expect(close).toBeTruthy();
+      expect(close[1].patch).toMatchObject({ status: 'failed' });
+    } finally {
+      claims.resetContentClaims();
+    }
+  });
+
+  test('the crawl releases its content claims once the source record is durable', async () => {
+    claims.resetContentClaims();
+    try {
+      authedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md', file_hash: 'HASH-C1' } }
+      });
+      const buf = Buffer.from('# Source: a\n\nbody one.\n', 'utf8');
+      authedAxios.get.mockResolvedValueOnce({
+        status: 200,
+        headers: { 'content-length': String(buf.length) },
+        data: Readable.from([buf])
+      });
+      await startJob();
+      await waitForTerminal();
+      // Released with the stamp — both the file id and the hash are free
+      // for the next import (an unreleased claim would 409 every retry).
+      expect(() => claims.claimContent('r-other', 'file', ['f1'])).not.toThrow();
+      expect(() => claims.claimContent('r-other', 'hash', ['HASH-C1'])).not.toThrow();
+    } finally {
+      claims.resetContentClaims();
+    }
   });
 
   test('stamps okf_repo_id (+ the restriction snapshot) onto the doc-repo source file', async () => {

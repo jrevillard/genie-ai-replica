@@ -551,6 +551,13 @@ if (!statSync(REPO_ROOT, { throwIfNoEntry: false })?.isDirectory()) {
 // working tree's, tracked or not: an entry only a local checkout carries is
 // checked locally and never in CI, so a local run can report what CI passes.
 const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.startsWith('.env')));
+
+/**
+ * True when a path's first segment is an entry of the repository root — the
+ * one attribution rule the prose scans and the claims block share, in one
+ * copy so they cannot drift.
+ */
+const namesRootEntry = (segments) => ROOT_ENTRIES.has(segments[0]);
 // The project's path on its GitLab host: a blob link is read as a path of this
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.
@@ -813,7 +820,7 @@ function checkSourcePaths(file, lineNo, text, spans) {
     // The scan above owns a path that starts under the backend or the shared library.
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;
     if (raw.includes('...') || raw.includes('node_modules')) continue;
-    if (!ROOT_ENTRIES.has(raw.split('/')[0])) continue;
+    if (!namesRootEntry(raw.split('/'))) continue;
     // A bare name in prose that is a directory of the root (`site:1313`,
     // `charts:0.2.149`) is a port or a version, never a line reference. A pin
     // on a directory is never valid, so nothing is lost by leaving it alone.
@@ -842,7 +849,7 @@ function checkSourcePaths(file, lineNo, text, spans) {
     const path = m[2].replace(/[.,;:]+$/, '');
     if (SOURCE_PATH_FAMILY.test(path)) continue;
     if (path.includes('...') || path.includes('node_modules')) continue;
-    if (!ROOT_ENTRIES.has(path.split('/')[0])) continue;
+    if (!namesRootEntry(path.split('/'))) continue;
     // With no pin spec the shared entry reports exactly the one claim this
     // shape makes: the file exists (a directory target is silently fine).
     checkSourcePath(report, path, join(REPO_ROOT, path), undefined);
@@ -1106,7 +1113,8 @@ for (const file of files) {
     // `join(REPO_ROOT, raw)` would collapse `../` onto a file the repository
     // does not carry, and a `.env` row would read a file only a local
     // checkout has, red in CI and green on a laptop (#3412 review).
-    if (!ROOT_ENTRIES.has(raw.split('/')[0])) {
+    const segments = raw.split('/');
+    if (!namesRootEntry(segments)) {
       claim.reason = "the pin path's first segment is not an entry of the repository root";
       pinClaims.push(claim);
       continue;
@@ -1115,7 +1123,7 @@ for (const file of files) {
     // collapses `docs/../../secret.txt` onto a file outside the tree. No
     // legitimate claim row needs `..`, so any interior segment fails the row
     // (#3412 fix review).
-    if (raw.split('/').includes('..')) {
+    if (segments.includes('..')) {
       claim.reason = 'the pin path escapes the repository root';
       pinClaims.push(claim);
       continue;
@@ -1151,19 +1159,15 @@ for (const file of files) {
       const hits = [];
       for (let i = 0; i < lines.length; i += 1) {
         if (lines[i].includes(expected)) hits.push(i + 1);
+        // The verdict needs only "a second hit exists" — past that the claim
+        // is ambiguous and no further line can change it.
+        if (hits.length === 2) break;
       }
       // hits[0] === lineNo cannot fire here (the cited line failed the
       // content or the range check), so the second clause is an invariant,
       // not a case.
       if (hits.length === 1 && hits[0] !== lineNo) {
-        pinFixes.push({
-          file,
-          rowLine: line,
-          at: `${rel(file)}:${line}`,
-          from: claim.path,
-          to: `${raw}:${hits[0]}`,
-          claim
-        });
+        pinFixes.push({ file, rowLine: line, to: `${raw}:${hits[0]}`, claim });
         continue;
       }
     }
@@ -1182,11 +1186,11 @@ for (const fix of pinFixes) {
   fixesByPage.get(fix.file).push(fix);
 }
 for (const [file, fixes] of fixesByPage) {
-  const lines = readFileSync(file, 'utf8').split('\n');
+  const lines = fileLines(file);
   let applied = 0;
   for (const fix of fixes) {
     const text = lines[fix.rowLine - 1];
-    const needle = fix.from + ':';
+    const needle = fix.claim.path + ':';
     const at = typeof text === 'string' ? text.indexOf(needle) : -1;
     if (at === -1) {
       // The row is not the shape the scan read (the page changed under the
@@ -1301,7 +1305,7 @@ if (anchorMismatches.length) {
 if (pinRelocated.length) {
   console.error(`check-links: ${pinRelocated.length} stale pin claim(s) relocated (--fix):\n`);
   for (const f of pinRelocated) {
-    console.error(`  ${f.at}  ${f.from} -> ${f.to}`);
+    console.error(`  ${rel(f.file)}:${f.rowLine}  ${f.claim.path} -> ${f.to}`);
   }
   console.error('');
 }

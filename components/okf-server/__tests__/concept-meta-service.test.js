@@ -98,6 +98,18 @@ describe('concept-meta-service.upsertConceptMeta (G9)', () => {
     expect(doc.frontmatter.title).toBe('Health Policy');
   });
 
+  it('carries opts.bundle_file_id onto the row (#1721 — the mirror target identity)', async () => {
+    await conceptMeta.upsertConceptMeta('r1', parsedInput(), { bundle_file_id: 'bundle-9' });
+    const doc = Object.values(mockDb._stores.okf_concepts_meta)[0];
+    expect(doc.bundle_file_id).toBe('bundle-9');
+  });
+
+  it('bundle_file_id defaults to null (legacy rows / a caller without a bundle)', async () => {
+    await conceptMeta.upsertConceptMeta('r1', parsedInput());
+    const doc = Object.values(mockDb._stores.okf_concepts_meta)[0];
+    expect(doc.bundle_file_id).toBeNull();
+  });
+
   it('is_index: true derived for type "index" (the bundle ROOT/discovery entry — Story 4.8-amend)', async () => {
     await conceptMeta.upsertConceptMeta(
       'r1',

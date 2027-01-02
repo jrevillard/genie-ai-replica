@@ -340,6 +340,11 @@ function createConceptSplitOperation({
     const upsertOpts = {
       graph_name: graphName, // born-right: index_status 'parsed' + the current graph, drains immediately
       bundle_version: meta.bundle_version,
+      // #1721: the parts mirror into the SAME bundle the original was
+      // imported from — a full upsert would otherwise null the row's
+      // bundle_file_id (the mirror target identity) and degrade its drain
+      // to the newest-doc resolution.
+      bundle_file_id: meta.bundle_file_id ?? null,
       ingest_labels: meta.ingest_labels
     };
     // #1857 + #1858 — the CREATED rows (parts 2..N) write CREATE-ONLY (a

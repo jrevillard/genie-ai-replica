@@ -406,7 +406,7 @@ function createIngestService(deps) {
    * orchestrator folds outcomes into the summary so counters stay exact.
    */
   async function _importOneConcept(repo_id, raw, ctx) {
-    const { bundleVersion, graphName, labels, classification } = ctx;
+    const { bundleVersion, graphName, labels, classification, bundleFileId } = ctx;
     // [4a] parse — ALWAYS through the real parser (review fix: the old
     // raw.concept_id skip-branch bypassed frontmatter/link derivation for
     // stored files), and ISOLATED: a malformed concept records a per-concept
@@ -555,6 +555,10 @@ function createIngestService(deps) {
     try {
       const r = await conceptMetaService.upsertConceptMeta(repo_id, parsed, {
         bundle_version: bundleVersion,
+        // #1721: the mirror target identity — the row (and the drain it
+        // becomes) names the bundle doc THIS import stored, never the repo's
+        // newest bundle doc.
+        bundle_file_id: bundleFileId ?? null,
         ingest_labels: labels,
         graph_name: graphName // born-right: the row drains into the SAME graph dataprep writes
       });
@@ -956,7 +960,10 @@ function createIngestService(deps) {
         bundleVersion,
         graphName,
         labels,
-        classification: input.classification
+        classification: input.classification,
+        // #1721: the bundle doc [4g] stored BEFORE this pool runs — every
+        // row of THIS import carries its exact mirror target.
+        bundleFileId: summary.bundle_file_id || null
       });
       if (input.zip) {
         zipDone += 1;

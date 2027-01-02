@@ -2215,6 +2215,116 @@ describe("the bundle-id resolution (issue #1709: the repo's CURRENT bundle doc)"
   });
 });
 
+describe('the mirror targets the EXACT bundle the drain belongs to (issues #1721 + #1772)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    programArmed(null);
+  });
+  afterEach(() => {
+    authedAxios.post.mockReset();
+    authedAxios.get.mockReset();
+    authedAxios.post.mockResolvedValue({ status: 200 });
+  });
+
+  // A kick-failure cycle is the shortest path that reaches the worker's own
+  // mirror (writeBundleIngestionLog): WS5 retract OK, then the kick 503s.
+  // The mirror write is fire-and-forget — flush one macrotask before asserting.
+  function programKickFailure(row) {
+    programQueries([row]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // WS5 retract OK
+    authedAxios.post.mockRejectedValue(
+      Object.assign(new Error('dataprep down'), { response: { status: 503 } })
+    );
+  }
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  test('the claim row carries bundle_file_id through KEEP (the job must know its mirror target)', async () => {
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'carry',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# c',
+          bundle_file_id: 'bundle-777'
+        }
+      ],
+      [{ index_status: 'indexed', chunk_count: 1 }] // terminal poll ends the cycle
+    );
+    await worker._processOneJob();
+    // The KEEP list rides as a BIND VARIABLE (the aql tag renders the array
+    // into bindVars, not the query text) — assert the bind.
+    const claimScan = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => queryText(q).includes('KEEP(m') && queryText(q).includes("index_status == 'parsed'"));
+    expect(claimScan).toBeDefined();
+    expect(JSON.stringify(claimScan.bindVars || {})).toContain('bundle_file_id');
+  });
+
+  test('the kick payload names the bundle doc the concept was ingested from (#1721)', async () => {
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'bad_concept',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: { title: 'Bad', type: 'service' },
+          body: '# Bad\nBody.',
+          ingest_labels: [`t:smoke`, `r:${REPO}`, 'Service Directory'],
+          bundle_version: 3,
+          bundle_file_id: 'bundle-777'
+        }
+      ],
+      [{ index_status: 'indexed', chunk_count: 2 }]
+    );
+    authedAxios.post.mockResolvedValue({ status: 200 });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('ingested');
+    const ingestCall = authedAxios.post.mock.calls.find((c) => String(c[0]).includes('/v1/dataprep/ingest_file'));
+    expect(ingestCall).toBeDefined();
+    // The exact mirror target — dataprep must never re-resolve the repo's
+    // NEWEST bundle (a concurrent import's store would cross the mirrors).
+    expect(ingestCall[1].bundleFileId).toBe('bundle-777');
+  });
+
+  test('a kick failure mirrors into the ROW bundle — no doc-repo GET (#1772)', async () => {
+    programKickFailure({
+      repo_id: REPO,
+      concept_id: 'mirror',
+      graph_name: `OKF_${REPO}`,
+      frontmatter: {},
+      body: '# m',
+      bundle_file_id: 'bundle-777'
+    });
+    await worker._processOneJob();
+    await flush();
+    const mirrorCall = authedAxios.post.mock.calls.find((c) => String(c[0]).includes('/ingestion-log'));
+    expect(mirrorCall).toBeDefined();
+    expect(String(mirrorCall[0])).toContain('/api/files/bundle-777/ingestion-log');
+    expect(mirrorCall[1].message).toContain('[mirror]');
+    // The whole point of #1772: no per-write resolution round-trip.
+    expect(authedAxios.get).not.toHaveBeenCalled();
+  });
+
+  test('a row without bundle_file_id (legacy rows) still mirrors — via the fresh resolution', async () => {
+    programKickFailure({
+      repo_id: REPO,
+      concept_id: 'legacy',
+      graph_name: `OKF_${REPO}`,
+      frontmatter: {},
+      body: '# l'
+    });
+    authedAxios.get.mockResolvedValue({ data: { data: [{ file_id: 'bundle-resolved' }] } });
+    await worker._processOneJob();
+    await flush();
+    const mirrorCall = authedAxios.post.mock.calls.find((c) => String(c[0]).includes('/ingestion-log'));
+    expect(mirrorCall).toBeDefined();
+    expect(String(mirrorCall[0])).toContain('/api/files/bundle-resolved/ingestion-log');
+    expect(authedAxios.get).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('drain-claim gate (#2223 — the poll must not full-scan while nothing is armed)', () => {
   beforeEach(() => {
     programArmed(null); // back to the harness default (armed)

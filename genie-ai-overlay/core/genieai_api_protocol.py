@@ -263,6 +263,7 @@ class ArangoDBDataprepRequestFromDocRepo(ArangoDBDataprepRequest):
         bundle_version: int | None = None,
         concept_id: str | None = None,
         repo_id: str | None = None,
+        bundle_file_id: str | None = None,
     ):
         super().__init__(
             files=files,
@@ -303,6 +304,11 @@ class ArangoDBDataprepRequestFromDocRepo(ArangoDBDataprepRequest):
         # naming) — they are a name, not an identity field; parsing the
         # repo_id out of them was always fragile.
         self.repo_id = repo_id
+        # OKF bundle doc file id (#1721): the bundle zip this concept was
+        # ingested from — the ingestion-log mirror targets THIS doc instead
+        # of resolving the repo's NEWEST bundle (a concurrent import of the
+        # same repo would cross the mirrors). None = legacy ingest.
+        self.bundle_file_id = bundle_file_id
         # Story 4.8-amend follow-up (David's 4th-time directive, 2026-08-20):
         # the concept's original filename is mirrored into the bundle zip's
         # ingestion log entry so the bundle's UI Ingestion Log tab can trace

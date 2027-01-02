@@ -2731,8 +2731,26 @@ class GenieArangoDataprep(OpeaArangoDataprep):
 
     async def _bundle_log_url(self, session, file_id: str, headers: dict) -> str | None:
         """Resolve the doc-repo URL that mirrors an ingestion log into the
-        bundle zip's ingestion_log (file-centric UI). Returns None when no
-        bundle exists for the current repo or the doc-repo query fails."""
+        bundle zip's ingestion_log (file-centric UI). The kick names the
+        exact bundle doc the concept was ingested from (#1721) — that id is
+        used directly, no lookup. Without it (legacy ingest), the repo's
+        NEWEST bundle doc is resolved (and cached per concept). Returns None
+        when no bundle exists for the current repo or the doc-repo query
+        fails."""
+        # #1721: the EXACT mirror target, carried by the kick — the import
+        # stored the bundle BEFORE the concepts became claimable, so the id
+        # is authoritative. No doc-repo GET, no cache: a concurrent import of
+        # the same repo can never cross the mirrors. Read from the
+        # request-local ctx first (parallel-ingest), then the legacy
+        # per-ingest stash.
+        ctx = _INGEST_CTX.get()
+        explicit_bundle_file_id = None
+        if ctx is not None:
+            explicit_bundle_file_id = getattr(ctx.get("input"), "bundle_file_id", None)
+        if not explicit_bundle_file_id:
+            explicit_bundle_file_id = getattr(self, "_current_bundle_file_id", None)
+        if explicit_bundle_file_id:
+            return f"{DOCUMENT_REPOSITORY_URL}/api/files/{explicit_bundle_file_id}/ingestion-log"
         # Cache hit — POSITIVE results only are cached. Review P1a (live-caught
         # v13b): the old code permanently cached "" on ANY failure (transient
         # doc-repo hiccup, bundle row not yet queryable) with no retry — the
@@ -2744,7 +2762,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             return f"{DOCUMENT_REPOSITORY_URL}/api/files/{cached}/ingestion-log"
         # Parallel-ingest: request-local cache/repo when the task bound a
         # context (falls through to the legacy self-state otherwise).
-        ctx = _INGEST_CTX.get()
+        # (ctx was read above, for the explicit-bundle branch.)
         if ctx is not None:
             if file_id in ctx["bundle_cache"]:
                 return f"{DOCUMENT_REPOSITORY_URL}/api/files/{ctx['bundle_cache'][file_id]}/ingestion-log"
@@ -5501,6 +5519,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # and left files stuck Ingesting (review 2026-10-29, JR dataprep
         # fallback finding).
         self._current_repo_id = getattr(input, "repo_id", None)
+        # #1721: the kick's exact bundle doc — the mirror target for every
+        # stage log of THIS ingest (mirrors _current_repo_id's lifecycle:
+        # per-ingest, legacy readers without the request ctx).
+        self._current_bundle_file_id = getattr(input, "bundle_file_id", None)
         self._current_okf_graph_hint = False
         if not self._current_repo_id:
             # The OKF MARKER, read from the request — a local, because

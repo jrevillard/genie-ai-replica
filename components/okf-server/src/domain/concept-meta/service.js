@@ -249,6 +249,13 @@ function createConceptMetaService(deps) {
       // dataprep writes. The OKF_{repo_id} default is the legacy anchor only.
       graph_name: opts.graph_name || `OKF_${repo_id}`,
       bundle_version: p.bundle_version != null ? p.bundle_version : (opts.bundle_version ?? null),
+      // #1721: the doc-repo file_id of the bundle zip this concept was
+      // imported from — the ingest worker + dataprep mirror into THIS doc
+      // instead of re-resolving the repo's NEWEST bundle (a concurrent
+      // import of the same repo would cross the mirrors). Null on callers
+      // without a bundle (editor create, legacy rows) — the mirror then
+      // falls back to the newest-doc resolution.
+      bundle_file_id: opts.bundle_file_id ?? null,
       title,
       type: fm.type || '',
       // D-G (#985): curation provenance — how this concept's type/labels were

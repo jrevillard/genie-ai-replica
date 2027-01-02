@@ -61,6 +61,7 @@ const META_ROW = (over = {}) => ({
   trust_tier: 'curated',
   verified: [{ by: 'human:carol', at: '2026-01-01' }],
   bundle_version: 4,
+  bundle_file_id: 'bundle-split',
   ingest_labels: ['acl:open'],
   graph_name: 'OKF_r1_v1',
   content_hash: 'old-hash',
@@ -183,6 +184,9 @@ describe('splitConcept — CAP-1: the lossless, ceiling-bounded split', () => {
       const opts = call[2];
       expect(opts.graph_name).toBe('OKF_r1_v3'); // workingGraphName(repo), not the row's stale value
       expect(opts.bundle_version).toBe(4);
+      // #1721: the parts mirror into the SAME bundle the original was
+      // ingested from — a split must not null the mirror target identity.
+      expect(opts.bundle_file_id).toBe('bundle-split');
       expect(opts.ingest_labels).toEqual(['acl:open']);
       // The caller carries NO claim-reset patch: the reset on a content
       // change is owned by the ONE update path (applyUpdate, the #1020

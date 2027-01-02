@@ -394,6 +394,11 @@ class DocRepoIngestPayload(BaseModel):
     # is not an identity field, so it must never be parsed for one. Absent →
     # legacy graph-name-parse fallback.
     repoId: str | None = None
+    # OKF bundle doc file id (#1721): the bundle zip THIS concept was
+    # ingested from. The ingestion-log mirror targets it directly — never
+    # the repo's NEWEST bundle doc (a concurrent import of the same repo
+    # would cross the mirrors). Absent/None → legacy newest-doc resolution.
+    bundleFileId: str | None = None
 
 
 class DocRepoRetractPayload(BaseModel):
@@ -613,6 +618,9 @@ async def ingest_file_from_repo(payload: DocRepoIngestPayload):
                 # callback — born-right graph names carry name+version, so
                 # identity must not be parsed out of them.
                 repo_id=getattr(payload, "repoId", None),
+                # #1721: the exact bundle doc the concept was ingested from —
+                # rides through to the ingestion-log mirror target.
+                bundle_file_id=getattr(payload, "bundleFileId", None),
                 # Story 4.8-amend follow-up: concept's source filename mirrors
                 # into the bundle zip's ingestion log so the bundle's UI
                 # Ingestion Log tab can trace each entry to its concept file.

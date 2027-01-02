@@ -51,10 +51,12 @@ const shippedConfigFiles = (dir) =>
 
 const webConfigSource = () => CONFIG_SOURCES.find((source) => source.label.startsWith('web'));
 
+const mobileConfigSource = () => CONFIG_SOURCES.find((source) => source.label.startsWith('mobile'));
+
 module.exports = {
   WEB_CONFIG_DIR,
-  SHIPPED_CONFIG_PATTERN,
   CONFIG_SOURCES,
   shippedConfigFiles,
-  webConfigSource
+  webConfigSource,
+  mobileConfigSource
 };

@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { validateConfig, validateQuickHelpButtons } = require('../config-loader');
-const { CONFIG_SOURCES, shippedConfigFiles, webConfigSource } = require('./helpers/configSources');
+const { CONFIG_SOURCES, mobileConfigSource, shippedConfigFiles, webConfigSource } = require('./helpers/configSources');
 
 const SOURCES = CONFIG_SOURCES;
 
@@ -108,18 +108,22 @@ describe('Quick Help button contract across every shipped configuration', () => 
   // structure the stripped schema block used to require is re-established
   // here at data level: an `action` a button declares must carry BOTH
   // prompts. A half-declared action passes the id and placement gates and
-  // renders a card — and on device the tap sends a null or empty prompt
-  // to the LLM, with no error anywhere. On the mobile source only: the
-  // web files are schema-gated at boot by the loader, and a structural
-  // pin over both sources would duplicate that verdict on the web.
+  // renders a card — and on device the tap degrades silently: both
+  // readers guard on the resolved strings (the overlay closes or the
+  // scope installs, no send fires), so the failure is a dead button with
+  // no error anywhere. On the mobile source only: the web files are
+  // schema-gated at boot by the loader, and a structural pin over both
+  // sources would duplicate that verdict on the web.
   it('mobile: every declared action carries both prompts', () => {
-    const source = SOURCES.find((s) => s.label.startsWith('mobile'));
+    // By LABEL, not by index: a source inserted at 0 or a reorder must
+    // not silently walk the wrong platform's files.
+    const source = mobileConfigSource();
     expect(source).toBeTruthy();
 
     const offenders = [];
     for (const name of shippedFiles(source)) {
       for (const button of buttonsOf(readJson(path.join(source.dir, name)))) {
-        if (button.action === undefined) continue;
+        if (!button.action) continue;
         if (button.action.visibleText === undefined || button.action.hiddenPrompt === undefined) {
           offenders.push(`${name}:${button.id} = ${JSON.stringify(Object.keys(button.action))}`);
         }

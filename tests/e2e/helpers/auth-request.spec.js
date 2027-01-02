@@ -135,6 +135,35 @@ test.describe('the transport response contract (auth.request at its own boundary
     expect(res.data).toBe(config);
   });
 
+  test('an explicit empty-string body is still written, with its Content-Type', async () => {
+    // An empty string is a DELIBERATE body: "no body" and "an empty
+    // body" are different requests, and a body gate that drops `''` as
+    // falsy leaves an endpoint keyed on Content-Type reading the request
+    // without either (#3395). The gate writes it and sets the caller's
+    // Content-Type.
+    let seen = null;
+    server = await new Promise((resolve) => {
+      const s = https.createServer(TLS_OPTIONS, (req, res) => {
+        let body = '';
+        req.on('data', (chunk) => {
+          body += chunk;
+        });
+        req.on('end', () => {
+          seen = { contentType: req.headers['content-type'] || null, body };
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        });
+      });
+      s.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const res = await auth.request('POST', urlOf(server), {
+      body: '',
+      contentType: 'application/x-www-form-urlencoded'
+    });
+    expect(res.status).toBe(200);
+    expect(seen).toEqual({ contentType: 'application/x-www-form-urlencoded', body: '' });
+  });
+
   test('a non-JSON body rejects with nonJsonBody and the status', async () => {
     server = await startServer((res) => {
       res.writeHead(502, { 'content-type': 'text/html' });
@@ -339,6 +368,52 @@ test.describe('the edge upstream-reset retry (auth.request)', () => {
     const error = await auth.request('GET', urlOf(server), { edgeResetRetry: 'yes' }).catch((e) => e);
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toContain('edgeResetRetry');
+    expect(hits).toBe(0);
+  });
+
+  test('an unrenderable method on the refusal path REJECTS, never throws sync', async () => {
+    // The refusal message renders the method: a method value that refuses
+    // its conversion in the template interpolation (a Symbol — `${sym}`
+    // throws where String(sym) renders 'Symbol(GET)') must travel as a
+    // REJECTION — the helper always returns a promise — never as the
+    // synchronous TypeError out of the call frame the bare interpolation
+    // produced (#3396).
+    server = await script(NO_CONTENT);
+    const error = await auth.request(Symbol('GET'), urlOf(server), { edgeResetRetry: 'yes' }).catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('edgeResetRetry');
+    expect(hits).toBe(0);
+  });
+
+  test('a method with a throwing toString renders through the fallback', async () => {
+    // The other unrenderable arm (#3396): String() ITSELF throws on a
+    // method engineered to refuse its ToPrimitive conversion, so the
+    // method's rendering carries the same guarded fallback as the flag
+    // value's — the refusal still names the option, still a rejection.
+    server = await script(NO_CONTENT);
+    const throwing = {
+      toString() {
+        throw new Error('boom');
+      }
+    };
+    const error = await auth.request(throwing, urlOf(server), { edgeResetRetry: 'yes' }).catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('edgeResetRetry');
+    expect(error.message).toContain('an unrenderable method');
+    expect(hits).toBe(0);
+  });
+
+  test('an unrenderable edgeResetRetry value is REFUSED through the fallback rendering', async () => {
+    // String() itself can throw — an object engineered to refuse its
+    // ToPrimitive conversion (Object.create(null) has neither toString
+    // nor valueOf) — so the rendering's fallback branch must keep the
+    // refusal a REJECTION naming the option, never a synchronous throw,
+    // and the server stays unreached (#3397).
+    server = await script(NO_CONTENT);
+    const error = await auth.request('GET', urlOf(server), { edgeResetRetry: Object.create(null) }).catch((e) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('edgeResetRetry');
+    expect(error.message).toContain('an unrenderable value');
     expect(hits).toBe(0);
   });
 

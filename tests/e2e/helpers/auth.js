@@ -164,7 +164,7 @@ function request(method, path, options = {}) {
         req.destroy(new Error(`Request timed out after ${reqOptions.timeout}ms: ${method} ${path}`));
       });
 
-      if (options.body) {
+      if (options.body !== undefined) {
         const bodyStr = typeof options.body === 'string' ? options.body : JSON.stringify(options.body);
         req.setHeader('Content-Type', options.contentType || 'application/json');
         req.write(bodyStr);
@@ -196,9 +196,20 @@ function request(method, path, options = {}) {
     } catch {
       rendered = 'an unrenderable value';
     }
+    // The method renders under the SAME guard as the flag value (#3396):
+    // a method that refuses its string conversion (a Symbol, an object
+    // with a throwing toString) must not make the refusal itself throw
+    // synchronously out of request() — the helper always returns a
+    // promise, even about a bad method.
+    let renderedMethod;
+    try {
+      renderedMethod = String(method);
+    } catch {
+      renderedMethod = 'an unrenderable method';
+    }
     return Promise.reject(
       new Error(
-        `edgeResetRetry is POST-only and literal-true: ${method} with ${rendered} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
+        `edgeResetRetry is POST-only and literal-true: ${renderedMethod} with ${rendered} is refused — see retry inventory entry 4 in tests/e2e/CLAUDE.md`
       )
     );
   }

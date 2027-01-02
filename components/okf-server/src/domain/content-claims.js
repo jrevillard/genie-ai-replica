@@ -3,9 +3,11 @@
 //
 // The #1744 content-claim registry — the DUPLICATE-CONTENT gate's
 // check-then-act window closer. One registry per process (composition builds
-// it once): producer-documents claims the content keys before writing and
-// releases them when the run settles; a second repository claiming the same
-// key while the first is in flight gets DUPLICATE_CONTENT_IN_FLIGHT (409).
+// it once): the writer-agnostic shared home for BOTH writers (#3400) —
+// producer-documents claims the content keys before writing and releases
+// them when the run settles; the crawl start claims its source's file id
+// and content hash the same way; a second repository claiming the same key
+// while the first is in flight gets DUPLICATE_CONTENT_IN_FLIGHT (409).
 //
 // Every key is `<kind>:<value>`; the owning repo_id is the value.
 

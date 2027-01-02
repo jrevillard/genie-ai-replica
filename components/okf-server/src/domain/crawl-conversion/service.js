@@ -237,6 +237,9 @@ function createCrawlConversionService(deps) {
     // The per-file doc-repo PATCH client (issue #1791): the okf_repo_id (+ the
     // D4 restriction snapshot) stamp the documents path makes on its sources.
     sourceHttp,
+    // The #1744 content-claim registry (#3400): the same per-process registry
+    // the documents path claims through — see startConversion.
+    claims,
     ingest,
     identity,
     logger,
@@ -1202,8 +1205,18 @@ function createCrawlConversionService(deps) {
     // lock nobody can explain).
     let previous = null;
     let sourceSize;
+    // The content claims (#3400 — the documents path's own shape): claimed
+    // below, released on the refused-start path and once the durable source
+    // record has landed.
+    let claimed = [];
     try {
       previous = await store.patchConversionReturningOld(repo_id, queued, new Date().toISOString());
+
+      // The source file is claimed right after the queued write (the
+      // documents path claims its files before its pre-flight): a concurrent
+      // documents import of the SAME file into another repository is refused
+      // DUPLICATE_CONTENT_IN_FLIGHT instead of racing this crawl's stamp.
+      claimed = claims.claimContent(repo_id, 'file', [file_id]);
 
       // ONE metadata fetch per start (#1686): the stamp's doc-repo read (the
       // editor panel), the size authority (the cap/mode-A guard + progress
@@ -1230,6 +1243,14 @@ function createCrawlConversionService(deps) {
       // the raw doc instead of from the coercion misses `file_size` — the
       // field doc-repo WRITES — so the caps never fire.
       const fields = docRepo.docRepoFileFields(meta);
+
+      // The CONTENT is claimed too, now that the hash is known (#3400): the
+      // duplicate gate below reads the OTHER repositories' stamped sources,
+      // and this crawl's own stamp only lands inside stampSourceDocument —
+      // so without the claim a concurrent documents import into a DIFFERENT
+      // repository passes the same gate and the same content ends up in two
+      // live repositories.
+      claimed = claimed.concat(claims.claimContent(repo_id, 'hash', meta && meta.file_hash ? [meta.file_hash] : []));
 
       // THE DUPLICATE-CONTENT GATE (issue #1791): a crawl of content another
       // LIVE repository already backs is refused — the same query, the same
@@ -1302,9 +1323,13 @@ function createCrawlConversionService(deps) {
         }
       }
       // The reservation must not outlive a failed start — the repo is free again.
+      claims.releaseContent(repo_id, claimed);
       releaseConversion(repo_id, reservation);
       throw err;
     }
+    // The sources are stamped: from here on the DUPLICATE_CONTENT gate reads
+    // this repository's own content, so the claim has done its job.
+    claims.releaseContent(repo_id, claimed);
     const job = {
       repo_id,
       file_id,

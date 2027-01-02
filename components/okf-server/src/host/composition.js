@@ -229,10 +229,24 @@ function topicLinkAuthoring() {
   }
   return _topicLink;
 }
-// producer: the #1744 content-claim registry (one per process, built with
-// the producer); the conversion registry is the crawl conversion service's
-// ('live' — producer requires the crawl service, never the reverse);
-// MAX_FILES reads env at the builder (first-touch moment).
+// producer: the #1744 content-claim registry (one per process, shared home
+// below — BOTH writers claim through it, #3400); the conversion registry is
+// the crawl conversion service's ('live' — producer requires the crawl
+// service, never the reverse); MAX_FILES reads env at the builder
+// (first-touch moment).
+// The #1744 content-claim registry — one per process, the shared home of
+// BOTH writers since #3400: the documents import claims its files + hashes
+// and the crawl start claims its source's file id + content hash; a second
+// repository claiming the same key in flight gets DUPLICATE_CONTENT_IN_FLIGHT.
+let _contentClaims = null;
+function contentClaims() {
+  if (!_contentClaims) {
+    const { createContentClaims } = require('../domain/content-claims');
+    _contentClaims = createContentClaims({ warn: (message, meta) => logger.warn(message, meta) });
+  }
+  return _contentClaims;
+}
+
 let _producer = null;
 function producerService() {
   if (!_producer) {
@@ -240,8 +254,7 @@ function producerService() {
     const { authedAxios } = serviceTokenSvc();
     const crawlConv = crawlConversionService();
     const { MAX_PARTS } = require('../domain/concept-split/concept-splitter');
-    const { createContentClaims } = require('../domain/producer-documents/content-claims');
-    const claims = createContentClaims({ warn: (message, meta) => logger.warn(message, meta) });
+    const claims = contentClaims();
     const MAX_FILES = Math.max(1, parseInt(process.env.OKF_MAX_IMPORT_FILES, 10) || 100);
     const dbService = require('../../shared-lib/db-connection-service');
     const { createProducerDocumentsStore } = require('../adapters/arangodb/producer-documents-store');
@@ -1360,6 +1373,10 @@ function crawlConversionService() {
       // import it, so the composition hands it over (injected whole — never
       // destructured — so a caller's spy lands on the live binding).
       runLease: require('./http/lib/run-lease'),
+      // The #1744 content claims (#3400): the same per-process registry the
+      // documents path claims through — the crawl start claims its source's
+      // file id + content hash to close the gate's check-then-act window.
+      claims: contentClaims(),
       maxSourceBytes: runtime.maxSourceBytes,
       config
     });
@@ -1895,6 +1912,9 @@ module.exports = {
   },
   get crawlConversionService() {
     return crawlConversionService();
+  },
+  get contentClaims() {
+    return contentClaims();
   },
   get graphRetractService() {
     return graphRetractSvc();

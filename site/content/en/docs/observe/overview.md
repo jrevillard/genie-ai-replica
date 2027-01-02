@@ -49,7 +49,7 @@ filtering and attribute conventions stay consistent across the codebase):
 
 | Service | Language | What it emits |
 |---|---|---|
-| Backend (BFF) | Node.js | Express route and HTTP auto-spans, ArangoDB query spans (`db.*`), background task spans (`withBackgroundSpan` / `runInBackgroundSpan`), `http_requests_total` + `http_request_duration_seconds` metrics, OTel log records. |
+| Backend (BFF) | Node.js | Express route and HTTP auto-spans, ArangoDB query spans (`db.*`), background task spans (`withBackgroundSpan` / `runInBackgroundSpan`), `http_requests_total` + `http_request_duration_seconds` metrics, structured logs (stdout / fluentd). |
 | Document-repository | Node.js | Express spans + ingestion spans for upload/retract. |
 | AI services (`agent-service`, `retrieval-service`, `dataprep`) | Python | FastAPI auto-spans + manual spans: the agent run's lifecycle spans (handshake, tool calls, the verdict), the search legs, and `dataprep.{ingest,retract,chunking}`, `dataprep.llm.label_chunk`, `dataprep.llm.label_batch`. |
 | Kong gateway | Lua (OpenResty) | OTel plugin emits a `request` span per proxied call (HTTP method, route, status). The collector renames `kong` to `METHOD /path` — see [Tracing]({{< relref "tracing-howto" >}}). |

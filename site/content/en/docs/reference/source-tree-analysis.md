@@ -585,8 +585,8 @@ components/okf-server/
 │       ├── config.js             # Environment configuration
 │       ├── db/                   # ArangoDB connection/collection bootstrap
 │       ├── http/                 # /api/okf/* and internal health/API routers
-│       ├── jobs/                 # Background job runners
-│       └── workers/              # Ingest and conversion workers
+│       ├── jobs/                 # Detached Studio job registry (job-registry.js)
+│       └── workers/              # Ingestion drain worker (ingestWorker.js)
 ├── services/                     # Cross-cutting services (e.g., authz-resolver-service.js)
 ├── scripts/                      # Utility scripts
 ├── __tests__/                    # Unit and contract tests (Jest)
@@ -645,6 +645,7 @@ flowchart TB
     Browser -- "/, /api/*" --> Nginx
     Mobile -- "HTTPS 443" --> Nginx
     Nginx -- "/ → static SPA" --> Browser
+    Nginx -- "/auth/*" --> KC
     Nginx -- "/api/*" --> Kong
     Kong --> BE
     Kong --> DocRepo
@@ -661,6 +662,7 @@ flowchart TB
     Ret --> OPEA
     OKF --> Arango
     OKF --> DocRepo
+    OKF --> OPEA
     DocRepo --> Arango
     DocRepo --> OPEA
     DocRepo --> ClamAV["ClamAV (sidecar)<br/>antivirus scan"]
@@ -706,7 +708,7 @@ flowchart TB
 2. **Layer 2: GENIE.AI Services**
    - `frontend` - Vue 3 web app (`components/gov-chat-frontend/`)
    - `backend` - Node.js/Express API (`components/gov-chat-backend/`)
-   - `doc-repo` - Document repository (`components/document-repository/`)
+   - `document-repository` - Document repository (`components/document-repository/`)
    - `agent-service` - Governed agentic RAG runtime (`components/agent-service/`, always on)
    - `retrieval-service` - Search and reranking service (`components/retrieval-service/`, always on)
    - `agent-run-store-migrations` - One-shot ArangoDB run-store migration job (always on)
@@ -715,7 +717,7 @@ flowchart TB
    - `pii-service` - PII scanning/redaction sidecar (`components/pii-service/`, `profiles: [okf, agent]`)
    - `ragas-service` - RAGAS evaluation service (`components/ragas-service/`, `profiles: [okf]`)
    - `searxng` - Optional web-search backend (`profiles: [agent]`)
-   - `arangodb` - ArangoDB database
+   - `arango-vector-db` - ArangoDB database
    - `redis-cache` - Translation cache and provisioning invalidation (`components/gov-chat-backend/src/adapters/redis/cache-client.js`)
 
 3. **Layer 3: API Gateway**

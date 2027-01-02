@@ -537,7 +537,7 @@ Active domain services under `components/` alongside the core BFF and document r
 components/agent-service/
 ├── agent/                        # Core agent kernel and runtimes
 ├── capabilities/                 # Search capability and leaf service adapters
-│   └── adapters/                 # External connectors (ArangoDB, TEI, vLLM, doc-repo, OKF, MCP)
+│   └── adapters/                 # External connectors (arangodb, docrepo, env, http, mcp, okf, retrieval_service, vllm, web_search)
 ├── measurement/                  # Deployment probes, harnesses, and evaluation pipelines
 ├── packs/                        # Out-of-kernel capability packs (e.g., packs/pii/)
 ├── pipelines/                    # Pipeline orchestration modules
@@ -546,14 +546,20 @@ components/agent-service/
 ├── app.py                        # FastAPI application and admission/slot pool
 ├── assembly.py                   # Lazy per-process dependency assembly
 ├── auth.py                       # Ingress Bearer token validation
+├── pipeline_registry.py          # Registered pipeline definitions
+├── repo_layout.py                # Repository layout helpers
+├── skills_catalog.py             # Agent skills catalog
+├── tool_catalog.py               # Agent tool catalog
 ├── tracing.py                    # OpenTelemetry tracing, PII redaction, with_span/background_span
 ├── Dockerfile                    # Container image (exposes 8010)
-└── pyproject.toml                # Python dependencies and Ruff/pytest configuration
+├── pyproject.toml                # Python dependencies and Ruff/pytest configuration
+├── requirements*.txt             # Pinned requirement sets
+└── uv.lock                       # Locked Python environment
 ```
 
 **Entry Points & Integration:**
 - **`app.py`**: FastAPI entry point (`POST /v1/runs`, `/ready`), validates forwarded Bearer tokens via `auth.py`
-- **Downstream:** Calls `components/retrieval-service/`, vLLM, TEI, ArangoDB, `components/document-repository/`, and `components/okf-server/` through injected adapters
+- **Downstream:** Calls `components/retrieval-service/` (via `capabilities/adapters/retrieval_service/`, which owns TEI embedding/reranking and corpus reads), vLLM, ArangoDB, `components/document-repository/`, `components/okf-server/`, MCP, and optional SearXNG through injected adapters
 
 ### Retrieval Service (`components/retrieval-service/`)
 **Purpose:** Internal-only search and reranking microservice (embed → ArangoDB vector/graph search → rerank) paired with `agent-service`  
@@ -575,7 +581,12 @@ components/okf-server/
 │   ├── adapters/                 # Tool adapters (arangodb, crawl, doc-repo, frontmatter, pii, etc.)
 │   └── host/                     # Composition root, Express HTTP routers/controllers, jobs, workers
 │       ├── main.js               # Process entry point (requires shared-lib/tracing and metrics first)
-│       └── http/                 # /api/okf/* and internal health/API routers
+│       ├── composition.js        # Dependency wiring across domain services and adapters
+│       ├── config.js             # Environment configuration
+│       ├── db/                   # ArangoDB connection/collection bootstrap
+│       ├── http/                 # /api/okf/* and internal health/API routers
+│       ├── jobs/                 # Background job runners
+│       └── workers/              # Ingest and conversion workers
 ├── services/                     # Cross-cutting services (e.g., authz-resolver-service.js)
 ├── scripts/                      # Utility scripts
 ├── __tests__/                    # Unit and contract tests (Jest)
@@ -608,11 +619,17 @@ flowchart TB
         Mobile["Mobile App<br/>genie_ai_mobile/ (native)"]
     end
 
-    subgraph API["API layer"]
+    subgraph API["API layer (components/)"]
         Kong["Kong<br/>(CORS, rate limit, OIDC plugin)"]
         BE["Backend API<br/>gov-chat-backend/<br/>Port: 3000"]
-        DocRepo["Document Repository<br/>Port: 3001<br/>/api/files/*"]
+        DocRepo["Document Repository<br/>document-repository/<br/>Port: 3001<br/>/api/files/*"]
+        OKF["OKF Server<br/>okf-server/<br/>Port: 3002<br/>/api/okf/*"]
         KC["Keycloak (OIDC)<br/>/auth/* routes<br/>PostgreSQL-backed"]
+    end
+
+    subgraph Agentic["Agentic layer (components/)"]
+        Agent["Agent service<br/>agent-service/<br/>Port: 8010"]
+        Ret["Retrieval service<br/>retrieval-service/<br/>Port: 7010"]
     end
 
     subgraph Data["Data layer"]
@@ -621,8 +638,8 @@ flowchart TB
         Redis["Redis<br/>(translation cache + provisioning invalidation)"]
     end
 
-    subgraph AI["AI layer (genie-ai-overlay/)"]
-        OPEA["AI services<br/>agent-service :8010<br/>retrieval-service<br/>Dataprep :5000<br/>vLLM / TEI"]
+    subgraph AI["AI/ML layer (genie-ai-overlay/ & model serving)"]
+        OPEA["Dataprep :5000<br/>vLLM / TEI"]
     end
 
     Browser -- "/, /api/*" --> Nginx
@@ -630,11 +647,22 @@ flowchart TB
     Nginx -- "/ → static SPA" --> Browser
     Nginx -- "/api/*" --> Kong
     Kong --> BE
+    Kong --> DocRepo
+    Kong --> OKF
     Kong --> KC
     BE --> Arango
     BE --> Redis
-    BE --> OPEA
+    BE --> Agent
+    BE --> OKF
+    Agent --> Ret
+    Agent --> OPEA
+    Agent --> Arango
+    Ret --> Arango
+    Ret --> OPEA
+    OKF --> Arango
+    OKF --> DocRepo
     DocRepo --> Arango
+    DocRepo --> OPEA
     DocRepo --> ClamAV["ClamAV (sidecar)<br/>antivirus scan"]
     KC --> Postgres
     OPEA --> Arango
@@ -679,8 +707,16 @@ flowchart TB
    - `frontend` - Vue 3 web app (`components/gov-chat-frontend/`)
    - `backend` - Node.js/Express API (`components/gov-chat-backend/`)
    - `doc-repo` - Document repository (`components/document-repository/`)
+   - `agent-service` - Governed agentic RAG runtime (`components/agent-service/`, always on)
+   - `retrieval-service` - Search and reranking service (`components/retrieval-service/`, always on)
+   - `agent-run-store-migrations` - One-shot ArangoDB run-store migration job (always on)
+   - `mock-scheduler` - Mock scheduler companion (`components/mock-scheduler/`, always on)
+   - `okf-server` - Open Knowledge Format governed serving layer (`components/okf-server/`, `profiles: [okf]`)
+   - `pii-service` - PII scanning/redaction sidecar (`components/pii-service/`, `profiles: [okf, agent]`)
+   - `ragas-service` - RAGAS evaluation service (`components/ragas-service/`, `profiles: [okf]`)
+   - `searxng` - Optional web-search backend (`profiles: [agent]`)
    - `arangodb` - ArangoDB database
-   - `redis` - Translation cache and provisioning invalidation (`components/gov-chat-backend/src/adapters/redis/cache-client.js`)
+   - `redis-cache` - Translation cache and provisioning invalidation (`components/gov-chat-backend/src/adapters/redis/cache-client.js`)
 
 3. **Layer 3: API Gateway**
    - `kong` - Kong API Gateway

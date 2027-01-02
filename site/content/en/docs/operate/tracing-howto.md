@@ -73,13 +73,15 @@ The backend initializes the OpenTelemetry `NodeSDK` in
 `{ sdk, getTracer, SERVICE_NAME }`, with Express route and HTTP spans created
 automatically by `@opentelemetry/auto-instrumentations-node`). ArangoDB queries
 are traced via `traceQuery` in
-`components/gov-chat-backend/src/host/observability/db-tracing.js` (using the
-registered global tracer provider). For background tasks, timers, and shutdown
-work whose logs must inherit the active span, the backend uses
-`withBackgroundSpan` / `runInBackgroundSpan` from
-`components/shared/lib/tracing-background.js`. The Node.js `withSpan(name, fn)`
-helper lives in `components/shared/lib/tracing.js` (used by Node.js services
-such as `components/okf-server/`, not exported by the backend host `tracing.js`).
+`components/gov-chat-backend/src/host/observability/db-tracing.js`. Do not
+create ad-hoc spans by hand via the global tracer in application code — for
+background tasks, timers, and shutdown work whose logs must inherit the active
+span, use `withBackgroundSpan` / `runInBackgroundSpan` from
+`components/shared/lib/tracing-background.js` (imported as
+`shared-lib/tracing-background` in shipped code). The Node.js `withSpan(name, fn)`
+helper lives in `components/shared/lib/tracing.js` (imported as a deep import
+`shared-lib/tracing` by Node.js services such as `components/okf-server/`, not
+exported by the backend host `tracing.js`).
 Backend metrics are emitted by `components/shared/lib/metrics-middleware.js`:
 
 | Instrument | Type | Attributes |

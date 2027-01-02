@@ -793,21 +793,34 @@ OVERRIDES.yaml ↔ source-marker sync in `genie-ai-overlay/`.
 
 ### Backend (Node.js)
 
-```javascript
-const { withSpan } = require('./tracing');
+The backend initializes `NodeSDK` in
+`components/gov-chat-backend/src/host/tracing.js` (which exports
+`{ sdk, getTracer, SERVICE_NAME }`, with Express route and HTTP spans created
+automatically by `@opentelemetry/auto-instrumentations-node`). For background
+work, timers, and async tasks whose logs must inherit the active span, use
+`withBackgroundSpan` / `runInBackgroundSpan` from
+`components/shared/lib/tracing-background.js` (imported as
+`shared-lib/tracing-background` in shipped code); for ArangoDB queries, use
+`traceQuery` in `components/gov-chat-backend/src/host/observability/db-tracing.js`:
 
-async function fetchSomething(userId) {
-  return withSpan('service.fetchSomething', async (span) => {
-    span.setAttribute('user.id', userId);
+```javascript
+// Deep import — shared-lib/tracing-background sits outside the shared-lib barrel.
+// Adjust relative depth to match the calling file (see components/CLAUDE.md).
+const { withBackgroundSpan } = require('../../../shared-lib/tracing-background');
+
+async function runBackgroundSync(jobId) {
+  return withBackgroundSpan('service.background_sync', async () => {
     const result = await dbService.query(/* ... */);
-    span.setAttribute('result.count', result.length);
-    return result;
-  });
+    return result.length;
+  }, { 'job.id': jobId });
 }
 ```
 
-`shared/lib/tracing-pii.js` automatically filters sensitive attributes (passwords,
-tokens, emails) — do not log raw user PII in span attributes.
+`components/shared/lib/tracing-pii.js` (via `PIIRedactionProcessor` in
+`components/shared/lib/pii-span-processor.js`) automatically filters sensitive
+attributes (passwords, tokens, emails) — do not log raw user PII in span
+attributes. (Node.js services such as `components/okf-server/` also use
+`withSpan(name, fn)` via deep import from `components/shared/lib/tracing.js`.)
 
 ### OPEA (Python)
 
@@ -821,7 +834,7 @@ async def fetch_documents(query):
 ```
 
 Tracing is a no-op when `ENABLE_OBSERVABILITY` is not `1`, so adding
-`withSpan` calls in production code is safe.
+`withBackgroundSpan` / `with_span` calls in production code is safe.
 
 For full architecture (collector config, dashboards, alert rules, RAG
 debugging recipes), see [Observability](/docs/observe/) and
@@ -986,5 +999,6 @@ You're ready to develop. A natural first end-to-end check is to **run a
 sample query against the seeded knowledge base** (open
 `https://localhost`, log in, ask a question and watch the SSE chunks),
 then **add a service category via the admin UI** and confirm it appears in
-the dropdown. After that, **instrument your first new route with
-`withSpan`** and watch the span land in Grafana → Trace Explorer.
+the dropdown. After that, **instrument your first background task with
+`withBackgroundSpan`** (or a Python stage with `with_span`) and watch the span
+land in Grafana → Trace Explorer.

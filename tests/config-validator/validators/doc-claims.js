@@ -20,17 +20,35 @@ const { escapeRegExp } = require('./js-files');
  * the reading, so the two gates' failures stay distinct.
  */
 
-/** Whether `at` sits inside an open ``` fenced code block: the fence
- * delimiters are the ``` line starts (up to three spaces of indent) and
- * each one toggles the open state, so an ODD number of them before `at`
- * means the position is fence content. Line-anchored on purpose: an
- * inline ``` inside a prose line is not a fence delimiter, and the
- * hand-maintained docs the gates read never write one. ```-only on
- * purpose as well: ~~~ fences and 4-space-indented fences are invisible
- * to the parity count, and none of the gated documents write those
- * either (#3418/#3419). */
+/** The fence-delimiter line model, ONE definition for the whole module:
+ * ``` and ~~~ line starts (up to three spaces of indent), each delimiter
+ * a run of at least three of one character type. Consume only via
+ * `match`/`matchAll` — both leave `lastIndex` at 0; a `.test()` or
+ * `.exec()` caller would carry state across calls. */
+const FENCE_LINE_RE = /^ {0,3}(?:`{3,}|~{3,})/gm;
+
+/** Whether `at` sits inside an open fenced code block: the fence
+ * delimiters are the ``` and ~~~ line starts (up to three spaces of
+ * indent) and each one toggles the open state, so an ODD number of them
+ * before `at` means the position is fence content. A fence delimiter is
+ * a RUN of at least three of ONE character type: a line whose leading
+ * run is shorter (`~~~) matches neither half of the alternation, while
+ * a real delimiter may carry trailing characters (an info string,
+ * ```bash) and still toggles.
+ *
+ * The toggle is deliberately FLAT across the two fence types — a literal
+ * ~~~ line inside a ``` sample is counted as that sample's closer,
+ * where CommonMark would pair fences by type and length — a
+ * pathological-document-only approximation (#3423); the gated
+ * documents carry no such shape, and the pairing-aware detector
+ * extraction is tracked in #3189. Line-anchored on
+ * purpose: an inline ``` or ~~~ inside a prose line is not a fence
+ * delimiter, and the hand-maintained docs the gates read never write
+ * one. A 4-space-indented fence is not recognized on purpose: in
+ * CommonMark it is an indented code block, not a fence, so its content
+ * needs no heading protection (#3423). */
 function insideOpenFence(text, at) {
-  const fences = text.slice(0, at).match(/^ {0,3}`{3,}/gm);
+  const fences = text.slice(0, at).match(FENCE_LINE_RE);
   return fences !== null && fences.length % 2 === 1;
 }
 
@@ -89,16 +107,17 @@ module.exports = (gate) => ({
 
   /** The fenced block that CARRIES the claim at `index` — its enclosing
    * fence-line pair. One fence model everywhere (the line-anchored ```
-   * delimiters): an admission parity check AND the window's two bounds
-   * read the same delimiters, so an inline ``` inside the block body can
-   * never bound the window and the slice runs fence-line to fence-line.
-   * A claim marker reworded into the prose BETWEEN two blocks (#3419)
-   * sees an EVEN number of delimiters before it — the nearest one is the
-   * previous block's CLOSING fence, and the window would span that prose
-   * and harvest names from unrelated lines — and a missing or unclosed
-   * block is the same loud failure as any other missing marker. */
+   * and ~~~ delimiters): an admission parity check AND the window's two
+   * bounds read the same delimiters, so an inline ``` or ~~~ inside the
+   * block body can never bound the window and the slice runs fence-line
+   * to fence-line. A claim marker reworded into the prose BETWEEN two
+   * blocks (#3419) sees an EVEN number of delimiters before it — the
+   * nearest one is the previous block's CLOSING fence, and the window
+   * would span that prose and harvest names from unrelated lines — and
+   * a missing or unclosed block is the same loud failure as any other
+   * missing marker. */
   fencedBlock(text, index, doc) {
-    const fences = Array.from(text.matchAll(/^ {0,3}`{3,}/gm), (m) => m.index);
+    const fences = Array.from(text.matchAll(FENCE_LINE_RE), (m) => m.index);
     const before = fences.filter((at) => at <= index);
     const close = fences.find((at) => at > index);
     if (before.length % 2 === 0 || close === undefined) {

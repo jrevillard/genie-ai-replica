@@ -551,28 +551,35 @@ switches_any = set(f for f in flags
                     if any(re.match(domains[f]["pattern"], spelling)
                            for spelling in BOOLEAN_SPELLINGS))
 expected_switches = set(json.loads(sys.argv[2]))
-if switches != expected_switches or switches_any != expected_switches:
-    removed = sorted(expected_switches - switches)
-    added = sorted(switches_any - expected_switches)
+def fail_drift(census, removed, added, removed_msg, added_msg):
+    """The shared two-way set-drift skeleton: a pin must hold in BOTH
+    directions, and each direction names its own reviewed remedy."""
     problems = []
     if removed:
-        problems.append(
-            "%s no longer accepts EVERY boolean spelling (the capitalised form "
-            "a YAML boolean takes and the lowercase form a quoted one takes, in "
-            "both polarities) — the deployment refuses at least one spelling "
-            "the operator can write (the quoted lowercase form and/or the "
-            "operator's YAML boolean), and this census alone would not notice: "
-            "restore the domain's acceptance of every spelling, or, if the "
-            "flag's domain accepts NO boolean spelling any more, remove it "
-            "from EXPECTED_SWITCHES as a reviewed decision"
-            % ", ".join(removed))
+        problems.append(removed_msg % ", ".join(removed))
     if added:
-        problems.append(
-            "%s accepts the boolean spelling now — if it is a switch, add it to "
-            "EXPECTED_SWITCHES; if it is a count, narrow the domain back, a "
-            "boolean is not a count (a count read through `!= '0'` reads "
-            "\"false\" as ON)" % ", ".join(added))
-    sys.exit("FAIL: the switch set drifted: " + "; ".join(problems))
+        problems.append(added_msg % ", ".join(added))
+    if problems:
+        sys.exit("FAIL: the %s drifted: " % census + "; ".join(problems))
+
+
+if switches != expected_switches or switches_any != expected_switches:
+    fail_drift(
+        "switch set",
+        sorted(expected_switches - switches),
+        sorted(switches_any - expected_switches),
+        "%s no longer accepts EVERY boolean spelling (the capitalised form "
+        "a YAML boolean takes and the lowercase form a quoted one takes, in "
+        "both polarities) — the deployment refuses at least one spelling "
+        "the operator can write (the quoted lowercase form and/or the "
+        "operator's YAML boolean), and this census alone would not notice: "
+        "restore the domain's acceptance of every spelling, or, if the "
+        "flag's domain accepts NO boolean spelling any more, remove it "
+        "from EXPECTED_SWITCHES as a reviewed decision",
+        "%s accepts the boolean spelling now — if it is a switch, add it to "
+        "EXPECTED_SWITCHES; if it is a count, narrow the domain back, a "
+        "boolean is not a count (a count read through `!= '0'` reads "
+        "\"false\" as ON)")
 # The word forms are the OTHER vocabulary a raw literal gate misreads the
 # way it misreads a boolean: a COUNT gate reads any word form as
 # not-zero, i.e. ON (#3388) — `deploy_opea: no` would raise the OPEA tier
@@ -586,24 +593,19 @@ word_acceptors = set(f for f in flags
                             for spelling in WORD_SPELLINGS))
 expected_word_acceptors = set(json.loads(sys.argv[3]))
 if word_acceptors != expected_word_acceptors:
-    removed = sorted(expected_word_acceptors - word_acceptors)
-    added = sorted(word_acceptors - expected_word_acceptors)
-    problems = []
-    if removed:
-        problems.append(
-            "%s no longer accepts its word forms (yes / no / on / off) — the "
-            "row's vocabulary contract narrowed without a reviewed census "
-            "change: restore the domain's acceptance, or remove the flag "
-            "from EXPECTED_WORD_ACCEPTORS as a reviewed decision"
-            % ", ".join(removed))
-    if added:
-        problems.append(
-            "%s accepts a word form now — a COUNT that accepts a word form "
-            "reads it as not-zero, i.e. ON; narrow the domain back, or, if "
-            "the flag is a word-vocabulary switch whose row maps the words "
-            "canonically, add it to EXPECTED_WORD_ACCEPTORS as a reviewed "
-            "decision" % ", ".join(added))
-    sys.exit("FAIL: the word-form acceptor set drifted: " + "; ".join(problems))
+    fail_drift(
+        "word-form acceptor set",
+        sorted(expected_word_acceptors - word_acceptors),
+        sorted(word_acceptors - expected_word_acceptors),
+        "%s no longer accepts its word forms (yes / no / on / off) — the "
+        "row's vocabulary contract narrowed without a reviewed census "
+        "change: restore the domain's acceptance, or remove the flag "
+        "from EXPECTED_WORD_ACCEPTORS as a reviewed decision",
+        "%s accepts a word form now — a COUNT that accepts a word form "
+        "reads it as not-zero, i.e. ON; narrow the domain back, or, if "
+        "the flag is a word-vocabulary switch whose row maps the words "
+        "canonically, add it to EXPECTED_WORD_ACCEPTORS as a reviewed "
+        "decision")
 for spelling in ("quoted", "unquoted", "boolean", "quoted-word"):
     def value(flag, on):
         if spelling == "quoted":
@@ -976,7 +978,7 @@ check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling ma
   # reads its own program from stdin, so it cannot also read the cases there.
   cat > "$TMP/env-row-cases.txt"
   python3 - "$ENVJ2" "$TMP" "$flag" "$variable" "$TMP/env-row-cases.txt" <<'PYEOF' > "$TMP/env-row-cases.psv"
-import json, os, re, sys, yaml
+import hashlib, json, os, re, sys, yaml
 
 envj2, tmp, flag, variable, cases_file = sys.argv[1:6]
 lines = open(envj2).read().split("\n")
@@ -1060,12 +1062,14 @@ with open(row, "w") as fh:
 # One render task per rendered case, the flag written as a YAML literal.
 tasks = []
 judged = 0
+triples = []
 for index, line in enumerate(open(cases_file).read().splitlines()):
     if not line.strip() or line.startswith("#"):
         continue
     label, value, expected, verdict = line.split("|")
     out, extra = "-", "-"
     judged += verdict != "-"
+    triples.append("|".join((value, expected, verdict)))
     if expected != "-":
         out = os.path.join(tmp, "%s-row-%d.txt" % (flag, index))
         task = {"name": "Render the row: " + label,
@@ -1083,6 +1087,13 @@ with open(os.path.join(tmp, flag + "-row.yml"), "w") as fh:
 # An empty table would leave nothing to assert, and the check would pass.
 if not tasks or not judged:
     sys.exit("the %s case table renders nothing or judges nothing — the gate would assert nothing" % flag)
+# The coupling census pins each table's SIZE and this digest pins its
+# CONTENT — the value|row|table triples of the exact rows this generator
+# judged, in file order (the labels are prose, excluded). One filter, one
+# place: the digest comes from the rows the generator read, never from a
+# second pass over the raw file (#3388).
+with open(os.path.join(tmp, flag + "-digest.txt"), "w") as fh:
+    fh.write(hashlib.sha256(("\n".join(triples) + "\n").encode()).hexdigest() + "\n")
 PYEOF
   ansible-playbook -i localhost, "$TMP/$flag-row.yml" > "$TMP/env-row.log" 2>&1 ||
     { tail -20 "$TMP/env-row.log" >&2; fail "the $flag row render failed"; }
@@ -1113,14 +1124,12 @@ PYEOF
     fi
     [ "$verdict" = "-" ] || judged=$((judged + 1))
   done < "$TMP/env-row-cases.psv"
-  # The coupling census pins each table's SIZE; the digest below pins its
-  # CONTENT — the value|row|table triples of the cases, in file order, the
-  # labels (prose) excluded. A same-count substitution changes the digest,
-  # not the size (#3388).
+  # The coupling census pins each table's SIZE; the digest pins its
+  # CONTENT (written by the generator python above, from the exact rows
+  # it judged). A same-count substitution changes the digest, not the
+  # size (#3388).
   local digest
-  digest=$(grep -v '^[[:space:]]*#' "$TMP/env-row-cases.txt" \
-           | grep -v '^[[:space:]]*$' \
-           | cut -d'|' -f2- | sha256sum | cut -d' ' -f1)
+  digest=$(cat "$TMP/$flag-digest.txt")
   echo "  $flag -> $variable: $rendered row renders and $judged validation-table verdicts asserted"
   echo "$flag->$variable $rendered $judged $digest" >> "$TMP/couplings.txt"
 }

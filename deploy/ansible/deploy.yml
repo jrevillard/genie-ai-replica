@@ -56,15 +56,6 @@
     # A count (gated against '0'): a non-negative integer — the replica
     # count the compose side reads.
     profile_flag_domains:
-      email_secure:
-        # A .env-only flag (#3408): the row is rendered and validated, but
-        # no playbook gate reads it, so the gate census does not apply. The
-        # vocabulary is the boolean words only — the full rationale (which
-        # spellings the two consumers disagree about, why an unquoted
-        # yes / no is accepted) lives with the case table that pins it in
-        # tests/ansible-flags/check-flag-gates.sh (#3390).
-        pattern: '(?i)^(true|false)$'
-        accepted: 'true or false — quoted or not'
       agent_web_search_enabled:
         # Same spelling contract as certbot_staging: the switch accepts the
         # YAML-idiomatic boolean an operator writes unquoted (`true`) as well
@@ -118,8 +109,10 @@
         # rendered "True", a spelling no consumer reads as on. The word
         # forms and the 1/0 pair map by their YAML-1.1 reading; a value
         # outside this set is refused rather than read as the opposite of
-        # what the operator wrote.
-        pattern: '(?i)^(on|off|yes|no|true|false|1|0)$'
+        # what the operator wrote. The pattern is the shared 8-spelling
+        # set, spelled in the same order as email_secure's below so a
+        # reader never diffs the two token by token.
+        pattern: '(?i)^(true|false|1|0|yes|no|on|off)$'
         accepted: 'on (cache on) or off (cache off), or yes / no, true / false, 1 / 0 — quoted or not'
       email_secure:
         # The SMTP TLS toggle: the realm's `ssl:` and the compose SMTP pin

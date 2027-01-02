@@ -519,77 +519,44 @@ SWITCH = "switch"
 COUNT = "count"
 
 
-def switches_all(flags, domains):
-    """Flags whose domain pattern accepts EVERY boolean spelling."""
+def flags_matching(flags, domains, spellings, quantifier=all):
+    """Flags whose domain pattern matches spellings under quantifier (all/any)."""
     return {f for f in flags
-            if all(re.match(domains[f]["pattern"], s) for s in BOOLEAN_SPELLINGS)}
+            if quantifier(re.match(domains[f]["pattern"], s) for s in spellings)}
 
 
-def switches_any(flags, domains):
-    """Flags whose domain pattern accepts even ONE boolean spelling."""
-    return {f for f in flags
-            if any(re.match(domains[f]["pattern"], s) for s in BOOLEAN_SPELLINGS)}
-
-
-# Per spelling, per class —
-#   bind:      what the GENERATOR writes for a case (on = the flag's intent)
-#   real:      the ASSERTER's own predicate for "this is really spelling S"
-#   expect:    the value a correct binding of that intent carries
-#   real_desc: the failure-message description of a real binding
-# bind and real/expect are separate lambdas ON PURPOSE (mutation-gate
-# doctrine): a bind that drifts stops matching the independent expect.
-#
-# Why each spelling must be REAL (the copy-of-another class):
-# - quoted: the strings the deployment's own group_vars ship — the REFERENCE.
-# - unquoted: the integers; binding the quoted strings would turn this
-#   matrix into a copy of the quoted one — a copy renders DIFFERENT results
-#   per case (so the vacuity check cannot see it) and renders the same as
-#   the quoted one (so the equality check skips it).
-# - boolean: a boolean for a switch, an integer that is not a boolean for a
-#   count — the YAML-idiomatic spelling the operator writes unquoted.
-# - quoted-word: the quoted capital WORD forms whose correct reading
-#   depends on the gate's `| lower` normalization — under the other three
-#   spellings a dropped `| lower` renders identically (a boolean False
-#   reaches the gate falsy, where default() answers for it), so this is
-#   the only spelling that probes the normalization (#3409).
+# Per spelling —
+#   bind(cls, on): what the GENERATOR writes for a case
+#   real(cls, v):  the ASSERTER's own predicate for "this is really spelling S"
+#   pair(cls):     the independent (off, on) expected values (used by profile
+#                  assertions; distinct from bind per mutation-gate doctrine)
+#   real_desc:     the failure-message description of a real binding
+# bind and real/pair are separate definitions ON PURPOSE (mutation-gate
+# doctrine): a bind that drifts stops matching the independent assertion.
 VOCAB = {
     "quoted": {
-        "bind": {SWITCH: lambda on: "1" if on else "0",
-                 COUNT: lambda on: "1" if on else "0"},
-        "real": {SWITCH: lambda v: isinstance(v, str),
-                 COUNT: lambda v: isinstance(v, str)},
-        "expect": {SWITCH: lambda on: "1" if on else "0",
-                   COUNT: lambda on: "1" if on else "0"},
+        "bind": lambda cls, on: "1" if on else "0",
+        "real": lambda cls, v: isinstance(v, str),
+        "pair": lambda cls: ("0", "1"),
         "real_desc": "a string",
     },
     "unquoted": {
-        "bind": {SWITCH: lambda on: 1 if on else 0,
-                 COUNT: lambda on: 1 if on else 0},
-        "real": {SWITCH: lambda v: isinstance(v, int) and not isinstance(v, bool),
-                 COUNT: lambda v: isinstance(v, int) and not isinstance(v, bool)},
-        "expect": {SWITCH: lambda on: 1 if on else 0,
-                   COUNT: lambda on: 1 if on else 0},
+        "bind": lambda cls, on: 1 if on else 0,
+        "real": lambda cls, v: isinstance(v, int) and not isinstance(v, bool),
+        "pair": lambda cls: (0, 1),
         "real_desc": "an integer that is not a boolean",
     },
     "boolean": {
-        "bind": {SWITCH: lambda on: True if on else False,
-                 COUNT: lambda on: 1 if on else 0},
-        "real": {SWITCH: lambda v: isinstance(v, bool),
-                 COUNT: lambda v: isinstance(v, int) and not isinstance(v, bool)},
-        "expect": {SWITCH: lambda on: True if on else False,
-                   COUNT: lambda on: 1 if on else 0},
-        "real_desc": "a boolean for a switch, an integer that is not a "
-                     "boolean for a count",
+        "bind": lambda cls, on: (True if on else False) if cls == SWITCH else (1 if on else 0),
+        "real": lambda cls, v: isinstance(v, bool) if cls == SWITCH else (isinstance(v, int) and not isinstance(v, bool)),
+        "pair": lambda cls: (False, True) if cls == SWITCH else (0, 1),
+        "real_desc": "a boolean for a switch, an integer that is not a boolean for a count",
     },
     "quoted-word": {
-        "bind": {SWITCH: lambda on: "True" if on else "False",
-                 COUNT: lambda on: "1" if on else "0"},
-        "real": {SWITCH: lambda v: v in ("True", "False"),
-                 COUNT: lambda v: v in ("1", "0")},
-        "expect": {SWITCH: lambda on: "True" if on else "False",
-                   COUNT: lambda on: "1" if on else "0"},
-        "real_desc": "the quoted capital words (True/False) for a switch, "
-                     "the quoted integers for a count",
+        "bind": lambda cls, on: ("True" if on else "False") if cls == SWITCH else ("1" if on else "0"),
+        "real": lambda cls, v: (v in ("True", "False")) if cls == SWITCH else (v in ("1", "0")),
+        "pair": lambda cls: ("False", "True") if cls == SWITCH else ("0", "1"),
+        "real_desc": "the quoted capital words (True/False) for a switch, the quoted integers for a count",
     },
 }
 
@@ -684,13 +651,13 @@ domains = json.load(open(os.path.join(tmp, "domains.json")))
 # flag, and the script would stay green while the play refused the
 # operator's YAML boolean. The set is therefore PINNED: it must equal the
 # census, and a flag that leaves it fails the gate loudly.
-switches = gc.switches_all(flags, domains)
+switches = gc.flags_matching(flags, domains, gc.BOOLEAN_SPELLINGS, all)
 # A flag whose domain accepts EVERY boolean spelling is a switch. A flag
 # whose domain accepts even ONE of them can already be written as a boolean
 # by the operator, so a COUNT that accepts one is the hazard the added
 # direction names: its gate reads "false" as not-zero, i.e. ON. The two
 # sets answer different questions and must not be collapsed into one.
-switches_any = gc.switches_any(flags, domains)
+switches_any = gc.flags_matching(flags, domains, gc.BOOLEAN_SPELLINGS, any)
 expected_switches = set(json.loads(sys.argv[3]))
 def fail_drift(census, removed, added, removed_msg, added_msg):
     """The shared two-way set-drift skeleton: a pin must hold in BOTH
@@ -728,9 +695,7 @@ if switches != expected_switches or switches_any != expected_switches:
 # word form must be a word-vocabulary switch whose row maps the words
 # canonically, and that set is PINNED both ways: a pinned flag must keep
 # accepting its word forms, and no other flag may start accepting one.
-word_acceptors = set(f for f in flags
-                     if any(re.match(domains[f]["pattern"], spelling)
-                            for spelling in gc.WORD_SPELLINGS))
+word_acceptors = gc.flags_matching(flags, domains, gc.WORD_SPELLINGS, any)
 expected_word_acceptors = set(json.loads(sys.argv[4]))
 if word_acceptors != expected_word_acceptors:
     fail_drift(
@@ -749,7 +714,7 @@ if word_acceptors != expected_word_acceptors:
 for spelling in gc.SPELLING_NAMES:
     def value(flag, on):
         cls = gc.SWITCH if flag in switches else gc.COUNT
-        return gc.VOCAB[spelling]["bind"][cls](on)
+        return gc.VOCAB[spelling]["bind"](cls, on)
     cases = []
     for on_all in (True, False):
         cases.append({f: value(f, on_all) for f in flags})
@@ -761,7 +726,7 @@ for spelling in gc.SPELLING_NAMES:
     for case in cases:
         for f in flags:
             cls = gc.SWITCH if f in switches else gc.COUNT
-            if not gc.VOCAB[spelling]["real"][cls](case[f]):
+            if not gc.VOCAB[spelling]["real"](cls, case[f]):
                 sys.exit("the %s case matrix binds %r for %s — a real %s binding "
                          "is %s; the spelling is a copy of another"
                          % (spelling, case[f], f, cls,
@@ -779,14 +744,15 @@ for spelling in gc.SPELLING_NAMES:
         # the REFERENCE the other three are compared against, so a matrix that
         # drifted to another string spelling would make all four agree and
         # hide the defect the cross-spelling comparison exists to catch.
+        off_v, on_v = gc.VOCAB[spelling]["pair"](gc.SWITCH)
         for index, case in enumerate(cases):
             for f in flags:
                 if index == 0:
-                    want = "1"
+                    want = on_v
                 elif index == 1:
-                    want = "0"
+                    want = off_v
                 else:
-                    want = "1" if f == flags[index - 2] else "0"
+                    want = on_v if f == flags[index - 2] else off_v
                 if case[f] != want:
                     sys.exit("the quoted case matrix binds %r for %s in case %d "
                              "(expected %r) — the reference spelling the other "
@@ -795,68 +761,60 @@ for spelling in gc.SPELLING_NAMES:
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
+with open(os.path.join(tmp, "spellings.txt"), "w") as fh:
+    fh.write("\n".join(gc.SPELLING_NAMES) + "\n")
 PYEOF
 
-# The spelling list comes from the shared vocabulary (#3414) — the
-# generator, this run loop and the two result blocks below read ONE table.
-SPELLING_NAMES=$(python3 -c "import sys; sys.path.insert(0, '$TMP'); import gate_common; print(' '.join(gate_common.SPELLING_NAMES))")
-for spelling in $SPELLING_NAMES; do
+# The spelling list comes from the shared vocabulary (#3414) — written by
+# the generator above so this run loop and the combined verifier below read
+# ONE table without an extra python launch.
+while IFS= read -r spelling; do
   ansible-playbook -i localhost, "$TMP/probe.yml" -e "@$TMP/cases-$spelling.json" \
     > "$TMP/probe-$spelling.log" 2>&1 ||
     { tail -20 "$TMP/probe-$spelling.log" >&2; fail "probe run ($spelling) failed"; }
-done
+done < "$TMP/spellings.txt"
 
-OUT_ARGS=""
-for spelling in $SPELLING_NAMES; do OUT_ARGS="$OUT_ARGS $TMP/out-$spelling.txt"; done
+# Combined probe verifier (one python process, one file read per spelling):
+# 1. Vacuity: cases must render DIFFERENT results, and each flag-alone case
+#    must differ from the all-zero case.
+# 2. Cross-spelling equivalence: every non-reference spelling in
+#    gc.SPELLING_NAMES must render identically to the reference spelling.
+if ! python3 - "$TMP" <<'PYEOF'
+import json, os, sys
 
-# The probe must not be vacuous: the cases have to render DIFFERENT
-# results, and each flag-alone case must differ from the all-zero case —
-# a flag whose value never reaches its own expressions would render the
-# same whatever the gate decided.
-python3 - "$TMP/flags.json" $OUT_ARGS <<'PYEOF'
-import json, sys
-flags = json.load(open(sys.argv[1]))
-for path in sys.argv[2:]:
-    cases = json.loads(open(path).read())
+sys.path.insert(0, sys.argv[1])
+import gate_common as gc
+
+tmp = sys.argv[1]
+flags = json.load(open(os.path.join(tmp, "flags.json")))
+spellings = {}
+for name in gc.SPELLING_NAMES:
+    spellings[name] = json.loads(open(os.path.join(tmp, "out-%s.txt" % name)).read())
+
+for name, cases in spellings.items():
     if len(cases) != 2 + len(flags):
-        print("FAIL: the probe matrix holds %d cases (expected %d) — the per-case "
-              "flag values do not reach the expressions" % (len(cases), 2 + len(flags)),
+        print("FAIL: the %s probe matrix holds %d cases (expected %d) — the per-case "
+              "flag values do not reach the expressions" % (name, len(cases), 2 + len(flags)),
               file=sys.stderr)
         sys.exit(1)
     if len(set(cases)) < 2:
-        print("FAIL: every probe case rendered the same result — the per-case flag "
-              "values do not reach the expressions", file=sys.stderr)
+        print("FAIL: every %s probe case rendered the same result — the per-case flag "
+              "values do not reach the expressions" % name, file=sys.stderr)
         sys.exit(1)
     for i, flag in enumerate(flags):
         alone = cases[2 + i]
         zero = cases[1]
         if alone == zero:
-            print("FAIL: setting %s alone does not change any gate result — the flag "
-                  "never reaches the expressions that gate on it" % flag, file=sys.stderr)
+            print("FAIL: setting %s alone does not change any gate result (%s) — the flag "
+                  "never reaches the expressions that gate on it" % (flag, name), file=sys.stderr)
             sys.exit(1)
-PYEOF
 
-if ! python3 - "$TMP" $OUT_ARGS <<'PYEOF'
-import json, re, sys
-
-sys.path.insert(0, sys.argv[1])
-import gate_common as gc
-
-# The spelling NAME comes from the file convention (out-<spelling>.txt), not
-# a hand-held tuple: a spelling added to the run loop and to the invocations
-# below is then compared without touching a name tuple, instead of being
-# silently truncated away by a hard count. The REFERENCE spelling comes
-# from the shared vocabulary.
-spellings = {}
-for path in sys.argv[2:]:
-    name = re.search(r"out-([\w-]+)\.txt$", path).group(1)
-    spellings[name] = json.loads(open(path).read())
 quoted = spellings[gc.REFERENCE_SPELLING]
+diff_found = False
 for name, other in spellings.items():
-    if name == gc.REFERENCE_SPELLING:
+    if name == gc.REFERENCE_SPELLING or quoted == other:
         continue
-    if quoted == other:
-        continue
+    diff_found = True
     print("--- the gate results differ between the quoted and the %s spelling ---" % name,
           file=sys.stderr)
     if len(quoted) != len(other):
@@ -871,8 +829,7 @@ for name, other in spellings.items():
         for line, (x, y) in enumerate(zip(a_lines, b_lines), 1):
             if x != y:
                 print("    expression %d: quoted %r vs %s %r" % (line, x, name, y), file=sys.stderr)
-    sys.exit(1)
-sys.exit(0)
+sys.exit(1 if diff_found else 0)
 PYEOF
 then
   fail "a gate reads the flag's raw type — the quoted, the unquoted and the boolean spelling do not gate identically"
@@ -924,7 +881,7 @@ tmp = sys.argv[1]
 # count flag joins the matrix without touching this block.
 profile_flags = ("okf_enabled", "deploy_opea", "agent_web_search_enabled")
 domains = json.load(open(os.path.join(tmp, "domains.json")))
-switches = gc.switches_all(profile_flags, domains)
+switches = gc.flags_matching(profile_flags, domains, gc.BOOLEAN_SPELLINGS, all)
 cases = []
 for spelling in gc.PROFILE_SPELLINGS:
     for name, (okf_on, opea_on, websearch_on) in (("okf-on", (True, True, False)),
@@ -937,22 +894,23 @@ for spelling in gc.PROFILE_SPELLINGS:
                 "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))}
         for flag, on in intents.items():
             cls = gc.SWITCH if flag in switches else gc.COUNT
-            case[flag] = gc.VOCAB[spelling]["bind"][cls](on)
+            case[flag] = gc.VOCAB[spelling]["bind"](cls, on)
         # The bindings are PINNED like the probe matrix's (#3409): a binding
         # that drifted to another spelling renders exactly like the quoted
         # one, and the profile checks lose their third spelling in silence.
-        # The real/expect predicates come from the shared vocabulary, not
+        # The real/pair predicates come from the shared vocabulary, not
         # from the generator that wrote the binding.
         for flag, on in intents.items():
             cls = gc.SWITCH if flag in switches else gc.COUNT
             vocab = gc.VOCAB[spelling]
             bound = case[flag]
-            if not vocab["real"][cls](bound) or bound != vocab["expect"][cls](on):
+            want = vocab["pair"](cls)[1 if on else 0]
+            if not vocab["real"](cls, bound) or bound != want or (cls == gc.SWITCH and spelling == "boolean" and bound is not want):
                 sys.exit("the profile case matrix binds %r for %s in %s-%s — a "
                          "real %s binding is %s carrying %r; the spelling is a "
                          "copy of another"
                          % (bound, flag, name, spelling, cls, vocab["real_desc"],
-                            vocab["expect"][cls](on)))
+                            want))
         cases.append(case)
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
     json.dump({"cases": cases}, fh)
@@ -1052,34 +1010,33 @@ ansible-playbook -i localhost, "$TMP/validate.yml" \
 # ---------------------------------------------------------------------------
 judge_verdicts() {
   # The validation-table verdicts, BATCHED (#3413): the extracted play
-  # validates every SET flag against its own domain row — the loop's
-  # entries do not read each other — so ONE launch per case INDEX judges
-  # every coupling's case at that index at once: launch k binds every
-  # flag's k-th judged case, and the play's fail_msgs (each begins with
-  # the flag's name) name exactly the flags whose case k must refuse.
-  #   expected refuses empty  -> rc must be 0 (every value validates)
-  #   expected refuses [a, b] -> rc must be non-zero AND the named set
-  #                              must be exactly {a, b}
-  # A wrong refusal mismatches the named set; a swallowed refusal shows up
-  # as rc 0 against a non-empty expected set. Per-case attribution is
-  # exact, and the ~124 per-case launches collapse to one per index.
-  # The multi-refuse attribution needs a looped assert to name EVERY
-  # refusing flag in one run (the loop continuing past a failed item);
-  # that behavior is verified live on ansible-core 2.19.11 and the CI job
-  # docs:validate pins ansible-core==2.19.15 (.gitlab-ci.yml) — a runner
-  # that ever halts the loop at the first failed item fails the gate
-  # LOUDLY here (named != refuses), never silently.
-  python3 - "$TMP/all-verdicts.txt" "$TMP" <<'PYEOF'
-import json, sys
+  # validates every SET flag against its own domain row — hosts do not
+  # read each other and one host's refusal never blocks another host — so
+  # ONE multi-host ansible-playbook launch judges EVERY case index across
+  # every coupling at once: host case_k binds every flag's k-th judged
+  # case as local hostvars (JSON inventory preserves YAML types — int,
+  # bool, str — verbatim).
+  #   host case_k with empty expected refuses  -> PLAY RECAP ok=1, failed=0,
+  #                                               unreachable=0
+  #   host case_k with expected refuses [a, b] -> PLAY RECAP failed>=1,
+  #                                               unreachable=0, AND the
+  #                                               failed items for [case_k]
+  #                                               must be exactly {a, b}
+  # A wrong refusal mismatches the item set; a swallowed refusal shows up
+  # as failed=0 against a non-empty expected set; an unreachable/infra
+  # failure shows up as unreachable>0 or missing recap entry. The ~124
+  # per-case launches collapse to ONE ansible-playbook launch.
+  # ANSIBLE_STDOUT_CALLBACK=default pins the standard recap + per-item
+  # `failed: [case_k] (item=<flag>)` lines regardless of any operator
+  # callback configured in ansible.cfg.
+  python3 - "$TMP/all-verdicts.txt" "$TMP/validate.yml" "$TMP" <<'PYEOF'
+import json, os, re, subprocess, sys
 
-rows, tmp = sys.argv[1], sys.argv[2]
+rows, playbook, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 per_flag = {}
-order = []
 for line in open(rows):
     flag, extra, verdict = line.rstrip("\n").split("|")
-    if flag not in per_flag:
-        per_flag[flag] = []
-        order.append(flag)
+    per_flag.setdefault(flag, [])
     # one coupling's table may repeat a pair another coupling already
     # carries for the same flag (the shared SWITCH_CASES body): judge each
     # distinct (value, verdict) pair once — the coupling census still
@@ -1089,57 +1046,84 @@ for line in open(rows):
     # silently drop the integer spelling from the judged launches.
     if not any(e == extra and v == verdict for e, v in per_flag[flag]):
         per_flag[flag].append((extra, verdict))
+
+hosts = {}
+expected_refuses = {}
 count = max(len(seq) for seq in per_flag.values())
 for k in range(count):
-    launch, refuses = {}, []
-    for flag in order:
-        if k >= len(per_flag[flag]):
+    host = "case_%d" % k
+    hvars = {"ansible_connection": "local"}
+    refuses = []
+    for flag, seq in per_flag.items():
+        if k >= len(seq):
             continue  # a shorter table leaves the flag unset: the play skips it
-        extra, verdict = per_flag[flag][k]
-        launch.update(json.loads(extra))
+        extra, verdict = seq[k]
+        hvars.update(json.loads(extra))
         if verdict == "refuse":
             refuses.append(flag)
-    with open("%s/verdict-launch-%d.json" % (tmp, k), "w") as fh:
-        json.dump(launch, fh)
-    with open("%s/verdict-refuses-%d.txt" % (tmp, k), "w") as fh:
-        fh.write(" ".join(sorted(refuses)))
-with open(tmp + "/verdict-launch-count.txt", "w") as fh:
-    fh.write(str(count) + "\n")
-PYEOF
-  for k in $(seq 0 $(($(cat "$TMP/verdict-launch-count.txt") - 1))); do
-    RC=0
-    ansible-playbook -i localhost, "$TMP/validate.yml" -e "@$TMP/verdict-launch-$k.json" \
-      > "$TMP/verdict-$k.log" 2>&1 < /dev/null || RC=$?
-    python3 - "$TMP/verdict-refuses-$k.txt" "$TMP/verdict-$k.log" "$RC" "$k" <<'PYEOF'
-import re, sys
+    hosts[host] = hvars
+    expected_refuses[host] = sorted(refuses)
 
-refuses = open(sys.argv[1]).read().split()
-log = open(sys.argv[2]).read()
-rc = int(sys.argv[3])
-k = sys.argv[4]
-# the play's fail_msg begins with the flag's name ("X is set to ...")
-named = sorted({m.group(1) for m in re.finditer(r"([a-z_][a-z0-9_]*) is set to", log)})
-if rc != 0 and not named:
-    # rc non-zero with NO fail_msg lines is not a refusal — a broken
-    # launch (bad JSON, a play-level task error, an unparsed fail_msg)
-    # must not be reported as a table-vs-play disagreement or attribution
-    # drift; dump the log tail so the failure is diagnosable on the spot.
-    sys.exit("FAIL: verdict case %s launch failed without any flag "
-             "refusal (rc %s, expected refuses %s) — debug the launch, "
-             "not the verdict tables\n%s"
-             % (k, rc, refuses, "\n".join(log.splitlines()[-20:])))
-if not refuses and rc != 0:
-    sys.exit("FAIL: verdict case %s expected every flag to validate but the play "
-             "refused (named %s) — the table and the play disagree" % (k, named))
-if refuses and rc == 0:
-    sys.exit("FAIL: verdict case %s expected the play to refuse %s but it "
-             "validated every value — the table and the play disagree" % (k, refuses))
-if refuses and named != refuses:
-    sys.exit("FAIL: verdict case %s refusal attribution drifted — expected %s, "
-             "the play named %s" % (k, refuses, named))
+inv_path = os.path.join(tmp, "verdict-hosts.json")
+log_path = os.path.join(tmp, "verdict-batch.log")
+with open(inv_path, "w") as fh:
+    json.dump({"all": {"hosts": hosts}}, fh)
+
+env = dict(os.environ, ANSIBLE_STDOUT_CALLBACK="default")
+proc = subprocess.run(
+    ["ansible-playbook", "-i", inv_path, playbook],
+    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    text=True, env=env,
+)
+with open(log_path, "w") as fh:
+    fh.write(proc.stdout)
+
+# Parse per-host PLAY RECAP and per-item failures.
+recap = {
+    h: (int(ok), int(unr), int(fail))
+    for h, ok, unr, fail in re.findall(
+        r"^(case_\d+)\s+:\s+ok=(\d+)\s+changed=\d+\s+unreachable=(\d+)\s+failed=(\d+)",
+        proc.stdout, re.M,
+    )
+}
+failed_items = {}
+for host, item in re.findall(r"^failed:\s+\[(case_\d+)\]\s+\(item=([^)]+)\)", proc.stdout, re.M):
+    failed_items.setdefault(host, []).append(item)
+
+# Play-level / inventory failure with no per-host recap: report as launch failure.
+if not recap and proc.returncode != 0:
+    sys.exit("FAIL: batched verdict launch failed without a play recap "
+             "(rc %s) — debug the launch, not the verdict tables\n%s"
+             % (proc.returncode, "\n".join(proc.stdout.splitlines()[-20:])))
+
+for host in sorted(hosts):
+    refuses = expected_refuses[host]
+    if host not in recap:
+        sys.exit("FAIL: verdict %s missing from PLAY RECAP (rc %s) — debug "
+                 "the launch, not the verdict tables\n%s"
+                 % (host, proc.returncode, "\n".join(proc.stdout.splitlines()[-20:])))
+    ok_cnt, unr_cnt, fail_cnt = recap[host]
+    if unr_cnt != 0:
+        sys.exit("FAIL: verdict %s unreachable (unreachable=%d, rc=%s) — debug "
+                 "the launch, not the verdict tables\n%s"
+                 % (host, unr_cnt, proc.returncode, "\n".join(proc.stdout.splitlines()[-20:])))
+    named = sorted(set(failed_items.get(host, [])))
+    if not refuses:
+        if fail_cnt != 0 or ok_cnt == 0 or named:
+            sys.exit("FAIL: verdict %s expected every flag to validate but the play "
+                     "failed (ok=%d, failed=%d, named %s) — the table and the play "
+                     "disagree" % (host, ok_cnt, fail_cnt, named))
+    else:
+        if fail_cnt == 0:
+            sys.exit("FAIL: verdict %s expected the play to refuse %s but it "
+                     "validated every value (ok=%d, failed=0) — the table and the "
+                     "play disagree" % (host, refuses, ok_cnt))
+        if named != refuses:
+            sys.exit("FAIL: verdict %s refusal attribution drifted — expected %s, "
+                     "the play named %s" % (host, refuses, named))
+
+print("  validation-table verdicts: 1 batched multi-host launch (%d case hosts) over the judged case tables" % count)
 PYEOF
-  done
-  echo "  validation-table verdicts: $(cat "$TMP/verdict-launch-count.txt") batched launches over the judged case tables"
 }
 
 check_env_row() { # $1 = flag, $2 = variable, $3 = why the canonical spelling matters

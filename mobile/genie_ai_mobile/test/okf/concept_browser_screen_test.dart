@@ -81,6 +81,23 @@ void main() {
     await tester.pump(); // the loading state rebuilds
   }
 
+  /// Wires ONE concept carrying [body] into the fake, opens its card
+  /// pane, and returns the concatenated markdown source the pane
+  /// renders — the shared half of every preview-bound test below (the
+  /// rendered `MarkdownBody.data` is the preview text the bound
+  /// produced, so a soft space inside a run is visible in it).
+  Future<String> renderConceptBody(WidgetTester tester, String body) async {
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+    return tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((b) => b.data)
+        .join();
+  }
+
   testWidgets(
     'while the first page is in flight the screen answers the spinner arm',
     (tester) async {
@@ -412,17 +429,213 @@ void main() {
     // rewrote it.
     final blob = 'A' * 1200;
     final body = 'Intro\n\n```\n$blob\n```\n\nTail';
-    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
-    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
-    await pumpBrowser(tester);
-    await tester.tap(find.text('Title c1'));
-    await tester.pump();
-
-    final rendered = tester
-        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
-        .map((body) => body.data)
-        .join();
+    final rendered = await renderConceptBody(tester, body);
     expect(rendered, contains(blob));
+  });
+
+  testWidgets('an inline code span is never broken by the preview bound', (
+    tester,
+  ) async {
+    // #2114: a code span's content is parsed LITERALLY by the markdown
+    // reader — a soft space inside `sha256=<600 hex chars>` corrupts the
+    // checksum the user copies from the rendered document. The span is a
+    // literal region like a fenced block: its runs stay whole.
+    final blob = 'A' * 1200;
+    final body = 'Intro\n\n`sha256=$blob`\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains('sha256=$blob'));
+  });
+
+  testWidgets('a link destination is never broken by the preview bound', (
+    tester,
+  ) async {
+    // #2114: the `]( … )` destination is parsed LITERALLY too — a soft
+    // space inside a long URL is a broken URL and the image never loads.
+    final blob = 'A' * 1200;
+    final url = 'https://cdn/x/$blob.png';
+    final body = 'Intro\n\n![c]($url)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('a long prose run outside literal regions is still broken', (
+    tester,
+  ) async {
+    // The defence itself: one unbroken run in PROSE is what makes the
+    // markdown inline parser backtrack quadratically, so the soft space
+    // must keep firing there — exempting the literal regions must not
+    // disable the bound.
+    final run = 'A' * 1200;
+    final body = 'Intro\n\n$run tail\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered.contains(run), isFalse, reason: 'prose run got a break');
+  });
+
+  testWidgets('an autolink destination is never broken by the preview bound', (
+    tester,
+  ) async {
+    // Global review round 2: `<scheme:…>` autolinks are literal regions
+    // too — the reader carries the URL verbatim, so a soft space inside
+    // one corrupts exactly the data #2114 says must survive.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n<$url>\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('an inline HTML tag is never broken by the preview bound', (
+    tester,
+  ) async {
+    // Raw HTML rides the body verbatim (the no-HTML extension keeps it
+    // from EXECUTING, not from displaying) — a soft space inside an
+    // attribute's base64 blob rewrites the text the reader is shown.
+    final run = 'A' * 1200;
+    final body = 'Intro\n\n<img src="data:image/png;base64,$run">\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains('base64,$run'));
+  });
+
+  testWidgets('a label carrying a code span still exempts its destination', (
+    tester,
+  ) async {
+    // Global review round 2: brackets inside a code span are literal —
+    // the bundled reader parses [`x]`y](dest) as a real link, but the
+    // backscan took the span's `]` for a real inner closer, consumed the
+    // label's opener and answered false → the bound broke the URL.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n[`x]`y]($url)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('an escape before whitespace does not extend a destination', (
+    tester,
+  ) async {
+    // CommonMark escapes apply only before ASCII punctuation: `\ ` is a
+    // literal backslash and the space still ENDS a bare destination —
+    // the reader renders prose, so the run after it must stay bound.
+    // The scanner skipped the space as an escape pair and closed on a
+    // later `)`, exempting prose (over-exemption the divergence list did
+    // not name).
+    final run = 'A' * 1200;
+    final body = 'Intro\n\n[a](b\\ $run)x)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(
+      rendered.contains(run),
+      isFalse,
+      reason: 'escaped-space prose run got a break',
+    );
+  });
+
+  testWidgets('a code span crossing the scan window stays whole', (
+    tester,
+  ) async {
+    // The scan window pins the window invariant: the consumer never
+    // consults offsets at or past the 20k preview cap, and a region
+    // whose opener sits inside but whose closer lies beyond records to
+    // the edge. The span here opens at 19 298 and closes at 20 499:
+    // 701 A's sit inside the window and the run bound's candidate break
+    // lands at the 500th — deleting the edge-record leaves that break
+    // in, splitting the prefix and turning this red (`end - 1` by
+    // contrast is behavior-inert: the candidate break stays inside the
+    // shrunken record and the last in-window A can never host a break).
+    // The lead is punctuation so the lead inserts no breaks of its own
+    // and the preview cut sits exactly at the cap.
+    const cap = 20000;
+    final lead = '- ' * 9648; // 19 296 non-alnum chars
+    final blob = 'A' * 1200;
+    final body = '$lead\n\n`$blob`\n\nTail';
+    final openerAt = body.indexOf('`');
+    final blobStart = openerAt + 1;
+    final inWindow = cap - blobStart;
+    expect(openerAt, lessThan(cap), reason: 'test setup: opener inside');
+    expect(
+      blobStart + blob.length,
+      greaterThan(cap),
+      reason: 'test setup: closer beyond the window',
+    );
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(blob.substring(0, inWindow)));
+  });
+
+  testWidgets('a ]( … ) with no link label is not a literal region', (
+    tester,
+  ) async {
+    // The global review of this fix: CommonMark renders `](x)` in bare
+    // prose as TEXT — no `[label` opener, no link. Exempting its run
+    // would let the quadratic backtrack the bound exists to prevent come
+    // back through ordinary prose. The run must still get its break.
+    final run = 'A' * 1200;
+    final body = 'Intro\n\nsee ](https://cdn/x/$run).png\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered.contains(run), isFalse, reason: 'no label, no exemption');
+  });
+
+  testWidgets('an escaped ]( is not a destination', (tester) async {
+    // `\](` is a literal bracket pair in CommonMark — the destination
+    // scan must not open on it (and the run inside stays prose).
+    final run = 'A' * 1200;
+    final body = 'Intro\n\nsee \\](https://cdn/x/$run).png\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered.contains(run), isFalse, reason: 'escaped ]( stays prose');
+  });
+
+  testWidgets('a label with an escaped ] still exempts its destination', (
+    tester,
+  ) async {
+    // The bundled reader parses `[a\]b](dest)` as a real link (the `\]`
+    // is literal label content) — the exemption must reach the
+    // destination too, or the bound corrupts a URL the reader keeps
+    // whole (the fix-review round-1 finding).
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n[a\\]b]($url)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
+  });
+
+  testWidgets('a label with a nested [ still exempts its destination', (
+    tester,
+  ) async {
+    // The bundled reader parses `[a[b]](dest)` as a real link too —
+    // the backscan must skip the balanced inner bracket pair, not
+    // abort on the first unescaped `]`.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run.png';
+    final body = 'Intro\n\n[a[b]]($url)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
+  });
+
+  testWidgets(
+    'a label with an escaped bracket inside a nested pair still exempts',
+    (tester) async {
+      // The fix-review round-2 finding: walking BACKWARD, a backslash
+      // escapes the character AFTER it — one already passed — so the
+      // skip must consume the backslash alone. The bundled reader
+      // parses `[x[\*]y](dest)` as a real link; a skip that also ate
+      // the inner `[` answered "no label" and the bound corrupted the
+      // destination.
+      final run = 'A' * 1200;
+      final url = 'https://cdn/x/$run.png';
+      final body = 'Intro\n\n[x[\\*]y]($url)\n\nTail';
+      final rendered = await renderConceptBody(tester, body);
+      expect(rendered, contains(url));
+    },
+  );
+
+  testWidgets('an angle-bracket destination is never broken', (tester) async {
+    // CommonMark allows SPACES inside a `<…>` destination, so the bare
+    // scan's whitespace termination would leave a long run inside one
+    // unexempted — the corruption #2114 set out to prevent. The `<…>`
+    // shape is its own literal region.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run b.png';
+    final body = 'Intro\n\n![c](<$url>)\n\nTail';
+    final rendered = await renderConceptBody(tester, body);
+    expect(rendered, contains(url));
   });
 
   testWidgets('a single-paragraph body still renders exactly one chunk', (

@@ -448,7 +448,10 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        '${tr('sidebar.errorUpdatingConversation')}: $e',
+                        // The sidebar section's existing key for this
+                        // failure class — shipping a second one made the
+                        // reuse review flag three siblings for one class.
+                        '${tr('sidebar.errorUpdatingChat')}: $e',
                       ),
                     ),
                   );

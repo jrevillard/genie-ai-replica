@@ -342,4 +342,28 @@ void main() {
     }
     expect(bad, isEmpty, reason: 'missing notice keys: ${bad.join(", ")}');
   });
+
+  test('the app-branch runtime keys resolve in every shipped locale', () {
+    // #2108: these keys are read at runtime by the app (the chatbot
+    // greeting fallback, the folders panel's update failure notice, the
+    // profile file picker, the MaterialApp title) — a locale missing one
+    // renders the RAW KEY as the message, on any surface, in any
+    // language. Asserted for EVERY shipped locale file.
+    const pinnedKeys = [
+      'sidebar.errorUpdatingChat',
+      'chatbot.welcomeMessage',
+      'userProfile.noFileSelected',
+      'appTitle',
+    ];
+    final bad = <String>[];
+    for (final entry in shippedLocales.entries) {
+      for (final key in pinnedKeys) {
+        final value = resolveDottedKey(entry.value, key);
+        if (value is! String || value.isEmpty) {
+          bad.add('${entry.key}: $key');
+        }
+      }
+    }
+    expect(bad, isEmpty, reason: 'missing runtime keys: ${bad.join(", ")}');
+  });
 }

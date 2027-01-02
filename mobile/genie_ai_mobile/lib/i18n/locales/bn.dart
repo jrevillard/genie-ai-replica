@@ -1,6 +1,7 @@
 // lib/i18n/locales/bn.dart
 
 const Map<String, dynamic> bnLocale = {
+  "appTitle": "GENIE.AI",
   "countries": {
     "AF": "আফগানিস্তান",
     "AL": "আলবেনিয়া",
@@ -594,6 +595,7 @@ const Map<String, dynamic> bnLocale = {
     "deleteAccountTitle": "অ্যাকাউন্ট মুছে ফেলুন",
   },
   "userProfile": {
+    "noFileSelected": "কোনো ফাইল নির্বাচন করা হয়নি",
     "title": "ইউজার প্রোফাইল",
     "privacyInfo":
         "আরও তথ্য প্রদান করার মাধ্যমে, আপনি চ্যাটবট থেকে আরও নির্ভুল এবং অর্থবহ প্রতিক্রিয়া পাবেন। অনুগ্রহ করে আমাদের পর্যালোচনা করুন",
@@ -1024,6 +1026,7 @@ const Map<String, dynamic> bnLocale = {
     },
   },
   "chatbot": {
+    'welcomeMessage': 'স্বাগতম! আজ আমি কিভাবে আপনাকে সাহায্য করতে পারি?',
     "sourcesBarLabel": "সম্পর্কিত উৎসসমূহ ({n})",
     "sourceUnavailable": "এই উৎসটি দেখার জন্য উপলব্ধ নয়।",
     "okfOriginMissing": "এই সোর্স ডকুমেন্টটি ডকুমেন্ট রিপোজিটরিতে নেই।",
@@ -1229,7 +1232,6 @@ const Map<String, dynamic> bnLocale = {
     "techStack": "টেক স্ট্যাক",
     "copyright": "সর্বস্বত্ব সংরক্ষিত।",
   },
-  'welcomeMessage': 'স্বাগতম! আজ আমি কিভাবে আপনাকে সাহায্য করতে পারি?',
   "okfBrowser": {
     "translationFallback":
         "কিছু সামগ্রী অনুবাদ করা যায়নি — মূল পাঠ দেখানো হচ্ছে।",

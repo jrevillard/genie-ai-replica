@@ -1231,7 +1231,6 @@ const Map<String, dynamic> swLocale = {
     "techStack": "Teknolojia",
     "copyright": "Haki zote zimehifadhiwa.",
   },
-  'welcomeMessage': 'Karibu! Ninawezaje kusaidia leo?',
   "okfBrowser": {
     "translationFallback":
         "Baadhi ya maudhui hayakuweza kutafsiriwa — toleo la asili linaonyeshwa.",

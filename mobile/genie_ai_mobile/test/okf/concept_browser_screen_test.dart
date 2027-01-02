@@ -490,6 +490,67 @@ void main() {
     expect(rendered.contains(run), isFalse, reason: 'prose run got a break');
   });
 
+  testWidgets('a ]( … ) with no link label is not a literal region', (
+    tester,
+  ) async {
+    // The global review of this fix: CommonMark renders `](x)` in bare
+    // prose as TEXT — no `[label` opener, no link. Exempting its run
+    // would let the quadratic backtrack the bound exists to prevent come
+    // back through ordinary prose. The run must still get its break.
+    final run = 'A' * 1200;
+    final body = 'Intro\n\nsee ](https://cdn/x/$run).png\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered.contains(run), isFalse, reason: 'no label, no exemption');
+  });
+
+  testWidgets('an escaped ]( is not a destination', (tester) async {
+    // `\](` is a literal bracket pair in CommonMark — the destination
+    // scan must not open on it (and the run inside stays prose).
+    final run = 'A' * 1200;
+    final body = 'Intro\n\nsee \\](https://cdn/x/$run).png\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered.contains(run), isFalse, reason: 'escaped ]( stays prose');
+  });
+
+  testWidgets('an angle-bracket destination is never broken', (tester) async {
+    // CommonMark allows SPACES inside a `<…>` destination, so the bare
+    // scan's whitespace termination would leave a long run inside one
+    // unexempted — the corruption #2114 set out to prevent. The `<…>`
+    // shape is its own literal region.
+    final run = 'A' * 1200;
+    final url = 'https://cdn/x/$run b.png';
+    final body = 'Intro\n\n![c](<$url>)\n\nTail';
+    fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+    fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1', body: body)};
+    await pumpBrowser(tester);
+    await tester.tap(find.text('Title c1'));
+    await tester.pump();
+
+    final rendered = tester
+        .widgetList<MarkdownBody>(find.byType(MarkdownBody))
+        .map((body) => body.data)
+        .join();
+    expect(rendered, contains(url));
+  });
+
   testWidgets('a single-paragraph body still renders exactly one chunk', (
     tester,
   ) async {

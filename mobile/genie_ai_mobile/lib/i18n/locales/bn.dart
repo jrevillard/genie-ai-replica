@@ -1233,7 +1233,6 @@ const Map<String, dynamic> bnLocale = {
     "techStack": "টেক স্ট্যাক",
     "copyright": "সর্বস্বত্ব সংরক্ষিত।",
   },
-  'welcomeMessage': 'স্বাগতম! আজ আমি কিভাবে আপনাকে সাহায্য করতে পারি?',
   "okfBrowser": {
     "translationFallback":
         "কিছু সামগ্রী অনুবাদ করা যায়নি — মূল পাঠ দেখানো হচ্ছে।",

@@ -1233,7 +1233,6 @@ const Map<String, dynamic> esLocale = {
     "techStack": "Stack Tecnológico",
     "copyright": "Todos los derechos reservados.",
   },
-  'welcomeMessage': '¡Bienvenido! ¿Cómo puedo asistirle hoy?',
   "okfBrowser": {
     "translationFallback":
         "Algunos contenidos no se pudieron traducir: se muestra el original.",

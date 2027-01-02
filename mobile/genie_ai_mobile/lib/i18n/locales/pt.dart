@@ -1235,7 +1235,6 @@ const Map<String, dynamic> ptLocale = {
     "techStack": "Tech Stack",
     "copyright": "Todos os direitos reservados.",
   },
-  'welcomeMessage': 'Bem-vindo! Como posso ajudá-lo hoje?',
   "okfBrowser": {
     "translationFallback":
         "Alguns conteúdos não puderam ser traduzidos — exibindo o original.",

@@ -1102,7 +1102,6 @@ const Map<String, dynamic> zhLocale = {
     "techStack": "技术栈",
     "copyright": "版权所有。",
   },
-  'welcomeMessage': '欢迎！今天我能如何帮助您？',
   "okfBrowser": {
     "translationFallback": "部分内容无法翻译 — 正在显示原文。",
     "title": "浏览知识库",

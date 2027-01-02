@@ -1213,7 +1213,6 @@ const Map<String, dynamic> thLocale = {
     "techStack": "เทคโนโลยีที่ใช้",
     "copyright": "สงวนลิขสิทธิ์",
   },
-  'welcomeMessage': 'ยินดีต้อนรับ! วันนี้ฉันช่วยคุณได้อย่างไร?',
   "okfBrowser": {
     "translationFallback": "ไม่สามารถแปลเนื้อหาบางส่วนได้ — กำลังแสดงต้นฉบับ",
     "title": "เรียกดูคลังข้อมูล",

@@ -1234,7 +1234,6 @@ const Map<String, dynamic> enLocale = {
     "techStack": "Tech Stack",
     "copyright": "All rights reserved.",
   },
-  'welcomeMessage': 'Welcome! How can I assist you today?',
   "okfBrowser": {
     "translationFallback":
         "Some content could not be translated — showing the original.",

@@ -150,21 +150,32 @@ bool _insideRanges(List<(int, int)> ranges, int offset) {
 
 /// The inline literal regions' ranges — CommonMark code spans (a backtick
 /// run closed by a run of the SAME length) and inline link/image
-/// destinations (the `]( … )` run: bare destinations end at whitespace,
-/// balanced parens nest) — as (start, end) offsets into the body.
+/// destinations (the `]( … )` run of a `[label]( … )` construct: bare
+/// destinations end at whitespace, balanced parens nest, `<…>`-wrapped
+/// destinations may carry spaces) — as (start, end) offsets into the
+/// body.
 ///
 /// Their content is parsed LITERALLY by the markdown reader, so the
 /// preview must not alter it (#2114: a soft space inside a code span's
 /// checksum or a link's URL corrupts exactly the data the user copies).
-/// A reader that never closes is not a region: an unmatched backtick run
-/// or a destination without its `)` stays prose, and its runs still get
-/// the bound's break.
+/// A reader that never closes is not a region: an unmatched backtick
+/// run, a `](` with no `[label` before it (bare prose like `see ](x)`
+/// renders as TEXT — exempting it would let the quadratic backtrack back
+/// in), a backslash-escaped bracket, or a destination without its closer
+/// stays prose, and its runs still get the bound's break.
 List<(int, int)> _inlineLiteralRanges(String body) {
   final ranges = <(int, int)>[];
   const backtick = 0x60;
+  const backslash = 0x5C;
   var i = 0;
   while (i < body.length) {
     final unit = body.codeUnitAt(i);
+    if (unit == backslash) {
+      // An escape pair is two literal characters — the escaped backtick
+      // or bracket behind it is never a delimiter.
+      i += 2;
+      continue;
+    }
     if (unit == backtick) {
       final open = i;
       while (i < body.length && body.codeUnitAt(i) == backtick) {
@@ -173,6 +184,10 @@ List<(int, int)> _inlineLiteralRanges(String body) {
       final n = i - open;
       var j = i;
       while (j < body.length) {
+        if (body.codeUnitAt(j) == backslash) {
+          j += 2; // an escaped backtick cannot close the span
+          continue;
+        }
         if (body.codeUnitAt(j) != backtick) {
           j++;
           continue;
@@ -190,26 +205,37 @@ List<(int, int)> _inlineLiteralRanges(String body) {
     }
     if (unit == 0x5D /* ] */ &&
         i + 1 < body.length &&
-        body.codeUnitAt(i + 1) == 0x28 /* ( */ ) {
+        body.codeUnitAt(i + 1) == 0x28 /* ( */ &&
+        _hasLinkLabelBefore(body, i)) {
       var j = i + 2;
+      final angle = j < body.length && body.codeUnitAt(j) == 0x3C /* < */;
       var depth = 1;
       while (j < body.length) {
         final u = body.codeUnitAt(j);
-        if (u == 0x28) {
-          depth++;
-        } else if (u == 0x29) {
-          depth--;
-          if (depth == 0) break;
-        } else if (u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D) {
-          break; // whitespace ends a bare destination
+        if (u == backslash) {
+          j += 2; // the escaped character is destination content
+          continue;
+        }
+        if (angle) {
+          if (u == 0x3E /* > */ ) {
+            break; // the wrapped destination's closer
+          }
+        } else {
+          if (u == 0x28) {
+            depth++;
+          } else if (u == 0x29) {
+            depth--;
+            if (depth == 0) break;
+          } else if (u == 0x20 || u == 0x09 || u == 0x0A || u == 0x0D) {
+            break; // whitespace ends a bare destination
+          }
         }
         j++;
       }
-      if (j < body.length && depth == 0) {
-        // The closing paren rides the range: a break right before it
-        // would sit inside the destination too. The `](` opener stays
-        // outside — neither bracket is alnum, so the run counter resets
-        // there either way.
+      if (angle ? j < body.length : j < body.length && depth == 0) {
+        // The closer rides the range: a break right before it would sit
+        // inside the destination too. The `](<` opener stays outside —
+        // none of it is alnum, so the run counter resets there anyway.
         ranges.add((i + 2, j + 1));
         i = j + 1;
         continue;
@@ -220,6 +246,37 @@ List<(int, int)> _inlineLiteralRanges(String body) {
     i++;
   }
   return ranges;
+}
+
+/// Whether the `]` at [close] opens a CommonMark inline link/image
+/// destination: the bracket must be unescaped and a `[label` must sit
+/// before it — the label carrying no unescaped `]` between its opener
+/// and the close (a `\]` inside it is literal content). The backscan is
+/// bounded by the label's own length.
+bool _hasLinkLabelBefore(String body, int close) {
+  var j = close - 1;
+  while (j >= 0) {
+    final unit = body.codeUnitAt(j);
+    if (unit == 0x5D /* ] */ ) {
+      return false; // an unescaped ] closes a label first — no link here
+    }
+    if (unit == 0x5B /* [ */ ) {
+      // Odd backslashes behind the bracket mean it is escaped.
+      var slashes = 0;
+      var k = j - 1;
+      while (k >= 0 && body.codeUnitAt(k) == 0x5C) {
+        slashes++;
+        k--;
+      }
+      return slashes.isEven;
+    }
+    if (unit == 0x5C) {
+      j -= 2; // the escaped character is label content, skip the pair
+      continue;
+    }
+    j--;
+  }
+  return false;
 }
 
 bool _isAlnum(int unit) =>

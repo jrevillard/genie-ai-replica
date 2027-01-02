@@ -1246,7 +1246,6 @@ const Map<String, dynamic> deLocale = {
     "techStack": "Tech-Stack",
     "copyright": "Alle Rechte vorbehalten.",
   },
-  'welcomeMessage': 'Willkommen! Wie kann ich Ihnen heute helfen?',
   "okfBrowser": {
     "translationFallback":
         "Einige Inhalte konnten nicht übersetzt werden — der Originaltext wird angezeigt.",

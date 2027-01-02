@@ -2,9 +2,9 @@
 
 - **Artifact:** `v05-client-contract-inventory`
 - **Story:** #1947 — PRD agentic-foundations, story 1.9 (Epic 1 / stage S3, gate V05)
-- **Scope:** the ACTUAL API / SSE / error contract surface the Node BFF (`components/gov-chat-backend`) serves on the chat path, read from code — every route, SSE frame type, metadata field, error shape and status code, with file:line references into this checkout. The overlay services (chatqna, retriever, …) are covered by V02; the okf-server REST surface by its own docs; only the client-facing BFF surface is inventoried here.
-- **Method:** read from code at the referenced lines; nothing inferred from swagger comments (the `@swagger` blocks are checked against the handlers and noted where they disagree). The regression-coverage map names the suite and the assertion set that pins each surface today. The gaps are numbered and are the pre-S3-exit work items.
-- **Status:** point-in-time baseline recorded 2026-11-20, branch `feat/agentic-foundations/1-9-…`, baseline `8e26b872` (§5 error-surface pointers updated in place after the backend hexagon migration to `src/host/main.js` and `src/host/http/routers/query-routes.js`; other sections retain their original `8e26b872` snapshot paths and line numbers).
+- **Scope:** the API / SSE / error contract surface the Node BFF (`components/gov-chat-backend`) served on the chat path at the S3 gate, read from code — every route, SSE frame type, metadata field, error shape and status code, with file:line references into the recorded commit (see **Status** below). The overlay services (chatqna, retriever, …) are covered by V02; the okf-server REST surface by its own docs; only the client-facing BFF surface is inventoried here.
+- **Method:** read from code at the referenced lines of the recorded baseline (`8e26b872`), except §5 whose error-surface pointers were re-read from `main` at `b6a2bb072` (nothing inferred from swagger comments; the `@swagger` blocks are checked against the handlers and noted where they disagree). The regression-coverage map names the suite and the assertion set that pinned each surface at `8e26b872`. The gaps are numbered and are the pre-S3-exit work items.
+- **Status:** point-in-time baseline recorded 2026-11-20, branch `feat/agentic-foundations/1-9-…`, baseline `8e26b872`. **Mixed-vintage note:** §5's error-surface pointers were updated in place from `main` at `b6a2bb072` (post-hexagon and post-agentic migration); §§1–4, §§6–9 retain their original pre-migration `8e26b872` snapshot paths and line numbers (the S3 record reconciled by `docs/baselines/s3-exit-checklist.md`) — verify those sections with `git show 8e26b872:…`.
 
 ---
 
@@ -75,11 +75,11 @@ Assembled by chatqna and forwarded verbatim (`genie-ai-overlay/chatqna/genieai_c
 - **Legacy variant** — `{document_id, document_name, url, categoryLabels, serviceLabels, score}` (+ `text` when contexts are included). NO `source` key: the absence is what tells the frontend to take the legacy branch (doc-repo read URL, `conversation.js:239-296`).
 - **OKF variant** — the legacy fields with `url:''` plus `concept_id`, **`source:'okf-concept'`**, and additively `graph_name`, `repo_id`, `bundle_version` (each only when present; `bundle_version: 0` rides — the `is not None` rule). Without the marker the frontend would build a doc-repo URL for a concept that has none.
 
-## 5. The error surface (global)
+## 5. The error surface (global — updated against `main` `b6a2bb072`)
 
-- **Global error middleware** (`src/host/main.js:540-577`): typed errors (`AppError` subclasses) carry `statusCode`; an error carrying an explicit `body` object (e.g. `VlUnavailableError`) forwards that body verbatim (`{error, message}` shapes survive); otherwise `500 {message:'Internal server error', error?: err.message in development}`.
+- **Global error middleware** (`src/host/main.js:540-577`): three arms — (1) a typed error (`err.statusCode` set) carrying an explicit `body` object (e.g. `VlUnavailableError`) forwards `err.body` verbatim with `err.statusCode` (`{error, message}` shapes survive); (2) a typed 4xx error (`err.statusCode < 500` without `body`) returns `{message: err.message}` with `err.statusCode`; (3) everything else — untyped errors and typed 5xx faults without `body` — returns `err.statusCode || 500` (preserving a typed 5xx status) with `{message: 'Internal server error', error?: err.message in development}`.
 - **404 handler** (`src/host/main.js:579-586`): `{message:'Resource not found'}` for every unmatched route.
-- **`process.on('unhandledRejection')`** (`src/host/main.js:1125-1134`): logs and `process.exit(1)` — a dangling rejection takes the process down; the streaming route deliberately awaits its run and post-stream translation chain for this reason (`src/host/http/routers/query-routes.js:400-410`, `services/agent-frame-writer.js:750-766`, `src/host/http/routers/query-routes.js:755-759`).
+- **`process.on('unhandledRejection')`** (`src/host/main.js:1125-1134`): logs and `process.exit(1)` — a dangling rejection takes the process down; the streaming route wraps its awaited run and post-stream translation chain in `try/catch` blocks (`src/host/http/routers/query-routes.js:393-446`, `services/agent-frame-writer.js:624-792`, `src/host/http/routers/query-routes.js:755-759`) so rejections are caught rather than left unhandled.
 - The language refusal body (`unsupportedLanguageBody`, via `:104-114`) names the refused side and never echoes the caller's raw value back.
 
 ## 6. The language + answer-translation contract

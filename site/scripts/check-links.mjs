@@ -558,6 +558,16 @@ const ROOT_ENTRIES = new Set(readdirSync(REPO_ROOT).filter((entry) => !entry.sta
  * copy so they cannot drift.
  */
 const namesRootEntry = (segments) => ROOT_ENTRIES.has(segments[0]);
+
+/**
+ * True when a path carries a `..` segment (leading or interior). join()
+ * collapses it onto a path the repository does not carry, and the
+ * first-segment gate cannot see an interior one — so the claims block fails
+ * the row while the prose scans skip the path (the family leaves
+ * unattributable paths alone). One predicate for both, so the rule cannot
+ * drift (#3416).
+ */
+const escapesRepoRoot = (segments) => segments.includes('..');
 // The project's path on its GitLab host: a blob link is read as a path of this
 // repository only when it names the project, and a wrong-host report names the
 // project as the place to link.
@@ -795,6 +805,9 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (matched.includes('...') || matched.includes('…')) continue;
     const raw = matched.replace(/[.,;:]+$/, '');
     if (isSourcePlaceholder(text, m.index + m[0].length)) continue;
+    // A `..` segment makes join() collapse the path onto a file the
+    // repository does not carry: prose leaves the path alone (#3416).
+    if (escapesRepoRoot(raw.split('/'))) continue;
     // `src/...` or a bare `shared/lib/...` inside another component's path
     // (e.g. gov-chat-frontend) is not a repository-relative path.
     const isBackendRelative = raw.startsWith('src/');
@@ -821,6 +834,9 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (scoped.some((s) => s.index === m.index + m[1].length - raw.length)) continue;
     if (raw.includes('...') || raw.includes('node_modules')) continue;
     if (!namesRootEntry(raw.split('/'))) continue;
+    // A `..` segment escapes the tree the first-segment gate admitted (#3416):
+    // prose leaves the path alone.
+    if (escapesRepoRoot(raw.split('/'))) continue;
     // A bare name in prose that is a directory of the root (`site:1313`,
     // `charts:0.2.149`) is a port or a version, never a line reference. A pin
     // on a directory is never valid, so nothing is lost by leaving it alone.
@@ -850,6 +866,9 @@ function checkSourcePaths(file, lineNo, text, spans) {
     if (SOURCE_PATH_FAMILY.test(path)) continue;
     if (path.includes('...') || path.includes('node_modules')) continue;
     if (!namesRootEntry(path.split('/'))) continue;
+    // A `..` segment escapes the tree the first-segment gate admitted (#3416):
+    // prose leaves the path alone.
+    if (escapesRepoRoot(path.split('/'))) continue;
     // With no pin spec the shared entry reports exactly the one claim this
     // shape makes: the file exists (a directory target is silently fine).
     checkSourcePath(report, path, join(REPO_ROOT, path), undefined);
@@ -1123,7 +1142,7 @@ for (const file of files) {
     // collapses `docs/../../secret.txt` onto a file outside the tree. No
     // legitimate claim row needs `..`, so any interior segment fails the row
     // (#3412 fix review).
-    if (segments.includes('..')) {
+    if (escapesRepoRoot(segments)) {
       claim.reason = 'the pin path escapes the repository root';
       pinClaims.push(claim);
       continue;

@@ -46,12 +46,17 @@ function createConversionRuntime({ env, logger }) {
       settle = resolve;
     });
     live.set(repoId, inFlight);
-    return settle;
+    // The HANDLE carries its own promise: the release's handle-scope (#1795)
+    // compares against it, so a repeated release of a STALE handle is a no-op
+    // and never deletes the entry a LATER run took on the same repository
+    // (the handle IS the release, #2523's rule, carried by the registry).
+    // The Map's VALUES stay promises — the suite harnesses drain them.
+    return { settle, promise: inFlight };
   }
 
-  function releaseConversion(repoId, settle) {
-    settle();
-    live.delete(repoId);
+  function releaseConversion(repoId, handle) {
+    handle.settle();
+    if (live.get(repoId) === handle.promise) live.delete(repoId);
   }
 
   function maxSourceBytesFromEnv() {

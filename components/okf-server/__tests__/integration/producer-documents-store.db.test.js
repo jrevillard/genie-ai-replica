@@ -47,25 +47,6 @@ describeWithDatabase('producer-documents store against a real ArangoDB', () => {
     await expect(store.patchConversionReturningOld('no-such', { a: 1 }, 'N')).resolves.toBeNull();
   });
 
-  test('closeConversionIfOwned only closes the owned queued conversion, merging unless restoring', async () => {
-    const repos = db.collection(REPOS);
-    await repos.save({ _key: 'cc1', conversion: { status: 'queued', started_at: 'S1', keep: 'k' } });
-    // wrong started_at: not owned
-    await expect(store.closeConversionIfOwned('cc1', 'OTHER', { status: 'done' }, false, 'N')).resolves.toBe(false);
-    // owned: the patch MERGES into the conversion
-    await expect(store.closeConversionIfOwned('cc1', 'S1', { status: 'done' }, false, 'N')).resolves.toBe(true);
-    await expect(repos.document('cc1')).resolves.toMatchObject({ conversion: { status: 'done', keep: 'k' } });
-    // no longer queued: refused
-    await expect(store.closeConversionIfOwned('cc1', 'S1', { status: 'x' }, false, 'N')).resolves.toBe(false);
-
-    // restore: the patch REPLACES the conversion
-    await repos.save({ _key: 'cc2', conversion: { status: 'queued', started_at: 'S2', keep: 'k' } });
-    await expect(store.closeConversionIfOwned('cc2', 'S2', { restored: true }, true, 'N')).resolves.toBe(true);
-    await expect(repos.document('cc2')).resolves.toMatchObject({ conversion: { restored: true } });
-    const cc2 = await repos.document('cc2');
-    expect(cc2.conversion.keep).toBeUndefined();
-  });
-
   test('upsertSourceDocuments keeps the non-listed entries and appends the new docs', async () => {
     const repos = db.collection(REPOS);
     await repos.save({

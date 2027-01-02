@@ -11,6 +11,12 @@
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 const { isArangoNotFound, fetchDocOrNull } = require('./absence');
+// The okf_repositories ops the crawl import shares with the documents path
+// since issue #1791 entered the same source model: the queued write's
+// RETURN OLD snapshot (a refused start restores it), the durable
+// source_documents[] upsert the DUPLICATE_CONTENT gate reads, and the gate
+// query itself. One implementation, byte-identical statements.
+const { createRepoConversionOps } = require('./repo-conversion-ops');
 
 const COLLECTION = 'okf_repositories';
 // The durable arm registry (#2525): one doc per stranded conversion, keyed
@@ -175,7 +181,10 @@ ${clauses}
     async fetchRepoDoc(repoId) {
       const db = await getDb();
       return fetchDocOrNull(db, COLLECTION, repoId);
-    }
+    },
+    // The shared record/source ops (issue #1791) — the documents path's own
+    // statements, one implementation (./repo-conversion-ops.js).
+    ...createRepoConversionOps({ getDb })
   };
   assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
   return store;

@@ -40,6 +40,13 @@ jest.mock('../src/domain/crawl-conversion/service', () => {
   const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
   return { createCrawlConversionService: () => svc };
 });
+jest.mock('../src/domain/producer-documents/service', () => {
+  // Same shape doctrine as the crawl-conversion mock above — the composer
+  // needs a factory that returns the service object.
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
+  return { createProducerDocumentsService: () => svc };
+});
 // Story 10.5 — the wizard draft handlers are a thin HTTP pass-through;
 // the service itself is unit-tested in studio-draft-service.test.js.
 // Auto-mock (no factory) so all exports become jest.fn() and tests can stub.
@@ -96,6 +103,8 @@ const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const repoService = require('../src/host/composition').repoService;
+const producerService = require('../src/host/composition').producerService;
+const { logger } = require('../shared-lib/logger');
 const dedupService = require('../src/host/composition').dedupService;
 for (const m of ['startAnalysis', 'getAnalysisJob', 'pruneDuplicates']) jest.spyOn(dedupService, m);
 
@@ -2070,6 +2079,84 @@ describe('DELETE /api/okf/repos/:repo_id/concepts/:concept_id (Story #978)', () 
     const res = await request(createApp()).delete('/api/okf/repos/repoA/concepts/conceptA').set('Authorization', TOKEN);
     expect(res.status).toBe(403);
     expect(ingestService.deleteConcept).not.toHaveBeenCalled();
+  });
+});
+
+// ─── #1792 — a refused convert start compensates: no repository left behind ───
+
+describe('POST /convert-from-* — a refused start removes the repository it had just created (#1792)', () => {
+  const refusal = (code, status) => Object.assign(new Error(code), { code, status });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authUser(['tools-admin']);
+    repoService.create.mockResolvedValue({
+      repo_id: 'r-new',
+      name: 'my-import',
+      domain: 'general',
+      graph_name: 'OKF_r-new'
+    });
+    repoService.remove.mockResolvedValue({ repo_id: 'r-new', status: 'deleted', deleted_at: 'T' });
+  });
+
+  test('convert-from-crawl: CONVERSION_IN_FLIGHT answers 409 unchanged and the created repository is deleted', async () => {
+    crawlConversionService.startConversion.mockRejectedValueOnce(refusal('CONVERSION_IN_FLIGHT', 409));
+    const res = await request(createApp())
+      .post('/api/okf/repos/convert-from-crawl')
+      .set('Authorization', TOKEN)
+      .send({ file_id: 'f-1', split_mode: 'B', name: 'my-import' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('CONVERSION_IN_FLIGHT');
+    expect(repoService.remove).toHaveBeenCalledWith(
+      'r-new',
+      expect.anything(),
+      expect.objectContaining({ reason: expect.stringContaining('CONVERSION_IN_FLIGHT') })
+    );
+  });
+
+  test('convert-from-documents: DUPLICATE_CONTENT answers 409 unchanged and the created repository is deleted', async () => {
+    producerService.startDocumentsConversion.mockRejectedValueOnce(refusal('DUPLICATE_CONTENT', 409));
+    const res = await request(createApp())
+      .post('/api/okf/repos/convert-from-documents')
+      .set('Authorization', TOKEN)
+      .send({ file_ids: ['a', 'b'], name: 'my-import' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('DUPLICATE_CONTENT');
+    expect(repoService.remove).toHaveBeenCalledWith(
+      'r-new',
+      expect.anything(),
+      expect.objectContaining({ reason: expect.stringContaining('DUPLICATE_CONTENT') })
+    );
+  });
+
+  test('an EXISTING-repo target (repo_id) is never compensated', async () => {
+    // The repository pre-dates this call — a refusal leaves it exactly as it
+    // was; only the repository THIS call created is removed.
+    repoService.getById.mockResolvedValueOnce({ repo_id: 'r-existing', name: 'Existing', domain: 'general' });
+    crawlConversionService.startConversion.mockRejectedValueOnce(refusal('CONVERSION_IN_FLIGHT', 409));
+    const res = await request(createApp())
+      .post('/api/okf/repos/convert-from-crawl')
+      .set('Authorization', TOKEN)
+      .send({ repo_id: 'r-existing', file_id: 'f-1', split_mode: 'B' });
+    expect(res.status).toBe(409);
+    expect(repoService.remove).not.toHaveBeenCalled();
+  });
+
+  test('a FAILED compensation is non-fatal — the refusal still answers', async () => {
+    // The delete cascade can lose a race or hit an outage; the steward must
+    // still see the REAL refusal, and the orphan is logged loudly.
+    crawlConversionService.startConversion.mockRejectedValueOnce(refusal('CONVERSION_IN_FLIGHT', 409));
+    repoService.remove.mockRejectedValueOnce(new Error('cascade failed'));
+    const res = await request(createApp())
+      .post('/api/okf/repos/convert-from-crawl')
+      .set('Authorization', TOKEN)
+      .send({ file_id: 'f-1', split_mode: 'B', name: 'my-import' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('CONVERSION_IN_FLIGHT');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('could not be compensated'),
+      expect.objectContaining({ repo_id: 'r-new' })
+    );
   });
 });
 

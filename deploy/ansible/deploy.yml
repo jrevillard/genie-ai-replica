@@ -56,6 +56,16 @@
     # A count (gated against '0'): a non-negative integer — the replica
     # count the compose side reads.
     profile_flag_domains:
+      email_secure:
+        # A .env-only flag (#3408): the row is rendered and validated, but
+        # no playbook gate reads it, so the gate census does not apply. The
+        # vocabulary is the boolean words only — 1 / 0 / yes / no render
+        # values its two consumers disagree about (the Keycloak realm's YAML
+        # `ssl:` reads 1 as true, Java's Boolean.parseBoolean reads it as
+        # false), and they are refused by name until the row learns the
+        # wider mapping (#3390).
+        pattern: '(?i)^(true|false)$'
+        accepted: 'true or false — quoted or not'
       agent_web_search_enabled:
         # Same spelling contract as certbot_staging: the switch accepts the
         # YAML-idiomatic boolean an operator writes unquoted (`true`) as well

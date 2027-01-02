@@ -18,7 +18,9 @@
 #
 # The flag set is DERIVED from the extracted expressions, not hardcoded: a
 # gate on a new flag is picked up by the probe, and the validation play's
-# domain table must cover exactly the flags the deployment gates on.
+# domain table must cover exactly the flags the deployment gates on (plus
+# the rendered-only flags — a flag the template renders but no playbook
+# gate reads — pinned in EXPECTED_RENDERED_ONLY below).
 #
 # Scope: the playbook's plays (pre_tasks, tasks, post_tasks, handlers, play
 # vars), the task files its imports/includes reach under deploy/ansible/
@@ -79,7 +81,23 @@ EXPECTED_SWITCHES='["agent_web_search_enabled", "certbot_staging", "chat_streami
 # same reason: a coupling that is deleted, or a table row that is dropped,
 # narrows the coverage SILENTLY — the gate would stay green over a defect
 # it no longer probes.
-EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12]}'
+EXPECTED_COUPLINGS='{"certbot_staging->CERTBOT_STAGING": [9, 10], "chat_streaming_enabled->CHAT_STREAMING_ENABLED": [11, 10], "okf_enabled->OKF_ENABLED": [12, 12], "enable_observability->ENABLE_OBSERVABILITY": [12, 12], "agent_web_search_enabled->AGENT_WEB_SEARCH_ENABLED": [12, 12], "okf_enabled->PII_SERVICE_ENABLED": [12, 12], "agent_web_search_enabled->PII_SERVICE_ENABLED": [12, 12], "okf_topic_link_enabled->OKF_TOPIC_LINK_ENABLED": [12, 12], "email_secure->EMAIL_SECURE": [8, 10]}'
+
+# The flags the template RENDERS and the validation play validates, but no
+# playbook gate reads — a .env-only flag (#3408). Its spelling contract is
+# the domain row plus the row checks below; the gate census does not apply
+# to it. PINNED both ways like the switch set: an ungated domain entry must
+# be listed here (a rendered-only flag, or the domain row is dead weight to
+# remove), and a flag listed here must never gain a gate — then it joins
+# EXPECTED_PER_FLAG and leaves this list.
+EXPECTED_RENDERED_ONLY='["email_secure"]'
+
+# The accepted-value PATTERNS are pinned verbatim (#3409): the pattern IS
+# the accepted-value vocabulary the play enforces, and the probe never
+# writes a widened spelling — a pattern that grew to admit one ("off",
+# which the off-list gates read as ON) or shrank to refuse an accepted one
+# moves the contract in silence. Update EXPECTED_PATTERNS with the change.
+EXPECTED_PATTERNS='{"agent_web_search_enabled": "(?i)^(true|false|1|0)$", "certbot_replicas": "^[0-9]+$", "certbot_staging": "(?i)^(true|false|1|0)$", "chat_streaming_enabled": "(?i)^(true|false|1|0)$", "deploy_opea": "^[0-9]+$", "email_secure": "(?i)^(true|false)$", "enable_observability": "(?i)^(true|false|1|0)$", "okf_enabled": "(?i)^(true|false|1|0)$", "okf_topic_link_enabled": "(?i)^(true|false|1|0)$", "rocm_pooling": "(?i)^(true|false|1|0)$"}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -356,11 +374,17 @@ PYEOF
 
 # The loud refusal must cover EXACTLY the flags the deployment gates on: a
 # gate on a flag the validation play does not know would take the wrong
-# branch in silence — the defect this script exists to close.
-python3 - "$TMP/flags.json" "$TMP/domains.json" <<'PYEOF'
+# branch in silence — the defect this script exists to close. The domain
+# table may additionally carry the RENDERED-ONLY flags (#3408): a flag the
+# template renders but no gate reads, each one pinned in
+# EXPECTED_RENDERED_ONLY — a domain entry without a gate that is not listed
+# there is refused, and so is a pinned rendered-only flag that gained a
+# gate or lost its domain row.
+python3 - "$TMP/flags.json" "$TMP/domains.json" "$EXPECTED_RENDERED_ONLY" <<'PYEOF'
 import json, sys
 flags = set(json.load(open(sys.argv[1])))
 domains = set(json.load(open(sys.argv[2])))
+rendered_only = set(json.loads(sys.argv[3]))
 missing = flags - domains
 extra = domains - flags
 if missing:
@@ -369,9 +393,39 @@ if missing:
           "flag) list it in NOT_A_FLAG in tests/ansible-flags/check-flag-gates.sh"
           % sorted(missing), file=sys.stderr)
     sys.exit(1)
-if extra:
-    print("FAIL: the validation play validates %s but no gate reads them" % sorted(extra),
-          file=sys.stderr)
+if extra != rendered_only:
+    unaccounted = sorted(extra - rendered_only)
+    unpinned = sorted(rendered_only - extra)
+    if unaccounted:
+        print("FAIL: the validation play validates %s but no gate reads them — a domain "
+              "entry without a gate must be a flag the template renders, pinned in "
+              "EXPECTED_RENDERED_ONLY in tests/ansible-flags/check-flag-gates.sh (its "
+              "spelling contract is the play plus the row checks); remove the domain "
+              "row if nothing renders it" % unaccounted, file=sys.stderr)
+    if unpinned:
+        print("FAIL: %s is pinned as rendered-only but is no longer an ungated domain "
+              "entry — it gained a gate (move it to the census EXPECTED_PER_FLAG) or "
+              "lost its domain row (remove it from EXPECTED_RENDERED_ONLY)" % unpinned,
+              file=sys.stderr)
+    sys.exit(1)
+PYEOF
+
+# The accepted-value patterns are pinned verbatim (EXPECTED_PATTERNS): the
+# pattern is the vocabulary the play enforces, and no probe writes a
+# widened spelling, so a pattern that grew or shrank moves the contract in
+# silence (#3409).
+python3 - "$TMP/domains.json" "$EXPECTED_PATTERNS" <<'PYEOF'
+import json, sys
+domains = json.load(open(sys.argv[1]))
+expected = json.loads(sys.argv[2])
+diffs = []
+for flag in sorted(set(expected) | set(domains)):
+    want, got = expected.get(flag), (domains.get(flag) or {}).get("pattern")
+    if want != got:
+        diffs.append("%s pattern %s (pinned %s)" % (flag, got, want))
+if diffs:
+    print("FAIL: the accepted-value patterns drifted — %s. Update EXPECTED_PATTERNS "
+          "in this header with the change." % "; ".join(diffs), file=sys.stderr)
     sys.exit(1)
 PYEOF
 
@@ -497,12 +551,18 @@ if switches != expected_switches or switches_any != expected_switches:
             "boolean is not a count (a count read through `!= '0'` reads "
             "\"false\" as ON)" % ", ".join(added))
     sys.exit("FAIL: the switch set drifted: " + "; ".join(problems))
-for spelling in ("quoted", "unquoted", "boolean"):
+for spelling in ("quoted", "unquoted", "boolean", "quoted-word"):
     def value(flag, on):
         if spelling == "quoted":
             return "1" if on else "0"
         if spelling == "unquoted":
             return 1 if on else 0
+        if spelling == "quoted-word":
+            # The quoted capital WORD forms the .env rows must absorb: the
+            # spellings whose correct reading depends on the gate's
+            # `| lower` normalization. A count has no word form and keeps
+            # the quoted integers.
+            return ("True" if on else "False") if flag in switches else ("1" if on else "0")
         return (True if on else False) if flag in switches else (1 if on else 0)
     cases = []
     for on_all in (True, False):
@@ -519,9 +579,16 @@ for spelling in ("quoted", "unquoted", "boolean"):
                 if not isinstance(case[f], str):
                     sys.exit("the quoted case matrix binds %r for %s — the "
                              "spelling is a copy of another" % (case[f], f))
+        # Its SIZE is pinned too (#3405): the value pin below reads the flag
+        # set by position, so a matrix whose size drifted compares the wrong
+        # cases — or tracebacks — instead of being named as a size drift.
+        if len(cases) != 2 + len(flags):
+            sys.exit("the quoted case matrix holds %d cases (expected %d = 2 + "
+                     "the flag set: all-on, all-off, and each flag alone) — the "
+                     "matrix size drifted" % (len(cases), 2 + len(flags)))
         # Its VALUES are pinned too, not only its type: the quoted matrix is
-        # the REFERENCE the other two are compared against, so a matrix that
-        # drifted to another string spelling would make all three agree and
+        # the REFERENCE the other three are compared against, so a matrix that
+        # drifted to another string spelling would make all four agree and
         # hide the defect the cross-spelling comparison exists to catch.
         for index, case in enumerate(cases):
             for f in flags:
@@ -534,8 +601,8 @@ for spelling in ("quoted", "unquoted", "boolean"):
                 if case[f] != want:
                     sys.exit("the quoted case matrix binds %r for %s in case %d "
                              "(expected %r) — the reference spelling the other "
-                             "two are compared against has drifted"
-                             % (case[f], f, index, want))
+                             "three are compared against has drifted"
+                             % (case[f], f, index + 1, want))
     if spelling == "unquoted":
         # The second spelling must be REAL: the unquoted matrix binds
         # INTEGERS. Binding the quoted STRINGS would turn this matrix into a
@@ -561,14 +628,31 @@ for spelling in ("quoted", "unquoted", "boolean"):
                     ok = isinstance(case[f], int) and not isinstance(case[f], bool)
                 if not ok:
                     sys.exit("the boolean case matrix binds %r for %s — a switch "
-                             "must be a boolean and a count an integer"
+                             "must bind a boolean and a count an integer that is "
+                             "not a boolean"
                              % (case[f], f))
+    if spelling == "quoted-word":
+        # The fourth spelling must be REAL (#3409): the capital word forms
+        # whose correct reading depends on the gate's `| lower`
+        # normalization. Binding the quoted integers would turn this matrix
+        # into a copy of the quoted one — and the normalization would go
+        # unprobed, because under the other three spellings a dropped
+        # `| lower` renders identically (a boolean False reaches the gate
+        # falsy, where default() answers for it).
+        for case in cases:
+            for f in flags:
+                want = ("True", "False") if f in switches else ("1", "0")
+                if case[f] not in want:
+                    sys.exit("the quoted-word case matrix binds %r for %s — "
+                             "the spelling binds the quoted capital words for "
+                             "the switches and the quoted integers for the "
+                             "counts" % (case[f], f))
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
 PYEOF
 
-for spelling in quoted unquoted boolean; do
+for spelling in quoted unquoted boolean quoted-word; do
   ansible-playbook -i localhost, "$TMP/probe.yml" -e "@$TMP/cases-$spelling.json" \
     > "$TMP/probe-$spelling.log" 2>&1 ||
     { tail -20 "$TMP/probe-$spelling.log" >&2; fail "probe run ($spelling) failed"; }
@@ -578,7 +662,7 @@ done
 # results, and each flag-alone case must differ from the all-zero case —
 # a flag whose value never reaches its own expressions would render the
 # same whatever the gate decided.
-python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
+python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" "$TMP/out-quoted-word.txt" <<'PYEOF'
 import json, sys
 flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
 for path in sys.argv[1:]:
@@ -601,10 +685,10 @@ for path in sys.argv[1:]:
             sys.exit(1)
 PYEOF
 
-if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" <<'PYEOF'
+if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" "$TMP/out-boolean.txt" "$TMP/out-quoted-word.txt" <<'PYEOF'
 import json, sys
 spellings = {name: json.loads(open(path).read())
-             for name, path in zip(("quoted", "unquoted", "boolean"), sys.argv[1:4])}
+             for name, path in zip(("quoted", "unquoted", "boolean", "quoted-word"), sys.argv[1:5])}
 quoted = spellings["quoted"]
 for name, other in spellings.items():
     if name == "quoted":
@@ -692,11 +776,34 @@ for spelling in ("quoted", "unquoted", "boolean"):
                                                    ("okf-off", (False, True, False)),
                                                    ("opea-off", (False, False, False)),
                                                    ("websearch-on", (False, True, True))):
-        cases.append({"name": name + ("" if spelling == "quoted" else "-" + spelling),
-                      "okf_enabled": value(okf_on),
-                      "deploy_opea": count_value(opea_on),
-                      "agent_web_search_enabled": value(websearch_on),
-                      "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
+        case = {"name": name + ("" if spelling == "quoted" else "-" + spelling),
+                "okf_enabled": value(okf_on),
+                "deploy_opea": count_value(opea_on),
+                "agent_web_search_enabled": value(websearch_on),
+                "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))}
+        # The bindings are PINNED like the probe matrix's (#3409): a binding
+        # that drifted to another spelling renders exactly like the quoted
+        # one, and the profile checks lose their third spelling in silence.
+        # The quoted spelling binds STRINGS, the unquoted INTEGERS, the
+        # boolean a BOOLEAN for the switches — a count is not a switch and
+        # stays an integer in every spelling.
+        for flag, on in (("okf_enabled", okf_on), ("deploy_opea", opea_on),
+                         ("agent_web_search_enabled", websearch_on)):
+            bound = case[flag]
+            if spelling == "quoted":
+                ok = isinstance(bound, str) and bound == ("1" if on else "0")
+            elif flag == "deploy_opea" or spelling == "unquoted":
+                ok = (isinstance(bound, int) and not isinstance(bound, bool)
+                      and bound == (1 if on else 0))
+            else:
+                ok = bound is (True if on else False)
+            if not ok:
+                sys.exit("the profile case matrix binds %r for %s in %s-%s — the "
+                         "spelling is a copy of another (quoted binds strings, "
+                         "unquoted integers, boolean booleans for the switches; "
+                         "a count is an integer in every spelling)"
+                         % (bound, flag, name, spelling))
+        cases.append(case)
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
     json.dump({"cases": cases}, fh)
 PYEOF
@@ -1015,7 +1122,6 @@ an unquoted integer 0|0|0|accept
 a quoted 0|"0"|0|accept
 a quoted capital True|"True"|1|accept
 a quoted capital False|"False"|0|accept
-# An unset flag keeps the deployment's own default (0).
 an unset flag|unset|0|-
 # The table refuses what the row is never asked to render.
 an unreadable word|"yes"|-|refuse
@@ -1080,6 +1186,31 @@ a quoted capital False|"False"|0|accept
 an unset flag|unset|absent|-
 an unreadable word|"yes"|-|refuse
 an empty string|""|1|refuse
+CASES
+
+# The RENDERED-ONLY row (#3408): email_secure is a .env-only flag — the row
+# is rendered and validated, but no playbook gate reads it, so its spelling
+# contract is the domain row plus this check (the coupling census still
+# pins it). The vocabulary is the boolean words only, for now: 1 / 0 /
+# yes / no render values its two consumers disagree about (the Keycloak
+# realm's YAML `ssl:` reads 1 as true, Java's Boolean.parseBoolean reads it
+# as false), so the table refuses them by name until the row learns the
+# wider mapping (#3390).
+check_env_row email_secure EMAIL_SECURE \
+  "the realm's ssl and the compose SMTP pin read the lowercase spelling, so anything else changes what the deployment does" <<'CASES'
+an unquoted boolean true|true|true|accept
+a quoted true|"true"|true|accept
+an unquoted boolean false|false|false|accept
+a quoted false|"false"|false|accept
+a quoted capital True|"True"|true|accept
+a quoted capital False|"False"|false|accept
+# An unset or an empty flag renders the documented default (false).
+an unset flag|unset|false|-
+an empty string|""|false|refuse
+# The spellings the two consumers disagree about are refused by name (#3390).
+an unquoted integer 1|1|-|refuse
+a quoted 1|"1"|-|refuse
+an unreadable word|"yes"|-|refuse
 CASES
 
 # The COUPLINGS are pinned like the expressions: the flag -> variable rows
@@ -1188,7 +1319,8 @@ if verdicts != expected:
              "explicitly, never by reading its type or trusting `| default('')`." % (verdicts, expected))
 PYEOF
 
-echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted, the unquoted and the boolean spelling (every flag alone and in bulk);"
+echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted, the unquoted, the boolean and the quoted-word spelling (every flag alone and in bulk);"
+echo "OK: the accepted-value patterns match the pinned census, the rendered-only flag set is exactly the pinned one, and the email_secure row renders the lowercase spelling the realm reads;"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (every spelling);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
 echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
